@@ -2,15 +2,6 @@ package com.example.model
 
 import java.util.UUID
 
-enum class EffectSuite(val displayName: String, val shortName: String, val accentHex: Long) {
-    ALL("All Suites", "All", 0xFF00E5FF),
-    ALIGHT_MOTION("Alight Motion", "Alight", 0xFF00E5FF),
-    GOLD_MOTION("Gold Motion", "Gold", 0xFFFFB020),
-    ULTRA_MOTION("Ultra Motion", "Ultra", 0xFFD580FF),
-    NODE_VIDEO("Node Video", "Node", 0xFF10E878),
-    CAPCUT("CapCut", "CapCut", 0xFFFF4D6D)
-}
-
 enum class EffectKernel {
     CHROMATIC_ABERRATION,
     GLOW,
@@ -36,29 +27,82 @@ enum class EffectKernel {
     RADIAL_BLUR,
     AMBIENT_BACKDROP,
     BOKEH_BACKDROP,
-    GRID_MATRIX;
+    GRID_MATRIX,
+    // Expanded Internet & Pro VFX Kernels
+    VHS_TRACKING,
+    LIGHT_LEAK,
+    ANAMORPHIC_FLARE,
+    TILT_SHIFT,
+    SPEED_LINES,
+    STROBE_FLASH,
+    DUOTONE_GRADE,
+    SHARPEN_CLARITY,
+    RAINDROPS,
+    CONFETTI_FALL,
+    SHADOW_DROP,
+    CINEMA_BARS,
+    VIEWFINDER_HUD,
+    THERMAL_HEAT,
+    NIGHT_VISION,
+    OLD_FILM_SCRATCH,
+    SKETCH_CONTOUR,
+    CRT_CURVATURE,
+    AUDIO_SPECTRUM,
+    SPOTLIGHT_BEAM,
+    EDGE_FEATHER,
+    ZOOM_PULSE,
+    SOLARIZE_INVERT,
+    FROSTED_GLASS,
+    FOG_MIST,
+    // Animated Backgrounds
+    PLASMA_WAVE,
+    AURORA_RIBBONS,
+    TUNNEL_RINGS,
+    STARFIELD_WARP,
+    LIQUID_MESH,
+    RADIAL_CHECKER,
+    // Additional Custom VFX Kernels
+    HOLOGRAM_SCAN,
+    WATER_RIPPLE,
+    HEX_PIXELATE,
+    HALATION_RING,
+    SPARKLE_GLITTER,
+    VHS_CHROMA_SHIFT,
+    TARGET_RETICLE,
+    FILM_BURN,
+    ORTON_DIFFUSION,
+    VORTEX_SWIRL,
+    COMIC_INK_DOTS,
+    PRISM_BEAM;
 
     fun toLegacyEffectType(): EffectType = when (this) {
-        CHROMATIC_ABERRATION, PRISM_SHIFT, GLITCH_BLOCK -> EffectType.CHROMATIC_ABERRATION
-        GLOW, LIGHT_SWEEP, STARBURST, PARTICLE_SPARK, AMBIENT_BACKDROP, BOKEH_BACKDROP -> EffectType.GLOW
-        MOTION_BLUR, GAUSSIAN_BLUR, RADIAL_BLUR -> EffectType.MOTION_BLUR
-        WAVE_WARP, KALEIDOSCOPE, MIRROR_SPLIT -> EffectType.WAVE_WARP
-        FILM_GRAIN, VIGNETTE, COLOR_PULSE -> EffectType.FILM_GRAIN
-        SCANLINES, PIXELATE, HALFTONE, NEON_EDGES, GRID_MATRIX -> EffectType.SCANLINES
+        CHROMATIC_ABERRATION, PRISM_SHIFT, GLITCH_BLOCK, VHS_TRACKING, SOLARIZE_INVERT, VHS_CHROMA_SHIFT -> EffectType.CHROMATIC_ABERRATION
+        GLOW, LIGHT_SWEEP, STARBURST, PARTICLE_SPARK, AMBIENT_BACKDROP, BOKEH_BACKDROP,
+        LIGHT_LEAK, ANAMORPHIC_FLARE, STROBE_FLASH, SPOTLIGHT_BEAM, CONFETTI_FALL,
+        PLASMA_WAVE, AURORA_RIBBONS, STARFIELD_WARP, HALATION_RING, SPARKLE_GLITTER,
+        FILM_BURN, ORTON_DIFFUSION, PRISM_BEAM -> EffectType.GLOW
+        MOTION_BLUR, GAUSSIAN_BLUR, RADIAL_BLUR, TILT_SHIFT, FROSTED_GLASS, FOG_MIST, EDGE_FEATHER -> EffectType.MOTION_BLUR
+        WAVE_WARP, KALEIDOSCOPE, MIRROR_SPLIT, SPEED_LINES, ZOOM_PULSE,
+        TUNNEL_RINGS, LIQUID_MESH, WATER_RIPPLE, VORTEX_SWIRL -> EffectType.WAVE_WARP
+        FILM_GRAIN, VIGNETTE, COLOR_PULSE, DUOTONE_GRADE, SHARPEN_CLARITY,
+        THERMAL_HEAT, NIGHT_VISION, OLD_FILM_SCRATCH, SHADOW_DROP, RAINDROPS -> EffectType.FILM_GRAIN
+        SCANLINES, PIXELATE, HALFTONE, NEON_EDGES, GRID_MATRIX,
+        CINEMA_BARS, VIEWFINDER_HUD, SKETCH_CONTOUR, CRT_CURVATURE, AUDIO_SPECTRUM,
+        RADIAL_CHECKER, HOLOGRAM_SCAN, HEX_PIXELATE, TARGET_RETICLE, COMIC_INK_DOTS -> EffectType.SCANLINES
         LENS_DISTORTION -> EffectType.LENS_DISTORTION
         CAMERA_SHAKE -> EffectType.CAMERA_SHAKE
     }
 }
 
 enum class EffectType(val displayName: String, val category: String, val iconDescription: String) {
-    CHROMATIC_ABERRATION("RGB Split", "Filter", "Separates red and cyan channels for chromatic fringe"),
+    CHROMATIC_ABERRATION("RGB Split", "Filters", "Separates red and cyan channels for chromatic fringe"),
     GLOW("Diffusion Glow", "Lighting", "Soft highlight bloom and ambient studio haze"),
     MOTION_BLUR("Directional Blur", "Blur", "Dynamic velocity blur along directional vectors"),
-    WAVE_WARP("Wave Warp", "Other", "Liquid oscillation wave distortion"),
-    FILM_GRAIN("35mm Film Grain", "Filter", "Authentic analog cinematic silver halide grain"),
-    SCANLINES("CRT Scanlines", "Other", "Vintage arcade cathode ray monitor lines"),
-    LENS_DISTORTION("Anamorphic Lens", "Other", "Curved glass optical barrel distortion"),
-    CAMERA_SHAKE("Action Cam Shake", "Other", "Handheld camera movement turbulence");
+    WAVE_WARP("Wave Warp", "Distortion", "Liquid oscillation wave distortion"),
+    FILM_GRAIN("35mm Film Grain", "Filters", "Authentic analog cinematic silver halide grain"),
+    SCANLINES("CRT Scanlines", "Glitch & Retro", "Vintage arcade cathode ray monitor lines"),
+    LENS_DISTORTION("Anamorphic Lens", "Distortion", "Curved glass optical barrel distortion"),
+    CAMERA_SHAKE("Action Cam Shake", "Motion & Shake", "Handheld camera movement turbulence");
 
     fun toKernel(): EffectKernel = when (this) {
         CHROMATIC_ABERRATION -> EffectKernel.CHROMATIC_ABERRATION
@@ -75,7 +119,6 @@ enum class EffectType(val displayName: String, val category: String, val iconDes
 data class EffectPreset(
     val id: String,
     val name: String,
-    val suite: EffectSuite,
     val category: String,
     val kernel: EffectKernel,
     val description: String,
@@ -86,6 +129,12 @@ data class EffectPreset(
     val defaultColorHex: Long = 0xFF00E5FF,
     val paramALabel: String = "Detail",
     val paramBLabel: String = "Phase",
+    val defaultParamC: Float = 0.50f,
+    val paramCLabel: String = "Softness",
+    val defaultSecondaryColorHex: Long = 0xFFFFFFFFL,
+    val supportsSecondaryColor: Boolean = false,
+    val defaultVariantEnabled: Boolean = false,
+    val variantLabel: String = "Alt Mode",
     val tags: List<String> = emptyList()
 )
 
@@ -97,14 +146,19 @@ data class VideoEffect(
     val speed: Float = 1.0f,
     val presetId: String? = null,
     val customName: String? = null,
-    val suite: EffectSuite? = null,
     val category: String? = null,
     val kernel: EffectKernel? = null,
     val paramA: Float = 0.5f,
     val paramB: Float = 0.5f,
     val colorHex: Long = 0xFF00E5FF,
     val paramALabel: String = "Detail",
-    val paramBLabel: String = "Phase"
+    val paramBLabel: String = "Phase",
+    val paramC: Float = 0.5f,
+    val paramCLabel: String = "Softness",
+    val secondaryColorHex: Long = 0xFFFFFFFFL,
+    val supportsSecondaryColor: Boolean = false,
+    val variantEnabled: Boolean = false,
+    val variantLabel: String = "Alt Mode"
 ) {
     val effectiveName: String
         get() = customName ?: type.displayName

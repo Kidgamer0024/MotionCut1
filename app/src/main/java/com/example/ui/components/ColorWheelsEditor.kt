@@ -49,16 +49,17 @@ import com.example.ui.theme.PlayheadAmber
 import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioDarkBg
 import com.example.ui.theme.StudioSurfaceVariant
+import androidx.compose.ui.platform.testTag
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sin
 
 enum class ActiveWheel(val label: String, val desc: String) {
-    LIFT("Lift", "Shadows & Black Point"),
-    GAMMA("Gamma", "Midtones & Skin Tones"),
-    GAIN("Gain", "Highlights & Whites"),
-    OFFSET("Offset", "Master Global Tint")
+    LIFT("Shadows", "Lift & Black Point"),
+    GAMMA("Midtones", "Gamma & Skin Tones"),
+    GAIN("Highlights", "Gain & Whites"),
+    OFFSET("Master", "Global Color Offset")
 }
 
 @Composable
@@ -98,13 +99,24 @@ fun ColorWheelsEditor(
             .padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Wheel Selector Tabs (Lift, Gamma, Gain, Offset)
+        // Wheel Selector Tabs (Shadows / Lift, Midtones / Gamma, Highlights / Gain, Master / Offset)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            ActiveWheel.values().forEach { wheel ->
+            ActiveWheel.entries.forEach { wheel ->
                 val isSelected = wheel == activeWheel
+                val wheelVal = when (wheel) {
+                    ActiveWheel.LIFT -> lift
+                    ActiveWheel.GAMMA -> gamma
+                    ActiveWheel.GAIN -> gain
+                    ActiveWheel.OFFSET -> offset
+                }
+                val swatchColor = Color.hsv(
+                    hue = wheelVal.hue.coerceIn(0f, 360f),
+                    saturation = wheelVal.saturation.coerceIn(0f, 1f),
+                    value = 0.9f
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -116,16 +128,29 @@ fun ColorWheelsEditor(
                             RoundedCornerShape(8.dp)
                         )
                         .clickable { activeWheel = wheel }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 6.dp, horizontal = 4.dp)
+                        .testTag("wheel_tab_${wheel.name.lowercase()}"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = wheel.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isSelected) MotionCyan else Color.LightGray,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 12.sp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor)
+                                .border(0.8.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                        )
+                        Text(
+                            text = wheel.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) MotionCyan else Color.LightGray,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            fontSize = 11.sp
+                        )
+                    }
                 }
             }
         }
@@ -179,6 +204,7 @@ fun ColorWheelsEditor(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
+                    .testTag("color_wheel_canvas")
                     .pointerInput(activeWheel) {
                         detectDragGestures { change, _ ->
                             change.consume()
@@ -305,7 +331,10 @@ fun ColorWheelsEditor(
                     activeTrackColor = PlayheadAmber,
                     inactiveTrackColor = StudioBorder
                 ),
-                modifier = Modifier.weight(1f).height(32.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .height(32.dp)
+                    .testTag("color_wheel_luma_slider")
             )
 
             Text(

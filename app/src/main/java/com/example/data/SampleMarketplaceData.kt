@@ -288,6 +288,62 @@ object SampleMarketplaceData {
                         helpfulCount = 18
                     )
                 )
+            ),
+
+            // 4. Expanded Curated Templates
+            MarketplaceItem(
+                id = "tmpl_monochrome_noir",
+                title = "Monochrome Noir Editorial",
+                category = MarketplaceCategory.TEMPLATES,
+                description = "High-contrast black-and-white cinema pack with crisp silver highlights, 35mm grain, and clean lower-third titles.",
+                author = AuthorInfo(name = "Studio Noir", handle = "@studio_noir"),
+                downloadsCount = 26700,
+                averageRating = 4.9f,
+                accentColorHex = 0xFFFFFFFF,
+                tags = listOf("Black & White", "Noir", "Editorial", "Minimal"),
+                sampleDurationSec = 10,
+                isStaffPick = true,
+                presetColorGrading = ColorGradingSettings(
+                    exposure = 0.05f,
+                    contrast = 1.32f,
+                    saturation = 0.0f
+                )
+            ),
+            MarketplaceItem(
+                id = "tmpl_beat_sync_edit",
+                title = "Beat Drop Lyric Visualizer",
+                category = MarketplaceCategory.TEMPLATES,
+                description = "Energetic 60 FPS rhythm edit with zoom-punch keyframes, audio spectrum overlay, and animated plasma backdrop.",
+                author = AuthorInfo(name = "PulseCut", handle = "@pulsecut"),
+                downloadsCount = 31900,
+                averageRating = 4.9f,
+                accentColorHex = 0xFF38BDF8,
+                tags = listOf("Lyrics", "Beat", "60 FPS", "Visualizer"),
+                sampleDurationSec = 12
+            ),
+            MarketplaceItem(
+                id = "tmpl_docu_camera",
+                title = "Handheld Documentary Story",
+                category = MarketplaceCategory.TEMPLATES,
+                description = "Natural breathing camera motion rig with clean serif captions and muted film contrast.",
+                author = AuthorInfo(name = "DocuFrame", handle = "@docuframe"),
+                downloadsCount = 15400,
+                averageRating = 4.8f,
+                accentColorHex = 0xFF10B981,
+                tags = listOf("Documentary", "Camera", "Story", "Vlog"),
+                sampleDurationSec = 15
+            ),
+            MarketplaceItem(
+                id = "tmpl_product_showcase",
+                title = "Product Spotlight Showcase",
+                category = MarketplaceCategory.TEMPLATES,
+                description = "Clean studio sweep backdrop paired with Null-driven parallax cards and crisp callout stickers.",
+                author = AuthorInfo(name = "CraftMotion", handle = "@craftmotion"),
+                downloadsCount = 18900,
+                averageRating = 4.8f,
+                accentColorHex = 0xFFFFB020,
+                tags = listOf("Product", "Showcase", "Null", "Parallax"),
+                sampleDurationSec = 8
             )
         )
     }

@@ -22,6 +22,27 @@ enum class FrameRate(val fps: Int, val label: String) {
     FPS_60(60, "60 fps (Smooth)")
 }
 
+data class ExportPreset(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val resolution: ExportResolution,
+    val frameRate: FrameRate,
+    val bitrateMbps: Float,
+    val isBuiltIn: Boolean = false
+)
+
+data class BatchExportJob(
+    val id: String = UUID.randomUUID().toString(),
+    val projectId: String,
+    val projectTitle: String,
+    val resolution: ExportResolution,
+    val frameRate: FrameRate,
+    val bitrateMbps: Float,
+    val status: String = "Queued",
+    val progress: Float = 0f,
+    val outputPath: String? = null
+)
+
 data class Project(
     val id: String = UUID.randomUUID().toString(),
     val title: String,

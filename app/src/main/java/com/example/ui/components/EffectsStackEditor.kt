@@ -19,7 +19,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,9 +34,14 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -42,12 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.EffectCatalog
 import com.example.model.EffectType
 import com.example.model.VideoEffect
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 import java.util.Locale
 
 @Composable
@@ -59,31 +63,31 @@ fun EffectsStackEditor(
     onOpenEffectLibrary: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     val totalCount = EffectCatalog.allPresets.size
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
             .padding(10.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "FX Stack (${effects.size})",
+                text = "Applied Effects (${effects.size})",
                 style = MaterialTheme.typography.labelMedium,
-                color = Color.White,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold
             )
 
             Surface(
-                color = KeyframeViolet.copy(alpha = 0.22f),
+                color = palette.accentPrimary.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, KeyframeViolet),
+                border = BorderStroke(1.dp, palette.accentPrimary),
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onOpenEffectLibrary() }
@@ -96,14 +100,14 @@ fun EffectsStackEditor(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Add,
-                        contentDescription = "Browse 2000+ Effects",
-                        tint = KeyframeViolet,
+                        contentDescription = "Browse Effects",
+                        tint = palette.accentPrimary,
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = "Browse FX ($totalCount+)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = KeyframeViolet,
+                        color = palette.accentPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -113,21 +117,20 @@ fun EffectsStackEditor(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Effects List
         if (effects.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(140.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(StudioSurfaceVariant)
+                    .background(palette.surfaceVariant)
                     .clickable { onOpenEffectLibrary() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "No effects applied yet.\nTap '+ Browse FX ($totalCount+)' to browse Alight Motion, Gold Motion, Ultra Motion, Node Video & CapCut effects.",
+                    text = "No effects applied to this clip yet.\nTap '+ Browse FX ($totalCount+)' to explore Animated Backgrounds, filters, blur, lighting, glitch & more.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.LightGray,
+                    color = palette.textSecondary,
                     modifier = Modifier.padding(16.dp)
                 )
             }
@@ -150,30 +153,58 @@ fun EffectsStackEditor(
     }
 }
 
+fun hsvToColorHex(hue: Float, saturation: Float, value: Float): Long {
+    val hsv = floatArrayOf(
+        hue.coerceIn(0f, 360f),
+        saturation.coerceIn(0f, 1f),
+        value.coerceIn(0f, 1f)
+    )
+    val argb = android.graphics.Color.HSVToColor(255, hsv)
+    return argb.toLong() and 0xFFFFFFFFL
+}
+
+fun colorHexToHsv(colorHex: Long): FloatArray {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(colorHex.toInt(), hsv)
+    return hsv
+}
+
 @Composable
-private fun EffectCard(
+internal fun EffectCard(
     effect: VideoEffect,
     onUpdate: (VideoEffect) -> Unit,
     onDelete: () -> Unit
 ) {
-    val accent = if (effect.colorHex != 0L) Color(effect.colorHex) else (effect.suite?.let { Color(it.accentHex) } ?: MotionCyan)
+    val palette = studioPalette()
+    val accent = if (effect.colorHex != 0L) {
+        Color(effect.colorHex)
+    } else {
+        Color(EffectCatalog.accentHexForCategory(effect.effectiveCategory))
+    }
+    var showCustomColor by remember(effect.id) { mutableStateOf(false) }
+
     val fxColorSwatches = listOf(
+        0xFFFFFFFFL,
         0xFF00E5FFL,
         0xFFFFB020L,
         0xFFD580FFL,
         0xFF10E878L,
-        0xFFFF4D6DL,
-        0xFFFFFFFFL
+        0xFFFF4D6DL
     )
+
+    val hsv = remember(effect.colorHex) { colorHexToHsv(effect.colorHex) }
+    val hexString = remember(effect.colorHex) {
+        String.format(Locale.US, "#%06X", (effect.colorHex and 0xFFFFFFL).toInt())
+    }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, StudioBorder, RoundedCornerShape(8.dp)),
-        color = StudioSurfaceVariant
+            .clip(RoundedCornerShape(10.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(10.dp)),
+        color = palette.surfaceVariant
     ) {
-        Column(modifier = Modifier.padding(8.dp)) {
+        Column(modifier = Modifier.padding(10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -182,7 +213,7 @@ private fun EffectCard(
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Switch(
                         checked = effect.isEnabled,
@@ -190,8 +221,8 @@ private fun EffectCard(
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = accent,
                             checkedTrackColor = accent.copy(alpha = 0.3f),
-                            uncheckedThumbColor = Color.DarkGray,
-                            uncheckedTrackColor = StudioDarkBg
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.darkBg
                         ),
                         modifier = Modifier.size(width = 40.dp, height = 24.dp)
                     )
@@ -199,33 +230,61 @@ private fun EffectCard(
                         Text(
                             text = effect.effectiveName,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${effect.suite?.displayName ?: "Studio"} • ${effect.effectiveCategory}",
-                            color = accent,
+                            text = "${effect.effectiveCategory} • Clip Effect",
+                            color = palette.textMuted,
                             fontSize = 10.sp
                         )
                     }
                 }
 
-                IconButton(
-                    onClick = onDelete,
-                    modifier = Modifier.size(26.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Remove Effect",
-                        tint = CutRose,
-                        modifier = Modifier.size(16.dp)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val preset = effect.presetId?.let { EffectCatalog.findById(it) }
+                    if (preset != null) {
+                        IconButton(
+                            onClick = {
+                                onUpdate(
+                                    effect.copy(
+                                        intensity = preset.defaultIntensity,
+                                        speed = preset.defaultSpeed,
+                                        paramA = preset.defaultParamA,
+                                        paramB = preset.defaultParamB,
+                                        colorHex = preset.defaultColorHex
+                                    )
+                                )
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.RestartAlt,
+                                contentDescription = "Reset Effect Parameters",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Remove Effect",
+                            tint = palette.danger,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 
-            // Intensity slider
+            Spacer(modifier = Modifier.height(4.dp))
+
             EffectSliderRow(
                 label = "Mix",
                 value = effect.intensity,
@@ -235,7 +294,6 @@ private fun EffectCard(
                 onValueChange = { onUpdate(effect.copy(intensity = it)) }
             )
 
-            // Speed slider
             EffectSliderRow(
                 label = "Speed",
                 value = effect.speed,
@@ -245,7 +303,6 @@ private fun EffectCard(
                 onValueChange = { onUpdate(effect.copy(speed = it)) }
             )
 
-            // Secondary param slider
             EffectSliderRow(
                 label = effect.paramALabel,
                 value = effect.paramA,
@@ -255,33 +312,159 @@ private fun EffectCard(
                 onValueChange = { onUpdate(effect.copy(paramA = it)) }
             )
 
-            // FX Tint Color Swatches
+            EffectSliderRow(
+                label = effect.paramBLabel,
+                value = effect.paramB,
+                range = 0f..1f,
+                accent = accent,
+                display = "${(effect.paramB * 100).toInt()}%",
+                onValueChange = { onUpdate(effect.copy(paramB = it)) }
+            )
+
+            // Quick swatches + Free Custom Color Picker toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
+                    .padding(top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Text(
                     text = "Color",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.Gray,
+                    color = palette.textMuted,
                     fontSize = 10.sp,
-                    modifier = Modifier.size(width = 56.dp, height = 14.dp)
+                    modifier = Modifier.size(width = 48.dp, height = 14.dp)
                 )
                 fxColorSwatches.forEach { hex ->
                     val isSelectedColor = effect.colorHex == hex
                     Surface(
                         shape = CircleShape,
                         color = Color(hex),
-                        border = if (isSelectedColor) BorderStroke(2.dp, Color.White) else BorderStroke(1.dp, StudioBorder),
+                        border = if (isSelectedColor) BorderStroke(2.dp, palette.accentPrimary) else BorderStroke(1.dp, palette.border),
                         modifier = Modifier
                             .size(20.dp)
                             .clip(CircleShape)
                             .clickable { onUpdate(effect.copy(colorHex = hex)) }
                             .testTag("fx_color_${effect.id}_${hex.toString(16)}")
                     ) {}
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.cardBg,
+                    border = BorderStroke(1.dp, if (showCustomColor) palette.accentPrimary else palette.border),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showCustomColor = !showCustomColor }
+                        .testTag("fx_custom_color_toggle_${effect.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(accent)
+                                .border(1.dp, palette.border, CircleShape)
+                        )
+                        Text(
+                            text = hexString,
+                            color = palette.textPrimary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = if (showCustomColor) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = "Free Color Sliders",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+
+            if (showCustomColor) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    color = palette.darkBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, palette.divider),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ColorLens,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Free Color Adjust (HSV)",
+                                color = palette.textPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        // Rainbow Hue Strip Preview
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(
+                                            Color.Red,
+                                            Color.Yellow,
+                                            Color.Green,
+                                            Color.Cyan,
+                                            Color.Blue,
+                                            Color.Magenta,
+                                            Color.Red
+                                        )
+                                    )
+                                )
+                        )
+                        EffectSliderRow(
+                            label = "Hue",
+                            value = hsv[0],
+                            range = 0f..360f,
+                            accent = accent,
+                            display = "${hsv[0].toInt()}°",
+                            onValueChange = { newH ->
+                                onUpdate(effect.copy(colorHex = hsvToColorHex(newH, hsv[1].coerceAtLeast(0.15f), hsv[2].coerceAtLeast(0.25f))))
+                            }
+                        )
+                        EffectSliderRow(
+                            label = "Sat",
+                            value = hsv[1],
+                            range = 0f..1f,
+                            accent = accent,
+                            display = "${(hsv[1] * 100).toInt()}%",
+                            onValueChange = { newS ->
+                                onUpdate(effect.copy(colorHex = hsvToColorHex(hsv[0], newS, hsv[2])))
+                            }
+                        )
+                        EffectSliderRow(
+                            label = "Bright",
+                            value = hsv[2],
+                            range = 0.05f..1f,
+                            accent = accent,
+                            display = "${(hsv[2] * 100).toInt()}%",
+                            onValueChange = { newV ->
+                                onUpdate(effect.copy(colorHex = hsvToColorHex(hsv[0], hsv[1], newV)))
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -297,6 +480,7 @@ private fun EffectSliderRow(
     display: String,
     onValueChange: (Float) -> Unit
 ) {
+    val palette = studioPalette()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -307,8 +491,10 @@ private fun EffectSliderRow(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.Gray,
+            color = palette.textMuted,
             fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.size(width = 56.dp, height = 14.dp)
         )
         Slider(
@@ -318,7 +504,7 @@ private fun EffectSliderRow(
             colors = SliderDefaults.colors(
                 thumbColor = accent,
                 activeTrackColor = accent,
-                inactiveTrackColor = StudioBorder
+                inactiveTrackColor = palette.border
             ),
             modifier = Modifier.weight(1f)
         )
@@ -327,7 +513,7 @@ private fun EffectSliderRow(
             style = MaterialTheme.typography.labelSmall,
             color = accent,
             fontSize = 10.sp,
-            modifier = Modifier.size(width = 34.dp, height = 14.dp)
+            modifier = Modifier.size(width = 36.dp, height = 14.dp)
         )
     }
 }

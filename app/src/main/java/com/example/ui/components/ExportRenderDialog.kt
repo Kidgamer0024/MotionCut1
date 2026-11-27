@@ -1,27 +1,37 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -30,6 +40,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,18 +62,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.engine.ExportedVideoResult
 import com.example.engine.VideoExporter
+import com.example.model.BatchExportJob
+import com.example.model.ExportPreset
 import com.example.model.ExportResolution
 import com.example.model.FrameRate
 import com.example.model.Project
 import com.example.ui.theme.CutRose
+import com.example.ui.theme.KeyframeViolet
 import com.example.ui.theme.MotionCyan
 import com.example.ui.theme.PlayheadAmber
 import com.example.ui.theme.StudioBorder
+import com.example.ui.theme.StudioCardBg
 import com.example.ui.theme.StudioDarkBg
 import com.example.ui.theme.StudioSurfaceVariant
 import com.example.ui.theme.SuccessEmerald
@@ -69,16 +88,29 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun ExportRenderDialog(
     project: Project,
+    allProjects: List<Project> = listOf(project),
+    customPresets: List<ExportPreset> = emptyList(),
+    batchQueue: List<BatchExportJob> = emptyList(),
+    isBatchExporting: Boolean = false,
+    onSaveExportPreset: (String, ExportResolution, FrameRate, Float) -> Unit = { _, _, _, _ -> },
+    onAddBatchJob: (Project, ExportResolution, FrameRate, Float) -> Unit = { _, _, _, _ -> },
+    onRemoveBatchJob: (String) -> Unit = {},
+    onRunBatchExport: (Context) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var selectedRes by remember(project.id) { mutableStateOf(project.resolution) }
     var selectedFps by remember(project.id) { mutableStateOf(project.frameRate) }
+    var selectedBitrateMbps by remember(project.id) { mutableFloatStateOf(project.resolution.bitrateMbps) }
+    var batchTabActive by remember { mutableStateOf(false) }
+    var showSavePresetInput by remember { mutableStateOf(false) }
+    var newPresetName by remember { mutableStateOf("") }
 
     var isRendering by remember { mutableStateOf(false) }
     var renderProgress by remember { mutableFloatStateOf(0f) }
@@ -111,10 +143,9 @@ fun ExportRenderDialog(
         }
     }
 
-    val estimatedMb = remember(selectedRes, selectedFps, project.durationMs) {
+    val estimatedMb = remember(selectedBitrateMbps, selectedFps, project.durationMs) {
         val totalSec = project.durationMs / 1000f
-        val bitrate = selectedRes.bitrateMbps * (selectedFps.fps / 30f)
-        val mb = (totalSec * bitrate) / 8f
+        val mb = (totalSec * selectedBitrateMbps) / 8f
         String.format(Locale.US, "%.1f MB", mb)
     }
 
@@ -122,7 +153,17 @@ fun ExportRenderDialog(
         VideoExporter.computeExportDimensions(project.aspectRatio, selectedRes)
     }
 
-    Dialog(onDismissRequest = { if (!isRendering) onDismiss() }) {
+    val displayedPresets = remember(customPresets) {
+        customPresets.ifEmpty {
+            listOf(
+                ExportPreset("ig_reels", "Reels 1080p", ExportResolution.FHD_1080P, FrameRate.FPS_60, 16f, isBuiltIn = true),
+                ExportPreset("yt_standard", "YouTube HD", ExportResolution.FHD_1080P, FrameRate.FPS_30, 12f, isBuiltIn = true),
+                ExportPreset("cinema_4k", "Cinema 4K", ExportResolution.UHD_4K, FrameRate.FPS_24, 35f, isBuiltIn = true)
+            )
+        }
+    }
+
+    Dialog(onDismissRequest = { if (!isRendering && !isBatchExporting) onDismiss() }) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -132,7 +173,9 @@ fun ExportRenderDialog(
             color = StudioDarkBg
         ) {
             Column(
-                modifier = Modifier.padding(18.dp)
+                modifier = Modifier
+                    .padding(18.dp)
+                    .heightIn(max = 580.dp)
             ) {
                 // Header
                 Row(
@@ -145,7 +188,7 @@ fun ExportRenderDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Movie,
+                            imageVector = if (batchTabActive) Icons.Default.Queue else Icons.Default.Movie,
                             contentDescription = null,
                             tint = MotionCyan,
                             modifier = Modifier.size(22.dp)
@@ -154,6 +197,7 @@ fun ExportRenderDialog(
                             text = when {
                                 exportResult != null -> "Export Complete!"
                                 isRendering -> "Encoding MP4 Video..."
+                                batchTabActive -> "Batch Export Queue"
                                 else -> "Export Master Video"
                             },
                             style = MaterialTheme.typography.titleMedium,
@@ -167,7 +211,7 @@ fun ExportRenderDialog(
                             if (isRendering) {
                                 activeJob?.cancel()
                                 isRendering = false
-                            } else {
+                            } else if (!isBatchExporting) {
                                 onDismiss()
                             }
                         },
@@ -181,203 +225,557 @@ fun ExportRenderDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 if (!isRendering && exportResult == null) {
-                    // Settings Phase
-                    if (exportError != null) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = CutRose.copy(alpha = 0.16f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, CutRose.copy(alpha = 0.5f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = CutRose, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = exportError.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = CutRose,
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = "Resolution (${project.aspectRatio.ratioText} → ${targetDims.first}×${targetDims.second})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.LightGray,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    // Single vs Batch Queue Mode Switcher
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ExportResolution.values().forEach { res ->
-                            val isSel = res == selectedRes
-                            val dims = VideoExporter.computeExportDimensions(project.aspectRatio, res)
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, if (isSel) MotionCyan else StudioBorder, RoundedCornerShape(8.dp))
-                                    .clickable { selectedRes = res },
-                                color = if (isSel) MotionCyan.copy(alpha = 0.2f) else StudioSurfaceVariant
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = res.label.split(" ").first(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSel) MotionCyan else Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
-                                    )
-                                    Text(
-                                        text = "${dims.first}×${dims.second}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.Gray,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Text(
-                        text = "Frame Rate (FPS)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.LightGray,
-                        fontSize = 11.sp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FrameRate.values().forEach { fps ->
-                            val isSel = fps == selectedFps
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, if (isSel) PlayheadAmber else StudioBorder, RoundedCornerShape(8.dp))
-                                    .clickable { selectedFps = fps },
-                                color = if (isSel) PlayheadAmber.copy(alpha = 0.2f) else StudioSurfaceVariant
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = "${fps.fps} FPS",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSel) PlayheadAmber else Color.White,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
-                                    )
-                                    Text(
-                                        text = if (fps.fps == 24) "Cinema" else if (fps.fps == 60) "Fluid" else "Standard",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.Gray,
-                                        fontSize = 9.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    // Summary Card
-                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp)),
-                        color = StudioSurfaceVariant
+                            .padding(bottom = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Surface(
+                            color = if (!batchTabActive) MotionCyan.copy(alpha = 0.20f) else StudioSurfaceVariant,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (!batchTabActive) MotionCyan else StudioBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(enabled = !isBatchExporting) { batchTabActive = false }
+                                .testTag("export_mode_single")
                         ) {
-                            Column {
-                                Text(
-                                    text = "Estimated File Size",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.Gray,
-                                    fontSize = 10.sp
-                                )
-                                Text(
-                                    text = estimatedMb,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MotionCyan,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
                             Text(
-                                text = "H.264 MP4 • ${project.durationMs / 1000}s",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.LightGray,
-                                fontSize = 10.sp
+                                text = "Single Export",
+                                color = if (!batchTabActive) MotionCyan else Color.LightGray,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
+                            )
+                        }
+                        Surface(
+                            color = if (batchTabActive) KeyframeViolet.copy(alpha = 0.22f) else StudioSurfaceVariant,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (batchTabActive) KeyframeViolet else StudioBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { batchTabActive = true }
+                                .testTag("export_mode_batch")
+                        ) {
+                            Text(
+                                text = "Batch Queue (${batchQueue.size})",
+                                color = if (batchTabActive) KeyframeViolet else Color.LightGray,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 8.dp)
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Button(
-                        onClick = {
-                            exportError = null
-                            isRendering = true
-                            renderProgress = 0f
-                            currentFrameNum = 0
-                            totalFrameCount = 0
-                            activeJob = coroutineScope.launch {
-                                try {
-                                    val result = VideoExporter.exportProjectToMp4(
-                                        context = context,
-                                        project = project,
-                                        resolution = selectedRes,
-                                        frameRate = selectedFps,
-                                        onProgress = { progress, frame, total ->
-                                            renderProgress = progress
-                                            currentFrameNum = frame
-                                            totalFrameCount = total
-                                        }
-                                    )
-                                    exportResult = result
-                                } catch (_: CancellationException) {
-                                    exportError = "Export cancelled"
-                                } catch (e: Exception) {
-                                    exportError = e.localizedMessage ?: "Video encoder failed on this device"
-                                } finally {
-                                    isRendering = false
+                    if (batchTabActive) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        onAddBatchJob(project, selectedRes, selectedFps, selectedBitrateMbps)
+                                    },
+                                    enabled = !isBatchExporting,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MotionCyan.copy(alpha = 0.18f),
+                                        contentColor = MotionCyan
+                                    ),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("batch_add_current_button")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Queue Current (${selectedRes.label.split(" ").first()})", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("start_export_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Start Export", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+
+                            val otherProjects = allProjects.filter { it.id != project.id }
+                            if (otherProjects.isNotEmpty()) {
+                                Text(
+                                    text = "Add Other Projects",
+                                    color = Color.Gray,
+                                    fontSize = 10.sp
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    otherProjects.forEach { proj ->
+                                        Surface(
+                                            color = StudioCardBg,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, StudioBorder),
+                                            modifier = Modifier.clickable(enabled = !isBatchExporting) {
+                                                onAddBatchJob(proj, proj.resolution, proj.frameRate, proj.resolution.bitrateMbps)
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "+ ${proj.title}",
+                                                color = Color.LightGray,
+                                                fontSize = 10.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (batchQueue.isEmpty()) {
+                                Surface(
+                                    color = StudioSurfaceVariant,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, StudioBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Queue is empty. Add current or saved projects to batch render sequentially.",
+                                        color = Color.Gray,
+                                        fontSize = 11.sp,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(16.dp)
+                                    )
+                                }
+                            } else {
+                                batchQueue.forEach { job ->
+                                    Surface(
+                                        color = StudioCardBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, StudioBorder),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("batch_job_${job.id}")
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = job.projectTitle,
+                                                        color = Color.White,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${job.resolution.label.split(" ").first()} • ${job.frameRate.fps}fps • ${job.bitrateMbps.roundToInt()} Mbps • ${job.status}",
+                                                        color = when (job.status) {
+                                                            "Done" -> SuccessEmerald
+                                                            "Failed" -> CutRose
+                                                            "Encoding" -> MotionCyan
+                                                            else -> Color.Gray
+                                                        },
+                                                        fontSize = 10.sp
+                                                    )
+                                                }
+                                                if (!isBatchExporting) {
+                                                    IconButton(
+                                                        onClick = { onRemoveBatchJob(job.id) },
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.Delete, contentDescription = "Remove Batch Job", tint = CutRose, modifier = Modifier.size(16.dp))
+                                                    }
+                                                }
+                                            }
+                                            if (job.progress > 0f && job.status != "Queued") {
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                LinearProgressIndicator(
+                                                    progress = { job.progress.coerceIn(0f, 1f) },
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(4.dp)
+                                                        .clip(RoundedCornerShape(2.dp)),
+                                                    color = if (job.status == "Done") SuccessEmerald else MotionCyan,
+                                                    trackColor = StudioSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = { onRunBatchExport(context) },
+                            enabled = batchQueue.isNotEmpty() && !isBatchExporting,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .testTag("batch_start_export_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = KeyframeViolet, contentColor = Color.White),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isBatchExporting) "Batch Encoding..." else "Run Batch Queue (${batchQueue.size})",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else {
+                        // Single Export Configuration Phase
+                        Column(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            if (exportError != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = CutRose.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, CutRose.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = CutRose, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            text = exportError.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = CutRose,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Quality Presets Strip
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Quality Presets",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.LightGray,
+                                    fontSize = 11.sp
+                                )
+                                Surface(
+                                    color = StudioSurfaceVariant,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, MotionCyan.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .clickable { showSavePresetInput = !showSavePresetInput }
+                                        .testTag("save_export_preset_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(Icons.Default.BookmarkAdd, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(12.dp))
+                                        Text("Save Preset", color = MotionCyan, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                            if (showSavePresetInput) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = newPresetName,
+                                        onValueChange = { newPresetName = it },
+                                        placeholder = { Text("Preset name", fontSize = 11.sp) },
+                                        singleLine = true,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White,
+                                            focusedBorderColor = MotionCyan,
+                                            unfocusedBorderColor = StudioBorder
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("export_preset_name_input")
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val clean = newPresetName.trim().ifBlank { "Custom ${selectedRes.label.split(" ").first()}" }
+                                            onSaveExportPreset(clean, selectedRes, selectedFps, selectedBitrateMbps)
+                                            newPresetName = ""
+                                            showSavePresetInput = false
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                displayedPresets.forEach { preset ->
+                                    val isMatch = selectedRes == preset.resolution &&
+                                        selectedFps == preset.frameRate &&
+                                        kotlin.math.abs(selectedBitrateMbps - preset.bitrateMbps) < 0.5f
+                                    Surface(
+                                        color = if (isMatch) MotionCyan.copy(alpha = 0.2f) else StudioCardBg,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, if (isMatch) MotionCyan else StudioBorder),
+                                        modifier = Modifier
+                                            .clickable {
+                                                selectedRes = preset.resolution
+                                                selectedFps = preset.frameRate
+                                                selectedBitrateMbps = preset.bitrateMbps
+                                            }
+                                            .testTag("export_preset_${preset.id}")
+                                    ) {
+                                        Text(
+                                            text = "${preset.name} (${preset.bitrateMbps.roundToInt()}M)",
+                                            color = if (isMatch) MotionCyan else Color.LightGray,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Text(
+                                text = "Resolution (${project.aspectRatio.ratioText} → ${targetDims.first}×${targetDims.second})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.LightGray,
+                                fontSize = 11.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ExportResolution.values().forEach { res ->
+                                    val isSel = res == selectedRes
+                                    val dims = VideoExporter.computeExportDimensions(project.aspectRatio, res)
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .border(1.dp, if (isSel) MotionCyan else StudioBorder, RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                selectedRes = res
+                                                selectedBitrateMbps = res.bitrateMbps
+                                            },
+                                        color = if (isSel) MotionCyan.copy(alpha = 0.2f) else StudioSurfaceVariant
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = res.label.split(" ").first(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isSel) MotionCyan else Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                            Text(
+                                                text = "${dims.first}×${dims.second}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.Gray,
+                                                fontSize = 9.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Text(
+                                text = "Frame Rate (FPS)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.LightGray,
+                                fontSize = 11.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                FrameRate.values().forEach { fps ->
+                                    val isSel = fps == selectedFps
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .border(1.dp, if (isSel) PlayheadAmber else StudioBorder, RoundedCornerShape(8.dp))
+                                            .clickable { selectedFps = fps },
+                                        color = if (isSel) PlayheadAmber.copy(alpha = 0.2f) else StudioSurfaceVariant
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Text(
+                                                text = "${fps.fps} FPS",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isSel) PlayheadAmber else Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                            Text(
+                                                text = if (fps.fps == 24) "Cinema" else if (fps.fps == 60) "Fluid" else "Standard",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color.Gray,
+                                                fontSize = 9.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            // Custom Bitrate Mbps Slider
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Target Bitrate",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.LightGray,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = String.format(Locale.US, "%.1f Mbps", selectedBitrateMbps),
+                                    color = MotionCyan,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Slider(
+                                value = selectedBitrateMbps,
+                                onValueChange = { selectedBitrateMbps = it },
+                                valueRange = 4f..50f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MotionCyan,
+                                    activeTrackColor = MotionCyan
+                                ),
+                                modifier = Modifier.testTag("export_bitrate_slider")
+                            )
+
+                            // Summary Card
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp)),
+                                color = StudioSurfaceVariant
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "Estimated File Size",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.Gray,
+                                            fontSize = 10.sp
+                                        )
+                                        Text(
+                                            text = estimatedMb,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MotionCyan,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Text(
+                                        text = "H.264 MP4 • ${project.durationMs / 1000}s",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.LightGray,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Button(
+                            onClick = {
+                                exportError = null
+                                isRendering = true
+                                renderProgress = 0f
+                                currentFrameNum = 0
+                                totalFrameCount = 0
+                                activeJob = coroutineScope.launch {
+                                    try {
+                                        val result = VideoExporter.exportProjectToMp4(
+                                            context = context,
+                                            project = project,
+                                            resolution = selectedRes,
+                                            frameRate = selectedFps,
+                                            bitrateMbpsOverride = selectedBitrateMbps,
+                                            onProgress = { progress, frame, total ->
+                                                renderProgress = progress
+                                                currentFrameNum = frame
+                                                totalFrameCount = total
+                                            }
+                                        )
+                                        exportResult = result
+                                    } catch (_: CancellationException) {
+                                        exportError = "Export cancelled"
+                                    } catch (e: Exception) {
+                                        exportError = e.localizedMessage ?: "Video encoder failed on this device"
+                                    } finally {
+                                        isRendering = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("start_export_button"),
+                            colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Start Export", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
                     }
                 } else if (isRendering) {
                     // Rendering Progress Phase

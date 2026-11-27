@@ -264,7 +264,7 @@ jobs:
           - **Workflow Run Number:** ${GITHUB_RUN_NUMBER}
           - **Workflow Run Attempt:** ${GITHUB_RUN_ATTEMPT}
           - **Source Commit SHA:** ${GITHUB_SHA}
-          - **Notice:** This APK is intended for testing only. It is signed with the project's consistent debug keystore (`debug.keystore.base64`).
+          - **Notice:** this release will be published soon. It is signed with the project's consistent debug keystore (`debug.keystore.base64`).
           EOF
 
           if [ "${{ steps.firebase_config.outputs.firebase_configured }}" != "true" ]; then

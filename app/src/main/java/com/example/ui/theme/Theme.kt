@@ -1,40 +1,102 @@
 package com.example.ui.theme
 
+import android.content.Context
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
-private val StudioColorScheme = darkColorScheme(
-    primary = MotionCyan,
-    onPrimary = Color(0xFF002026),
-    primaryContainer = Color(0xFF004D5A),
-    onPrimaryContainer = Color(0xFF70F3FF),
-    secondary = KeyframeViolet,
-    onSecondary = Color(0xFF25004D),
-    secondaryContainer = Color(0xFF4D1A7E),
-    onSecondaryContainer = Color(0xFFE9B8FF),
-    tertiary = PlayheadAmber,
-    onTertiary = Color(0xFF3B2500),
-    error = CutRose,
-    onError = Color.White,
-    background = StudioDarkBg,
-    onBackground = Color(0xFFF1F5F9),
-    surface = StudioSurface,
-    onSurface = Color(0xFFE2E8F0),
-    surfaceVariant = StudioSurfaceVariant,
-    onSurfaceVariant = Color(0xFF94A3B8),
-    outline = StudioBorder,
-    outlineVariant = StudioDivider
-)
+object ThemeManager {
+    private const val PREFS_NAME = "motioncut_theme_prefs"
+    private const val KEY_THEME = "selected_theme_preset"
+
+    private val _currentTheme = MutableStateFlow(AppThemePreset.MONOCHROME)
+    val currentTheme: StateFlow<AppThemePreset> = _currentTheme.asStateFlow()
+
+    private var initialized = false
+
+    fun initialize(context: Context) {
+        if (initialized) return
+        initialized = true
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedName = prefs.getString(KEY_THEME, AppThemePreset.MONOCHROME.name)
+        _currentTheme.value = runCatching {
+            AppThemePreset.valueOf(savedName ?: AppThemePreset.MONOCHROME.name)
+        }.getOrDefault(AppThemePreset.MONOCHROME)
+    }
+
+    fun setTheme(preset: AppThemePreset, context: Context? = null) {
+        _currentTheme.value = preset
+        context?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putString(KEY_THEME, preset.name)
+            ?.apply()
+    }
+}
+
+val LocalStudioPalette = staticCompositionLocalOf {
+    paletteForPreset(AppThemePreset.MONOCHROME)
+}
+
+@Composable
+fun studioPalette(): StudioPalette = LocalStudioPalette.current
 
 @Composable
 fun MyApplicationTheme(
+    themePreset: AppThemePreset = AppThemePreset.MONOCHROME,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = StudioColorScheme,
-        typography = Typography,
-        content = content
-    )
+    val palette = paletteForPreset(themePreset)
+    val colorScheme = if (palette.isLight) {
+        lightColorScheme(
+            primary = palette.accentPrimary,
+            onPrimary = palette.onAccentPrimary,
+            primaryContainer = palette.accentContainer,
+            onPrimaryContainer = palette.onAccentContainer,
+            secondary = palette.accentSecondary,
+            onSecondary = palette.onAccentPrimary,
+            tertiary = palette.accentTertiary,
+            error = palette.danger,
+            background = palette.darkBg,
+            onBackground = palette.textPrimary,
+            surface = palette.surface,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceVariant,
+            onSurfaceVariant = palette.textSecondary,
+            outline = palette.border,
+            outlineVariant = palette.divider
+        )
+    } else {
+        darkColorScheme(
+            primary = palette.accentPrimary,
+            onPrimary = palette.onAccentPrimary,
+            primaryContainer = palette.accentContainer,
+            onPrimaryContainer = palette.onAccentContainer,
+            secondary = palette.accentSecondary,
+            onSecondary = palette.onAccentPrimary,
+            tertiary = palette.accentTertiary,
+            error = palette.danger,
+            background = palette.darkBg,
+            onBackground = palette.textPrimary,
+            surface = palette.surface,
+            onSurface = palette.textPrimary,
+            surfaceVariant = palette.surfaceVariant,
+            onSurfaceVariant = palette.textSecondary,
+            outline = palette.border,
+            outlineVariant = palette.divider
+        )
+    }
+
+    CompositionLocalProvider(LocalStudioPalette provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }

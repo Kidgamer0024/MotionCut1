@@ -1,0 +1,420 @@
+package com.example.engine.gpu
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.LruCache
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import com.example.data.DeviceMediaScanner
+import com.example.engine.ColorGradingCompositor
+import com.example.engine.KeyframeEvaluator
+import com.example.model.ClipItem
+import com.example.model.ClipType
+import com.example.model.ColorGradingSettings
+import com.example.model.Project
+import com.example.model.ProxyStatus
+import com.example.model.TransformState
+import com.example.model.TransitionType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+
+private data class CachedColorMatrixEntry(
+    val colorFilter: ColorFilter,
+    val matrixValues: FloatArray
+)
+
+/**
+ * Hardware-accelerated timeline rendering coordinator.
+ * Responsibilities:
+ * 1. Pre-evaluates RenderFramePlan with track/time/alpha culling and RAM-cache fast paths.
+ * 2. Caches ColorMatrix/ColorFilter allocations per ColorGradingSettings in a bounded LRU cache.
+ * 3. Streams resolution-capped video/photo frames via GpuTexturePool for smooth 60fps scrubbing.
+ * 4. Tracks real-time pipeline telemetry (frame build ms, GPU draw ms, FPS, cache hits, culled count).
+ */
+class HardwareRenderPipeline {
+
+    private val _hardwareAccelerationEnabled = MutableStateFlow(true)
+    val hardwareAccelerationEnabled: StateFlow<Boolean> = _hardwareAccelerationEnabled.asStateFlow()
+
+    private val _previewRenderScale = MutableStateFlow(PreviewRenderScale.FULL)
+    val previewRenderScale: StateFlow<PreviewRenderScale> = _previewRenderScale.asStateFlow()
+
+    private val _telemetry = MutableStateFlow(PipelineTelemetry())
+    val telemetry: StateFlow<PipelineTelemetry> = _telemetry.asStateFlow()
+
+    private val defaultGrading = ColorGradingSettings()
+
+    private val colorFilterCache = object : LruCache<ColorGradingSettings, CachedColorMatrixEntry>(64) {
+        override fun sizeOf(key: ColorGradingSettings, value: CachedColorMatrixEntry): Int = 1
+    }
+
+    private val decodedResourceImageCache = ConcurrentHashMap<String, ImageBitmap>()
+
+    @Volatile
+    private var glSurfaceAttached = false
+
+    @Volatile
+    private var lastGpuDrawTimeMs = 0f
+
+    fun setHardwareAccelerationEnabled(enabled: Boolean) {
+        _hardwareAccelerationEnabled.value = enabled
+        updateTelemetrySnapshot(
+            activeLayers = _telemetry.value.activeLayerCount,
+            culledLayers = _telemetry.value.culledLayerCount,
+            buildTimeMs = _telemetry.value.lastFrameBuildMs
+        )
+    }
+
+    fun setPreviewRenderScale(scale: PreviewRenderScale) {
+        _previewRenderScale.value = scale
+        updateTelemetrySnapshot(
+            activeLayers = _telemetry.value.activeLayerCount,
+            culledLayers = _telemetry.value.culledLayerCount,
+            buildTimeMs = _telemetry.value.lastFrameBuildMs
+        )
+    }
+
+    fun cyclePreviewRenderScale(): PreviewRenderScale {
+        val next = _previewRenderScale.value.next()
+        setPreviewRenderScale(next)
+        return next
+    }
+
+    fun markGlSurfaceState(attached: Boolean) {
+        glSurfaceAttached = attached
+        updateTelemetrySnapshot(
+            activeLayers = _telemetry.value.activeLayerCount,
+            culledLayers = _telemetry.value.culledLayerCount,
+            buildTimeMs = _telemetry.value.lastFrameBuildMs
+        )
+    }
+
+    fun reportGpuFrameDrawn(gpuDrawMs: Float) {
+        lastGpuDrawTimeMs = gpuDrawMs
+        updateTelemetrySnapshot(
+            activeLayers = _telemetry.value.activeLayerCount,
+            culledLayers = _telemetry.value.culledLayerCount,
+            buildTimeMs = _telemetry.value.lastFrameBuildMs
+        )
+    }
+
+    fun getCachedColorFilterEntry(settings: ColorGradingSettings): Pair<ColorFilter, FloatArray> {
+        val cached = colorFilterCache.get(settings)
+        if (cached != null) {
+            return cached.colorFilter to cached.matrixValues
+        }
+        val cm = ColorGradingCompositor.createColorMatrix(settings)
+        val filter = ColorFilter.colorMatrix(cm)
+        val values = cm.values.copyOf()
+        colorFilterCache.put(settings, CachedColorMatrixEntry(filter, values))
+        return filter to values
+    }
+
+    /**
+     * Evaluates the entire timeline at [currentTimeMs] into an immutable [RenderFramePlan],
+     * culling invisible/off-range/zero-opacity layers and resolving speed-ramped source timestamps.
+     */
+    fun buildFramePlan(
+        project: Project,
+        currentTimeMs: Long,
+        selectedClipId: String? = null,
+        cachedTransformLookup: ((String) -> TransformState?)? = null
+    ): RenderFramePlan {
+        val tStartNs = System.nanoTime()
+        val scale = _previewRenderScale.value
+        val activeCamera = KeyframeEvaluator.evaluateActiveCameraTransform(project, currentTimeMs)
+
+        var culledCount = 0
+        var encounteredComposeOnlyLayer = false
+        val layerPlans = mutableListOf<RenderLayerPlan>()
+
+        for (track in project.tracks) {
+            if (!track.isVisible) {
+                culledCount += track.clips.size
+                continue
+            }
+            for (clip in track.clips) {
+                if (clip.type == ClipType.CAMERA) {
+                    culledCount++
+                    continue
+                }
+                if (currentTimeMs < clip.startTimeMs || currentTimeMs > clip.endTimeMs) {
+                    culledCount++
+                    continue
+                }
+
+                val transform = cachedTransformLookup?.invoke(clip.id)
+                    ?: KeyframeEvaluator.evaluateClipWorldTransform(
+                        clip = clip,
+                        project = project,
+                        currentTimeMs = currentTimeMs
+                    )
+
+                val isSelected = clip.id == selectedClipId
+                val activeTr = KeyframeEvaluator.evaluateInTransition(clip, currentTimeMs)
+                val trType = activeTr?.first ?: TransitionType.NONE
+                val trProg = activeTr?.second ?: 1f
+
+                val trAlpha = when (trType) {
+                    TransitionType.CROSS_FADE -> trProg
+                    TransitionType.WHIP_PAN -> (trProg * 1.4f).coerceIn(0.25f, 1f)
+                    else -> 1f
+                }
+                val effAlpha = (transform.opacity * trAlpha).coerceIn(0f, 1f)
+
+                // Alpha culling: skip completely transparent non-selected non-null layers
+                if (effAlpha <= 0.004f && !isSelected && clip.type != ClipType.NULL_OBJECT) {
+                    culledCount++
+                    continue
+                }
+
+                val trOffsetXRatio = when (trType) {
+                    TransitionType.SLIDE_LEFT -> (1f - trProg)
+                    TransitionType.SLIDE_RIGHT -> -(1f - trProg)
+                    TransitionType.WHIP_PAN -> (1f - trProg) * 1.2f
+                    else -> 0f
+                }
+                val trOffsetYRatio = when (trType) {
+                    TransitionType.SLIDE_UP -> (1f - trProg)
+                    else -> 0f
+                }
+                val trScale = when (trType) {
+                    TransitionType.ZOOM_IN -> 0.45f + 0.55f * trProg
+                    TransitionType.ZOOM_OUT -> 1.55f - 0.55f * trProg
+                    else -> 1f
+                }
+                val wipeFraction = if (trType == TransitionType.WIPE_RIGHT) {
+                    trProg.coerceIn(0.02f, 1f)
+                } else 1f
+
+                val clipGrading = if (clip.colorGrading != defaultGrading) {
+                    clip.colorGrading
+                } else {
+                    project.masterColorGrading
+                }
+                val (colorFilter, matrixVals) = getCachedColorFilterEntry(clipGrading)
+
+                val (velDx, velDy) = KeyframeEvaluator.evaluateClipVelocityDelta(clip, project, currentTimeMs)
+                val sourceTimeMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, currentTimeMs)
+
+                // Contiguous bottom layers (VIDEO_SAMPLE, COLOR_BG, LIGHT) without masks/effects/motion-blur
+                // can execute purely on the GLES20 surface pass while preserving exact z-order.
+                val eligibleForGl = !encounteredComposeOnlyLayer &&
+                    _hardwareAccelerationEnabled.value &&
+                    glSurfaceAttached &&
+                    (clip.type == ClipType.VIDEO_SAMPLE || clip.type == ClipType.COLOR_BG || clip.type == ClipType.LIGHT) &&
+                    clip.masks.isEmpty() &&
+                    clip.effects.none { it.isEnabled } &&
+                    !(clip.motionBlur.enabled && (abs(velDx) > 0.4f || abs(velDy) > 0.4f))
+
+                if (!eligibleForGl) {
+                    encounteredComposeOnlyLayer = true
+                }
+
+                layerPlans.add(
+                    RenderLayerPlan(
+                        clip = clip,
+                        isSelected = isSelected,
+                        worldTransform = transform,
+                        effectiveAlpha = effAlpha,
+                        effectiveScaleX = transform.scaleX * trScale,
+                        effectiveScaleY = transform.scaleY * trScale,
+                        colorGrading = clipGrading,
+                        colorFilter = colorFilter,
+                        colorMatrixValues = matrixVals,
+                        transitionType = trType,
+                        transitionProgress = trProg,
+                        wipeFraction = wipeFraction,
+                        transitionOffsetXRatio = trOffsetXRatio,
+                        transitionOffsetYRatio = trOffsetYRatio,
+                        motionBlurVelDx = velDx,
+                        motionBlurVelDy = velDy,
+                        sourceTimeMs = sourceTimeMs,
+                        isRenderableByGlBasePass = eligibleForGl
+                    )
+                )
+            }
+        }
+
+        val buildMs = ((System.nanoTime() - tStartNs) / 1_000_000.0).toFloat()
+        updateTelemetrySnapshot(
+            activeLayers = layerPlans.size,
+            culledLayers = culledCount,
+            buildTimeMs = buildMs
+        )
+
+        return RenderFramePlan(
+            timeMs = currentTimeMs,
+            projectId = project.id,
+            previewScale = scale,
+            activeCamera = activeCamera,
+            layers = layerPlans,
+            culledCount = culledCount,
+            buildTimeMs = buildMs
+        )
+    }
+
+    /**
+     * Resolves a preview-scaled ImageBitmap for a clip from GpuTexturePool or resource cache.
+     */
+    fun getFrameImageBitmapForClip(
+        clip: ClipItem,
+        sourceTimeMs: Long,
+        useProxies: Boolean,
+        previewScale: PreviewRenderScale,
+        resourceBitmaps: Map<Int, ImageBitmap>
+    ): ImageBitmap? {
+        val preferredUri = if (useProxies && clip.proxyStatus == ProxyStatus.READY && !clip.proxyUri.isNullOrBlank()) {
+            clip.proxyUri
+        } else {
+            clip.mediaUri
+        }
+        if (!preferredUri.isNullOrBlank()) {
+            val bucket = (sourceTimeMs / 66L) * 66L
+            val maxEdge = if (useProxies && clip.proxyStatus == ProxyStatus.READY) {
+                minOf(720, previewScale.maxEdgePx)
+            } else {
+                previewScale.maxEdgePx
+            }
+            val exact = GpuTexturePool.getCachedPreviewFrame(preferredUri, bucket, maxEdge)
+                ?: GpuTexturePool.getCachedPreviewFrame(preferredUri, 0L, maxEdge)
+            if (exact != null && !exact.isRecycled) {
+                val cacheKey = "${preferredUri}@$bucket@$maxEdge"
+                return decodedResourceImageCache.getOrPut(cacheKey) { exact.asImageBitmap() }
+            }
+        }
+        return clip.assetResId?.let { resourceBitmaps[it] }
+    }
+
+    /**
+     * Decodes/streams visible clip frames and 3D texture URIs on Dispatchers.IO into GpuTexturePool.
+     */
+    suspend fun preloadFramesForPlan(
+        context: Context,
+        plan: RenderFramePlan,
+        useProxies: Boolean
+    ): Int = withContext(Dispatchers.IO) {
+        var loadedCount = 0
+        val appCtx = context.applicationContext
+        val scale = plan.previewScale
+        for (layer in plan.layers) {
+            val clip = layer.clip
+            val targetUri = if (useProxies && clip.proxyStatus == ProxyStatus.READY && !clip.proxyUri.isNullOrBlank()) {
+                clip.proxyUri
+            } else {
+                clip.mediaUri
+            }
+            if (!targetUri.isNullOrBlank()) {
+                val isVid = clip.type == ClipType.VIDEO_SAMPLE &&
+                    DeviceMediaScanner.isVideoUri(appCtx, targetUri, isVideoHint = false)
+                val bmp = GpuTexturePool.decodeOrFetchPreviewFrame(
+                    context = appCtx,
+                    uriString = targetUri,
+                    isVideoHint = isVid,
+                    sourceTimeMs = layer.sourceTimeMs,
+                    previewScale = scale,
+                    frameBucketMs = 66L
+                )
+                if (bmp != null) {
+                    val bucket = if (isVid) (layer.sourceTimeMs / 66L) * 66L else 0L
+                    val key = GpuTexturePool.cacheKey(targetUri, bucket, scale.maxEdgePx)
+                    decodedResourceImageCache[key] = bmp.asImageBitmap()
+                    loadedCount++
+                }
+            }
+            val modelTexUri = clip.model3dConfig?.imageUri
+            if (!modelTexUri.isNullOrBlank()) {
+                val bmp = GpuTexturePool.decodeOrFetchPreviewFrame(
+                    context = appCtx,
+                    uriString = modelTexUri,
+                    isVideoHint = false,
+                    sourceTimeMs = 0L,
+                    previewScale = scale
+                )
+                if (bmp != null) {
+                    val key = GpuTexturePool.cacheKey(modelTexUri, 0L, scale.maxEdgePx)
+                    decodedResourceImageCache[key] = bmp.asImageBitmap()
+                    loadedCount++
+                }
+            }
+        }
+        if (decodedResourceImageCache.size > 48) {
+            decodedResourceImageCache.clear()
+        }
+        updateTelemetrySnapshot(
+            activeLayers = plan.layers.size,
+            culledLayers = plan.culledCount,
+            buildTimeMs = plan.buildTimeMs
+        )
+        loadedCount
+    }
+
+    fun getCachedTextureImageBitmap(uriString: String, previewScale: PreviewRenderScale): ImageBitmap? {
+        val key = GpuTexturePool.cacheKey(uriString, 0L, previewScale.maxEdgePx)
+        return decodedResourceImageCache[key]
+    }
+
+    fun decodeResourceScaled(
+        context: Context,
+        resId: Int,
+        previewScale: PreviewRenderScale
+    ): ImageBitmap? {
+        val key = "res:$resId@${previewScale.maxEdgePx}"
+        decodedResourceImageCache[key]?.let { return it }
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeResource(context.resources, resId, bounds)
+            var sampleSize = 1
+            while ((bounds.outWidth / sampleSize) > previewScale.maxEdgePx * 2 ||
+                (bounds.outHeight / sampleSize) > previewScale.maxEdgePx * 2
+            ) {
+                sampleSize *= 2
+            }
+            val opts = DeviceMediaScanner.transparentBitmapOptions(sampleSize)
+            BitmapFactory.decodeResource(context.resources, resId, opts)?.asImageBitmap()?.also {
+                decodedResourceImageCache[key] = it
+            }
+        }.getOrNull()
+    }
+
+    private fun updateTelemetrySnapshot(
+        activeLayers: Int,
+        culledLayers: Int,
+        buildTimeMs: Float
+    ) {
+        val backend = when {
+            !_hardwareAccelerationEnabled.value -> HardwareBackend.SOFTWARE_COMPAT
+            glSurfaceAttached -> HardwareBackend.GLES20_GPU
+            else -> HardwareBackend.RENDER_NODE_HW
+        }
+        val totalFrameCostMs = (buildTimeMs + lastGpuDrawTimeMs).coerceAtLeast(0.5f)
+        val estFps = (1000f / totalFrameCostMs).coerceIn(1f, 120f)
+        _telemetry.value = PipelineTelemetry(
+            backend = backend,
+            isHardwareAccelerated = _hardwareAccelerationEnabled.value,
+            previewScale = _previewRenderScale.value,
+            activeLayerCount = activeLayers,
+            culledLayerCount = culledLayers,
+            gpuTextureCount = GpuTexturePool.activeGlTextureCount(),
+            framePoolHits = GpuTexturePool.hits.get(),
+            framePoolMisses = GpuTexturePool.misses.get(),
+            lastFrameBuildMs = buildTimeMs,
+            lastGpuDrawMs = lastGpuDrawTimeMs,
+            estimatedFps = estFps,
+            textureMemoryKb = GpuTexturePool.estimatedMemoryKb(),
+            hardwareVideoFramesDecoded = GpuTexturePool.decodedVideoFrames.get()
+        )
+    }
+
+    fun release() {
+        decodedResourceImageCache.clear()
+        colorFilterCache.evictAll()
+    }
+}

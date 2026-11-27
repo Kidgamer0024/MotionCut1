@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
@@ -96,6 +97,7 @@ import com.example.ui.CloudSyncState
 import com.example.ui.EditorViewModel
 import com.example.ui.ProjectSortMode
 import com.example.ui.components.ExportRenderDialog
+import com.example.ui.components.ThemePickerDialog
 import com.example.ui.theme.CutRose
 import com.example.ui.theme.KeyframeViolet
 import com.example.ui.theme.MotionCyan
@@ -107,6 +109,8 @@ import com.example.ui.theme.StudioDivider
 import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceVariant
 import com.example.ui.theme.SuccessEmerald
+import com.example.ui.theme.ThemeManager
+import com.example.ui.theme.studioPalette
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,6 +129,8 @@ fun LandingScreen(
     val sortMode by viewModel.projectSortMode.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
     val currentProject by viewModel.currentProject.collectAsStateWithLifecycle()
+    val currentTheme by ThemeManager.currentTheme.collectAsStateWithLifecycle()
+    val palette = studioPalette()
 
     // Dialog States
     var projectToRename by remember { mutableStateOf<ProjectEntity?>(null) }
@@ -132,15 +138,16 @@ fun LandingScreen(
     var projectToDelete by remember { mutableStateOf<ProjectEntity?>(null) }
     var projectIdToExport by remember { mutableStateOf<String?>(null) }
     var showNewProjectDialog by remember { mutableStateOf(false) }
+    var showThemePickerDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = StudioDarkBg,
+        containerColor = palette.darkBg,
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { showNewProjectDialog = true },
-                containerColor = MotionCyan,
-                contentColor = Color.Black,
+                containerColor = palette.accentPrimary,
+                contentColor = palette.onAccentPrimary,
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text("New Project", fontWeight = FontWeight.Bold) },
                 modifier = Modifier.testTag("new_project_fab")
@@ -167,8 +174,10 @@ fun LandingScreen(
                     totalProjects = allProjectsCount.size,
                     userDisplayName = userDisplayName,
                     userEmail = userEmail,
+                    themeName = currentTheme.displayName,
                     onSignOutClicked = onSignOutClicked,
                     onSignInClicked = onSignInClicked,
+                    onThemePickerClicked = { showThemePickerDialog = true },
                     onNewProjectClicked = { showNewProjectDialog = true }
                 )
             }
@@ -183,18 +192,7 @@ fun LandingScreen(
                 )
             }
 
-            // 3. Quick-Start Creation Templates
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                QuickTemplateRow(
-                    onCreateFromTemplate = { title, aspect, fps, res ->
-                        viewModel.createProject(title, aspect, fps, res)
-                        val created = viewModel.currentProject.value
-                        onOpenProject(created.id)
-                    }
-                )
-            }
-
-            // 4. Section Title
+            // 3. Section Title
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Row(
                     modifier = Modifier
@@ -210,24 +208,24 @@ fun LandingScreen(
                         Icon(
                             imageVector = Icons.Default.Folder,
                             contentDescription = null,
-                            tint = MotionCyan,
+                            tint = palette.accentPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = "Saved Projects",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Surface(
                             shape = CircleShape,
-                            color = StudioSurfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, StudioBorder)
+                            color = palette.surfaceVariant,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.border)
                         ) {
                             Text(
                                 text = "${projects.size}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MotionCyan,
+                                color = palette.accentPrimary,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
@@ -506,6 +504,14 @@ fun LandingScreen(
             onDismiss = { projectIdToExport = null }
         )
     }
+
+    if (showThemePickerDialog) {
+        ThemePickerDialog(
+            currentTheme = currentTheme,
+            onSelectTheme = { showThemePickerDialog = false },
+            onDismiss = { showThemePickerDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -513,20 +519,23 @@ private fun LandingHeader(
     totalProjects: Int,
     userDisplayName: String?,
     userEmail: String?,
+    themeName: String,
     onSignOutClicked: (() -> Unit)?,
     onSignInClicked: (() -> Unit)?,
+    onThemePickerClicked: () -> Unit,
     onNewProjectClicked: () -> Unit
 ) {
+    val palette = studioPalette()
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .border(
                 1.dp,
-                Brush.horizontalGradient(listOf(MotionCyan.copy(alpha = 0.5f), KeyframeViolet.copy(alpha = 0.4f))),
+                Brush.horizontalGradient(listOf(palette.accentPrimary.copy(alpha = 0.45f), palette.border)),
                 RoundedCornerShape(16.dp)
             ),
-        color = StudioSurface
+        color = palette.surface
     ) {
         Box(
             modifier = Modifier
@@ -534,7 +543,7 @@ private fun LandingHeader(
                 .background(
                     Brush.radialGradient(
                         colors = listOf(
-                            MotionCyan.copy(alpha = 0.12f),
+                            palette.accentPrimary.copy(alpha = 0.08f),
                             Color.Transparent
                         )
                     )
@@ -554,15 +563,15 @@ private fun LandingHeader(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MotionCyan.copy(alpha = 0.18f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MotionCyan.copy(alpha = 0.4f)),
+                            color = palette.accentPrimary.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.35f)),
                             modifier = Modifier.size(40.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Videocam,
                                     contentDescription = null,
-                                    tint = MotionCyan,
+                                    tint = palette.accentPrimary,
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -574,18 +583,18 @@ private fun LandingHeader(
                                     text = "MotionCut",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
+                                    color = palette.textPrimary
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
-                                    color = CutRose.copy(alpha = 0.25f),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, CutRose.copy(alpha = 0.5f))
+                                    color = palette.accentContainer,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.border)
                                 ) {
                                     Text(
                                         text = "PRO",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = CutRose,
+                                        color = palette.onAccentContainer,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 9.sp,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -597,7 +606,7 @@ private fun LandingHeader(
                                     ?: userEmail?.takeIf { it.isNotBlank() }
                                     ?: "Advanced Mobile Video & Motion Studio",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray,
+                                color = palette.textMuted,
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -607,29 +616,59 @@ private fun LandingHeader(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = palette.surfaceVariant,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onThemePickerClicked() }
+                                .testTag("landing_theme_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Palette,
+                                    contentDescription = "Theme: $themeName",
+                                    tint = palette.accentPrimary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = themeName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+
                         // Total project counter pill
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = StudioSurfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, StudioBorder)
+                            color = palette.surfaceVariant,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.border)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Storage,
                                     contentDescription = null,
-                                    tint = PlayheadAmber,
+                                    tint = palette.accentTertiary,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = "$totalProjects Saved",
+                                    text = "$totalProjects",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.LightGray,
+                                    color = palette.textSecondary,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 11.sp
                                 )
@@ -642,22 +681,22 @@ private fun LandingHeader(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, StudioBorder, RoundedCornerShape(8.dp))
-                                    .background(StudioSurfaceVariant)
+                                    .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+                                    .background(palette.surfaceVariant)
                                     .testTag("sign_out_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Logout,
                                     contentDescription = "Sign Out",
-                                    tint = Color.LightGray,
+                                    tint = palette.textSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                         } else if (onSignInClicked != null) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = MotionCyan.copy(alpha = 0.16f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MotionCyan.copy(alpha = 0.65f)),
+                                color = palette.accentPrimary.copy(alpha = 0.14f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.55f)),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(8.dp))
@@ -670,7 +709,7 @@ private fun LandingHeader(
                                 ) {
                                     Text(
                                         text = "Sign In",
-                                        color = MotionCyan,
+                                        color = palette.accentPrimary,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp
                                     )
@@ -690,8 +729,8 @@ private fun LandingHeader(
                         .height(46.dp)
                         .testTag("new_project_hero_button"),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MotionCyan,
-                        contentColor = Color.Black
+                        containerColor = palette.accentPrimary,
+                        contentColor = palette.onAccentPrimary
                     ),
                     shape = RoundedCornerShape(10.dp)
                 ) {
@@ -719,6 +758,7 @@ private fun LandingSearchAndSortBar(
     sortMode: ProjectSortMode,
     onSortModeChanged: (ProjectSortMode) -> Unit
 ) {
+    val palette = studioPalette()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -727,12 +767,12 @@ private fun LandingSearchAndSortBar(
         OutlinedTextField(
             value = searchQuery,
             onValueChange = onSearchQueryChanged,
-            placeholder = { Text("Search projects by name...", color = Color.Gray, fontSize = 13.sp) },
+            placeholder = { Text("Search projects by name...", color = palette.textMuted, fontSize = 13.sp) },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Default.Search,
                     contentDescription = "Search",
-                    tint = if (searchQuery.isNotEmpty()) MotionCyan else Color.Gray,
+                    tint = if (searchQuery.isNotEmpty()) palette.accentPrimary else palette.textMuted,
                     modifier = Modifier.size(18.dp)
                 )
             },
@@ -745,7 +785,7 @@ private fun LandingSearchAndSortBar(
                         Icon(
                             imageVector = Icons.Default.Clear,
                             contentDescription = "Clear search",
-                            tint = Color.LightGray,
+                            tint = palette.textSecondary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -753,12 +793,12 @@ private fun LandingSearchAndSortBar(
             },
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = MotionCyan,
-                unfocusedBorderColor = StudioBorder,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedContainerColor = StudioSurface,
-                unfocusedContainerColor = StudioSurface
+                focusedBorderColor = palette.accentPrimary,
+                unfocusedBorderColor = palette.border,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary,
+                focusedContainerColor = palette.surface,
+                unfocusedContainerColor = palette.surface
             ),
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
@@ -775,7 +815,7 @@ private fun LandingSearchAndSortBar(
             Icon(
                 imageVector = Icons.Default.Sort,
                 contentDescription = null,
-                tint = Color.Gray,
+                tint = palette.textMuted,
                 modifier = Modifier.size(16.dp)
             )
             ProjectSortMode.values().forEach { mode ->
@@ -791,107 +831,20 @@ private fun LandingSearchAndSortBar(
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MotionCyan.copy(alpha = 0.2f),
-                        selectedLabelColor = MotionCyan,
-                        containerColor = StudioSurface,
-                        labelColor = Color.LightGray
+                        selectedContainerColor = palette.accentContainer,
+                        selectedLabelColor = palette.onAccentContainer,
+                        containerColor = palette.surface,
+                        labelColor = palette.textSecondary
                     ),
                     border = FilterChipDefaults.filterChipBorder(
                         enabled = true,
                         selected = isSelected,
-                        borderColor = StudioBorder,
-                        selectedBorderColor = MotionCyan
+                        borderColor = palette.border,
+                        selectedBorderColor = palette.accentPrimary
                     ),
                     modifier = Modifier.testTag("sort_chip_${mode.name}")
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun QuickTemplateRow(
-    onCreateFromTemplate: (String, AspectRatio, FrameRate, ExportResolution) -> Unit
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text(
-            text = "Quick Presets",
-            style = MaterialTheme.typography.labelMedium,
-            color = Color.LightGray,
-            fontWeight = FontWeight.Bold
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TemplateChip(
-                label = "TikTok / Reels",
-                ratio = "9:16",
-                color = MotionCyan,
-                modifier = Modifier.weight(1f)
-            ) {
-                onCreateFromTemplate("TikTok Motion Edit", AspectRatio.PORTRAIT_9_16, FrameRate.FPS_60, ExportResolution.FHD_1080P)
-            }
-
-            TemplateChip(
-                label = "YouTube",
-                ratio = "16:9",
-                color = CutRose,
-                modifier = Modifier.weight(1f)
-            ) {
-                onCreateFromTemplate("YouTube 4K Cinema", AspectRatio.LANDSCAPE_16_9, FrameRate.FPS_24, ExportResolution.UHD_4K)
-            }
-
-            TemplateChip(
-                label = "Instagram",
-                ratio = "1:1",
-                color = KeyframeViolet,
-                modifier = Modifier.weight(1f)
-            ) {
-                onCreateFromTemplate("Insta Square Reel", AspectRatio.SQUARE_1_1, FrameRate.FPS_30, ExportResolution.FHD_1080P)
-            }
-        }
-    }
-}
-
-@Composable
-private fun TemplateChip(
-    label: String,
-    ratio: String,
-    color: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, StudioBorder, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
-        color = StudioSurface
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = ratio,
-                style = MaterialTheme.typography.labelSmall,
-                color = color,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 11.sp
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

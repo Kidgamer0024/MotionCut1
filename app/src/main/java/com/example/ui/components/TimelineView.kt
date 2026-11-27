@@ -1,12 +1,16 @@
 package com.example.ui.components
 
+import android.os.Debug
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,58 +28,72 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.CallSplit
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Diamond
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Redo
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.Undo
-import androidx.compose.material.icons.filled.VolumeMute
-import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.engine.gpu.GpuTexturePool
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import com.example.model.AnimatableProperty
 import com.example.model.ClipItem
+import com.example.model.ClipType
 import com.example.model.Project
 import com.example.model.Track
-import com.example.ui.theme.CutRose
+import com.example.model.TrackType
+import com.example.model.TransitionType
 import com.example.ui.theme.KeyframeViolet
 import com.example.ui.theme.MotionCyan
 import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
 import com.example.ui.theme.StudioDivider
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.SuccessEmerald
+import com.example.ui.theme.studioPalette
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 @Composable
 fun TimelineView(
@@ -83,6 +101,8 @@ fun TimelineView(
     currentTimeMs: Long,
     selectedClipId: String?,
     activeProperty: AnimatableProperty,
+    isPlaying: Boolean = false,
+    onTogglePlay: () -> Unit = {},
     canUndo: Boolean = false,
     canRedo: Boolean = false,
     onUndo: () -> Unit = {},
@@ -90,163 +110,183 @@ fun TimelineView(
     onSeek: (Long) -> Unit,
     onSelectClip: (String?) -> Unit,
     onSelectProperty: (AnimatableProperty) -> Unit = {},
-    onSplitClip: (String, Long) -> Unit,
-    onDuplicateClip: (String) -> Unit,
-    onDeleteClip: (String) -> Unit,
+    onSplitClip: (String, Long) -> Unit = { _, _ -> },
+    onDuplicateClip: (String) -> Unit = {},
+    onDeleteClip: (String) -> Unit = {},
     onToggleKeyframe: (String) -> Unit,
     onAddClipRequested: () -> Unit,
     onRecordVoiceOverRequested: () -> Unit = {},
+    isMagneticSnapEnabled: Boolean = true,
+    onToggleMagneticSnap: () -> Unit = {},
+    ramPreviewEnabled: Boolean = false,
+    ramCacheProgress: Float = 0f,
+    onToggleRamPreview: () -> Unit = {},
+    onMoveClip: (String, Long) -> Unit = { _, _ -> },
+    onOpenTransitionEditor: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
     var showPropMenu by remember { mutableStateOf(false) }
+    var snapGuideTimeMs by remember { mutableStateOf<Long?>(null) }
     val pxPerSecond = 80f // 80dp per second zoom level
     val totalWidthDp = (project.durationMs / 1000f * pxPerSecond).coerceAtLeast(360f).dp
 
-    // Selected clip details
     val selectedClip = selectedClipId?.let { project.findClip(it) }
     val isMoveActive = activeProperty == AnimatableProperty.POSITION_X || activeProperty == AnimatableProperty.POSITION_Y
-    val activePropertyLabel = if (isMoveActive) "Move" else activeProperty.displayName
-    val hasKeyframeAtPlayhead = if (isMoveActive) {
-        selectedClip?.hasKeyframeAt(AnimatableProperty.POSITION_X, currentTimeMs) == true ||
-            selectedClip?.hasKeyframeAt(AnimatableProperty.POSITION_Y, currentTimeMs) == true
-    } else {
-        selectedClip?.hasKeyframeAt(activeProperty, currentTimeMs) == true
+    val isPivotActive = activeProperty == AnimatableProperty.PIVOT_X || activeProperty == AnimatableProperty.PIVOT_Y
+    val activePropertyLabel = when {
+        isMoveActive -> "Move"
+        isPivotActive -> "Pivot"
+        else -> activeProperty.displayName
+    }
+    val hasKeyframeAtPlayhead = when {
+        isMoveActive -> {
+            selectedClip?.hasKeyframeAt(AnimatableProperty.POSITION_X, currentTimeMs) == true ||
+                selectedClip?.hasKeyframeAt(AnimatableProperty.POSITION_Y, currentTimeMs) == true
+        }
+        isPivotActive -> {
+            selectedClip?.hasKeyframeAt(AnimatableProperty.PIVOT_X, currentTimeMs) == true ||
+                selectedClip?.hasKeyframeAt(AnimatableProperty.PIVOT_Y, currentTimeMs) == true
+        }
+        else -> selectedClip?.hasKeyframeAt(activeProperty, currentTimeMs) == true
     }
 
+    // Collect all snap points (playhead + whole seconds + clip start/end edges)
+    val allClipEdges = remember(project) {
+        project.tracks.flatMap { t -> t.clips }.map { Triple(it.id, it.startTimeMs, it.endTimeMs) }
+    }
+
+    var showLiveRamUsage by remember { mutableStateOf(false) }
+    var liveRamMb by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(showLiveRamUsage) {
+        if (showLiveRamUsage) {
+            while (true) {
+                val runtime = Runtime.getRuntime()
+                val jvmUsedMb = (runtime.totalMemory() - runtime.freeMemory()).coerceAtLeast(0L) / (1024f * 1024f)
+                val nativeUsedMb = Debug.getNativeHeapAllocatedSize().coerceAtLeast(0L) / (1024f * 1024f)
+                val gpuPoolMb = GpuTexturePool.estimatedMemoryKb() / 1024f
+                liveRamMb = jvmUsedMb + nativeUsedMb + gpuPoolMb
+                delay(500L)
+            }
+        }
+    }
+
+    val palette = studioPalette()
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
     ) {
-        // Quick Action Bar (CapCut / Alight Motion split, keyframe diamond, duplicate, delete, undo, redo)
+        // Minimalist Timeline Action Bar (Timecode Left, Centered Play & Keyframe Right-of-Play, Live RAM Toggle Right)
         Surface(
-            color = StudioSurfaceVariant,
+            color = palette.surfaceVariant,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(46.dp)
-                .border(1.dp, StudioBorder)
+                .height(44.dp)
+                .border(1.dp, palette.border)
         ) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 10.dp)
             ) {
+                // Left: Minimalist Timecode
+                val curSec = (currentTimeMs / 1000f).coerceAtLeast(0f)
+                val totSec = (project.durationMs / 1000f).coerceAtLeast(0.1f)
+                val curMin = (curSec / 60).toInt()
+                val curRemSec = (curSec % 60).toInt()
+                val totMin = (totSec / 60).toInt()
+                val totRemSec = (totSec % 60).toInt()
+                val timecodeText = String.format(java.util.Locale.US, "%02d:%02d / %02d:%02d", curMin, curRemSec, totMin, totRemSec)
+
+                Text(
+                    text = timecodeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.dockForeground.copy(alpha = 0.72f),
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .testTag("timeline_timecode_display")
+                )
+
+                // Center: Minimalist Play/Pause button + Keyframe Diamond button to its right
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Undo Button
-                    IconButton(
-                        onClick = onUndo,
-                        enabled = canUndo,
+                    Surface(
+                        onClick = onTogglePlay,
+                        shape = CircleShape,
+                        color = if (isPlaying) palette.accentPrimary else palette.dockForeground.copy(alpha = 0.12f),
+                        contentColor = if (isPlaying) palette.onAccentPrimary else palette.dockForeground,
                         modifier = Modifier
-                            .size(36.dp)
-                            .testTag("timeline_undo_button")
+                            .size(32.dp)
+                            .testTag("play_pause_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Undo,
-                            contentDescription = "Undo",
-                            tint = if (canUndo) Color.White else Color.DarkGray,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
 
-                    // Redo Button
-                    IconButton(
-                        onClick = onRedo,
-                        enabled = canRedo,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("timeline_redo_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Redo,
-                            contentDescription = "Redo",
-                            tint = if (canRedo) Color.White else Color.DarkGray,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    // Split Button
-                    IconButton(
-                        onClick = {
-                            if (selectedClipId != null) {
-                                onSplitClip(selectedClipId, currentTimeMs)
-                            }
-                        },
-                        enabled = selectedClipId != null,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("split_clip_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CallSplit,
-                            contentDescription = "Split Clip at Playhead",
-                            tint = if (selectedClipId != null) MotionCyan else Color.DarkGray,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    // Keyframe Diamond Button + Property Selector
                     Box {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Surface(
-                                color = if (hasKeyframeAtPlayhead) KeyframeViolet else KeyframeViolet.copy(alpha = 0.2f),
-                                shape = RoundedCornerShape(18.dp),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    if (hasKeyframeAtPlayhead) Color.White else KeyframeViolet
-                                ),
-                                modifier = Modifier
-                                    .clickable(enabled = selectedClipId != null) {
-                                        if (selectedClipId != null) {
-                                            onToggleKeyframe(selectedClipId)
-                                        }
-                                    }
-                                    .testTag("keyframe_diamond_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Diamond,
-                                        contentDescription = "Add or Remove Keyframe",
-                                        tint = if (hasKeyframeAtPlayhead) Color.White else KeyframeViolet,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (hasKeyframeAtPlayhead) "$activePropertyLabel ●" else "+ $activePropertyLabel",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (hasKeyframeAtPlayhead) Color.White else KeyframeViolet,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp
-                                    )
+                        Surface(
+                            onClick = {
+                                if (selectedClipId != null) {
+                                    onToggleKeyframe(selectedClipId)
                                 }
-                            }
-
-                            Surface(
-                                color = StudioDarkBg,
-                                shape = RoundedCornerShape(10.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, StudioBorder),
-                                modifier = Modifier
-                                    .clickable { showPropMenu = true }
-                                    .testTag("timeline_keyframe_property_button")
+                            },
+                            enabled = selectedClipId != null,
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (hasKeyframeAtPlayhead) KeyframeViolet
+                                   else if (selectedClipId != null) KeyframeViolet.copy(alpha = 0.14f)
+                                   else Color.Transparent,
+                            border = if (selectedClipId != null) BorderStroke(
+                                1.dp,
+                                if (hasKeyframeAtPlayhead) KeyframeViolet else KeyframeViolet.copy(alpha = 0.45f)
+                            ) else BorderStroke(1.dp, palette.border.copy(alpha = 0.3f)),
+                            modifier = Modifier
+                                .height(32.dp)
+                                .testTag("keyframe_diamond_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_keyframe_custom),
+                                    contentDescription = "Add or Remove Keyframe",
+                                    colorFilter = ColorFilter.tint(
+                                        if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f)
+                                        else if (hasKeyframeAtPlayhead) Color.White
+                                        else KeyframeViolet
+                                    ),
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (hasKeyframeAtPlayhead) "$activePropertyLabel ●" else "+ $activePropertyLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f)
+                                            else if (hasKeyframeAtPlayhead) Color.White else KeyframeViolet,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp
+                                )
                                 Icon(
                                     imageVector = Icons.Default.ArrowDropDown,
                                     contentDescription = "Choose Keyframe Property",
-                                    tint = KeyframeViolet,
+                                    tint = if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f) else KeyframeViolet,
                                     modifier = Modifier
-                                        .padding(2.dp)
-                                        .size(18.dp)
+                                        .size(16.dp)
+                                        .clickable(enabled = selectedClipId != null) { showPropMenu = true }
+                                        .testTag("timeline_keyframe_property_button")
                                 )
                             }
                         }
@@ -256,10 +296,18 @@ fun TimelineView(
                             onDismissRequest = { showPropMenu = false }
                         ) {
                             AnimatableProperty.entries
-                                .filter { it != AnimatableProperty.POSITION_Y }
+                                .filter { it != AnimatableProperty.POSITION_Y && it != AnimatableProperty.PIVOT_Y }
                                 .forEach { prop ->
-                                    val label = if (prop == AnimatableProperty.POSITION_X) "Move" else prop.displayName
-                                    val isCur = if (prop == AnimatableProperty.POSITION_X) isMoveActive else prop == activeProperty
+                                    val label = when (prop) {
+                                        AnimatableProperty.POSITION_X -> "Move (X/Y)"
+                                        AnimatableProperty.PIVOT_X -> "Pivot (X/Y)"
+                                        else -> prop.displayName
+                                    }
+                                    val isCur = when (prop) {
+                                        AnimatableProperty.POSITION_X -> isMoveActive
+                                        AnimatableProperty.PIVOT_X -> isPivotActive
+                                        else -> prop == activeProperty
+                                    }
                                     DropdownMenuItem(
                                         text = {
                                             Text(
@@ -276,109 +324,140 @@ fun TimelineView(
                                 }
                         }
                     }
-
-                    // Duplicate Button
-                    IconButton(
-                        onClick = {
-                            if (selectedClipId != null) {
-                                onDuplicateClip(selectedClipId)
-                            }
-                        },
-                        enabled = selectedClipId != null,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("duplicate_clip_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ContentCopy,
-                            contentDescription = "Duplicate Clip",
-                            tint = if (selectedClipId != null) Color.LightGray else Color.DarkGray,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-
-                    // Delete Button
-                    IconButton(
-                        onClick = {
-                            if (selectedClipId != null) {
-                                onDeleteClip(selectedClipId)
-                            }
-                        },
-                        enabled = selectedClipId != null,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("delete_clip_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete Clip",
-                            tint = if (selectedClipId != null) CutRose else Color.DarkGray,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Right: Live RAM usage toggle
+                Surface(
+                    color = if (showLiveRamUsage) SuccessEmerald.copy(alpha = 0.16f) else palette.darkBg.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (showLiveRamUsage) SuccessEmerald.copy(alpha = 0.6f) else palette.border
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .clickable { showLiveRamUsage = !showLiveRamUsage }
+                        .testTag("timeline_live_ram_toggle_button")
                 ) {
-                    // Record Voice-over Action Button
-                    Surface(
-                        color = CutRose.copy(alpha = 0.2f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CutRose.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .clickable { onRecordVoiceOverRequested() }
-                            .testTag("open_voiceover_button")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Mic,
-                                contentDescription = "Record Voice-over",
-                                tint = CutRose,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Voiceover",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CutRose,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-
-                    // Add Clip / Track action
-                    Surface(
-                        color = MotionCyan.copy(alpha = 0.15f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MotionCyan.copy(alpha = 0.4f)),
-                        modifier = Modifier.clickable { onAddClipRequested() }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Add Layer / Clip",
-                                tint = MotionCyan,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Add Layer",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MotionCyan,
-                                fontSize = 11.sp
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Memory,
+                            contentDescription = "Toggle Live RAM Usage",
+                            tint = if (showLiveRamUsage) SuccessEmerald else palette.textSecondary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (showLiveRamUsage) String.format(java.util.Locale.US, "%.0f MB", liveRamMb) else "RAM",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (showLiveRamUsage) SuccessEmerald else palette.textSecondary,
+                            fontFamily = if (showLiveRamUsage) FontFamily.Monospace else FontFamily.Default,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            maxLines = 1
+                        )
                     }
                 }
+            }
+        }
+
+        // Compact Timeline Assist Bar: Magnetic Snap Toggle & RAM Preview Cache Progress
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(palette.surface)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    color = if (isMagneticSnapEnabled) MotionCyan.copy(alpha = 0.16f) else palette.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isMagneticSnapEnabled) MotionCyan.copy(alpha = 0.55f) else palette.border
+                    ),
+                    modifier = Modifier
+                        .clickable { onToggleMagneticSnap() }
+                        .testTag("timeline_snap_toggle_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Straighten,
+                            contentDescription = "Toggle Magnetic Snap",
+                            tint = if (isMagneticSnapEnabled) MotionCyan else palette.textMuted,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = if (isMagneticSnapEnabled) "Snap On" else "Snap Off",
+                            color = if (isMagneticSnapEnabled) MotionCyan else palette.textMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                Surface(
+                    color = if (ramPreviewEnabled) SuccessEmerald.copy(alpha = 0.16f) else palette.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (ramPreviewEnabled) SuccessEmerald.copy(alpha = 0.55f) else palette.border
+                    ),
+                    modifier = Modifier
+                        .clickable { onToggleRamPreview() }
+                        .testTag("timeline_ram_preview_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Memory,
+                            contentDescription = "Toggle RAM Preview Cache",
+                            tint = if (ramPreviewEnabled) SuccessEmerald else palette.textMuted,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        val pct = (ramCacheProgress * 100f).toInt().coerceIn(0, 100)
+                        Text(
+                            text = if (ramPreviewEnabled) "RAM $pct%" else "RAM Cache",
+                            color = if (ramPreviewEnabled) SuccessEmerald else palette.textMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            if (ramPreviewEnabled) {
+                LinearProgressIndicator(
+                    progress = { ramCacheProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .width(86.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .testTag("timeline_ram_cache_progress"),
+                    color = SuccessEmerald,
+                    trackColor = palette.border
+                )
+            } else {
+                Text(
+                    text = "Drag clip to move • Tap Tr for transition",
+                    color = palette.textMuted.copy(alpha = 0.65f),
+                    fontSize = 9.sp
+                )
             }
         }
 
@@ -390,12 +469,12 @@ fun TimelineView(
                 .horizontalScroll(scrollState)
         ) {
             Column(modifier = Modifier.width(totalWidthDp)) {
-                // 1. Time Ruler Bar
+                // 1. Time Ruler Bar (plus RAM Preview green cache line along bottom edge)
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(24.dp)
-                        .background(StudioDarkBg)
+                        .background(palette.darkBg)
                         .pointerInput(project.durationMs) {
                             detectTapGestures { offset ->
                                 val timeMs = (offset.x / (pxPerSecond * density) * 1000f).toLong()
@@ -408,18 +487,26 @@ fun TimelineView(
                     val pxSec = pxPerSecond * density
                     val totalSec = (project.durationMs / 1000).toInt()
 
-                    drawLine(StudioBorder, Offset(0f, h), Offset(w, h), strokeWidth = 1f)
+                    drawLine(palette.border, Offset(0f, h), Offset(w, h), strokeWidth = 1f)
+
+                    if (ramPreviewEnabled && ramCacheProgress > 0.01f) {
+                        val cachedW = (project.durationMs / 1000f * pxSec) * ramCacheProgress.coerceIn(0f, 1f)
+                        drawLine(
+                            color = SuccessEmerald,
+                            start = Offset(0f, h - 2.dp.toPx()),
+                            end = Offset(cachedW.coerceAtMost(w), h - 2.dp.toPx()),
+                            strokeWidth = 3.dp.toPx()
+                        )
+                    }
 
                     for (sec in 0..totalSec) {
                         val x = sec * pxSec
-                        // Major tick
                         drawLine(
-                            color = Color(0x88FFFFFF),
+                            color = palette.textPrimary.copy(alpha = 0.55f),
                             start = Offset(x, h - 10.dp.toPx()),
                             end = Offset(x, h),
                             strokeWidth = 1.5f
                         )
-                        // Sub-frame ticks
                         for (sub in 1..3) {
                             val subX = x + (sub / 4f) * pxSec
                             if (subX < w) {
@@ -438,10 +525,16 @@ fun TimelineView(
                 project.tracks.forEach { track ->
                     TrackRow(
                         track = track,
+                        projectDurationMs = project.durationMs,
                         currentTimeMs = currentTimeMs,
                         activeProperty = activeProperty,
                         pxPerSecond = pxPerSecond,
                         selectedClipId = selectedClipId,
+                        isMagneticSnapEnabled = isMagneticSnapEnabled,
+                        allClipEdges = allClipEdges,
+                        onSnapGuideChange = { snapGuideTimeMs = it },
+                        onMoveClip = onMoveClip,
+                        onOpenTransitionEditor = onOpenTransitionEditor,
                         onSelectClip = onSelectClip,
                         onSeek = onSeek,
                         onSelectProperty = onSelectProperty
@@ -450,22 +543,38 @@ fun TimelineView(
                 }
             }
 
-            // 3. Playhead Indicator Line
-            val playheadXDp = (currentTimeMs / 1000f * pxPerSecond).dp
+            val latestTimeMs by rememberUpdatedState(currentTimeMs)
+
+            // Active Magnetic Snap Guide Line (GPU graphicsLayer translation — zero layout pass)
+            val activeSnap = snapGuideTimeMs
+            if (activeSnap != null) {
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            translationX = (activeSnap / 1000f * pxPerSecond).dp.toPx()
+                        }
+                        .width(2.dp)
+                        .fillMaxHeight()
+                        .background(MotionCyan)
+                )
+            }
+
+            // 3. Playhead Indicator Line (GPU graphicsLayer translation — smooth 60fps scrubbing)
             Box(
                 modifier = Modifier
-                    .offset(x = playheadXDp - 7.dp)
+                    .graphicsLayer {
+                        translationX = (currentTimeMs / 1000f * pxPerSecond).dp.toPx() - 7.dp.toPx()
+                    }
                     .width(14.dp)
                     .fillMaxHeight()
                     .pointerInput(project.durationMs) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
                             val deltaMs = (dragAmount.x / (pxPerSecond * density) * 1000f).toLong()
-                            onSeek((currentTimeMs + deltaMs).coerceIn(0L, project.durationMs))
+                            onSeek((latestTimeMs + deltaMs).coerceIn(0L, project.durationMs))
                         }
                     }
             ) {
-                // Amber Diamond marker on top
                 Canvas(
                     modifier = Modifier
                         .size(14.dp)
@@ -481,7 +590,6 @@ fun TimelineView(
                     drawPath(path, color = PlayheadAmber)
                 }
 
-                // Playhead line
                 Box(
                     modifier = Modifier
                         .width(2.dp)
@@ -494,13 +602,68 @@ fun TimelineView(
     }
 }
 
+internal fun computeMagneticSnapTime(
+    rawStartMs: Long,
+    clipDurationMs: Long,
+    clipId: String,
+    playheadTimeMs: Long,
+    projectDurationMs: Long,
+    allClipEdges: List<Triple<String, Long, Long>>,
+    enabled: Boolean,
+    thresholdMs: Long = 180L
+): Pair<Long, Long?> {
+    val clamped = rawStartMs.coerceAtLeast(0L)
+    if (!enabled) return clamped to null
+
+    val targets = mutableListOf<Long>()
+    targets.add(0L)
+    targets.add(playheadTimeMs)
+    val maxSec = (projectDurationMs / 1000L).toInt().coerceAtMost(600)
+    for (s in 1..maxSec) {
+        targets.add(s * 1000L)
+    }
+    allClipEdges.forEach { (id, s, e) ->
+        if (id != clipId) {
+            targets.add(s)
+            targets.add(e)
+        }
+    }
+
+    var bestStart = clamped
+    var bestDist = thresholdMs + 1L
+    var guideMs: Long? = null
+
+    for (t in targets) {
+        val dStart = abs(clamped - t)
+        if (dStart < bestDist) {
+            bestDist = dStart
+            bestStart = t
+            guideMs = t
+        }
+        val endCandidate = clamped + clipDurationMs
+        val dEnd = abs(endCandidate - t)
+        if (dEnd < bestDist && t >= clipDurationMs) {
+            bestDist = dEnd
+            bestStart = t - clipDurationMs
+            guideMs = t
+        }
+    }
+    return bestStart.coerceAtLeast(0L) to guideMs
+}
+
 @Composable
 private fun TrackRow(
     track: Track,
+    projectDurationMs: Long,
     currentTimeMs: Long,
     activeProperty: AnimatableProperty,
     pxPerSecond: Float,
     selectedClipId: String?,
+    isMagneticSnapEnabled: Boolean,
+    allClipEdges: List<Triple<String, Long, Long>>,
+    onSnapGuideChange: (Long?) -> Unit,
+    onMoveClip: (String, Long) -> Unit,
+    onOpenTransitionEditor: (String) -> Unit,
     onSelectClip: (String?) -> Unit,
     onSeek: (Long) -> Unit,
     onSelectProperty: (AnimatableProperty) -> Unit
@@ -512,11 +675,43 @@ private fun TrackRow(
             .height(52.dp)
             .border(1.dp, StudioDivider)
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    onSelectClip(null)
+                }
+        ) {
+            val context = LocalContext.current
             track.clips.forEach { clip ->
-                val clipStartXDp = (clip.startTimeMs / 1000f * pxPerSecond).dp
-                val clipWidthDp = (clip.durationMs / 1000f * pxPerSecond).coerceAtLeast(40f).dp
+                var dragTargetStartMs by remember(clip.id, clip.startTimeMs) {
+                    mutableLongStateOf(clip.startTimeMs)
+                }
+                var isDragging by remember(clip.id) { mutableStateOf(false) }
+                val effectiveStartMs = if (isDragging) dragTargetStartMs else clip.startTimeMs
+                val clipStartXDp = (effectiveStartMs / 1000f * pxPerSecond).dp
+                val clipWidthDp = (clip.durationMs / 1000f * pxPerSecond).coerceAtLeast(44f).dp
                 val isSelected = clip.id == selectedClipId
+                val canTransition = track.type != TrackType.AUDIO &&
+                    clip.type != ClipType.AUDIO &&
+                    clip.type != ClipType.CAMERA &&
+                    clip.type != ClipType.NULL_OBJECT
+
+                val thumbUri = clip.proxyUri?.takeIf { it.isNotBlank() } ?: clip.mediaUri
+                val microThumb by produceState<ImageBitmap?>(initialValue = null, key1 = thumbUri, key2 = clip.type) {
+                    value = if (!thumbUri.isNullOrBlank() && clip.type == ClipType.VIDEO_SAMPLE) {
+                        withContext(Dispatchers.IO) {
+                            GpuTexturePool.decodeOrFetchTimelineThumbnail(
+                                context = context,
+                                uriString = thumbUri,
+                                isVideoHint = true
+                            )?.asImageBitmap()
+                        }
+                    } else null
+                }
 
                 Surface(
                     modifier = Modifier
@@ -524,18 +719,86 @@ private fun TrackRow(
                         .width(clipWidthDp)
                         .height(48.dp)
                         .padding(vertical = 2.dp)
+                        .graphicsLayer {
+                            compositingStrategy = CompositingStrategy.Auto
+                        }
                         .clip(RoundedCornerShape(6.dp))
                         .border(
-                            width = if (isSelected) 2.dp else 1.dp,
-                            color = if (isSelected) MotionCyan else Color(track.type.colorHex),
+                            width = if (isDragging) 2.dp else if (isSelected) 2.dp else 1.dp,
+                            color = if (isDragging) PlayheadAmber else if (isSelected) MotionCyan else Color(track.type.colorHex),
                             shape = RoundedCornerShape(6.dp)
                         )
+                        .pointerInput(clip.id, clip.startTimeMs, isMagneticSnapEnabled, currentTimeMs, allClipEdges) {
+                            var accumMs = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    accumMs = 0f
+                                    dragTargetStartMs = clip.startTimeMs
+                                    isDragging = true
+                                    onSelectClip(clip.id)
+                                },
+                                onDragEnd = {
+                                    if (isDragging && dragTargetStartMs != clip.startTimeMs) {
+                                        onMoveClip(clip.id, dragTargetStartMs)
+                                    }
+                                    isDragging = false
+                                    onSnapGuideChange(null)
+                                },
+                                onDragCancel = {
+                                    isDragging = false
+                                    dragTargetStartMs = clip.startTimeMs
+                                    onSnapGuideChange(null)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val pxSec = pxPerSecond * density
+                                    accumMs += (dragAmount.x / pxSec) * 1000f
+                                    val rawStart = (clip.startTimeMs + accumMs.roundToLong()).coerceAtLeast(0L)
+                                    val (snapped, guide) = computeMagneticSnapTime(
+                                        rawStartMs = rawStart,
+                                        clipDurationMs = clip.durationMs,
+                                        clipId = clip.id,
+                                        playheadTimeMs = currentTimeMs,
+                                        projectDurationMs = projectDurationMs,
+                                        allClipEdges = allClipEdges,
+                                        enabled = isMagneticSnapEnabled
+                                    )
+                                    dragTargetStartMs = snapped
+                                    onSnapGuideChange(guide)
+                                }
+                            )
+                        }
                         .clickable {
                             onSelectClip(if (isSelected) null else clip.id)
-                        },
+                        }
+                        .testTag("timeline_clip_${clip.id}"),
                     color = Color(track.type.colorHex).copy(alpha = 0.85f)
                 ) {
                     Box(modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 2.dp)) {
+                        if (microThumb != null) {
+                            Image(
+                                bitmap = microThumb!!,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alpha = 0.28f,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        // Incoming Transition Visual Seam Shading
+                        val tr = clip.inTransition
+                        if (tr != null && tr.type != TransitionType.NONE) {
+                            val trWidthDp = ((tr.durationMs.coerceAtMost(clip.durationMs)) / 1000f * pxPerSecond)
+                                .coerceIn(10f, 96f).dp
+                            Box(
+                                modifier = Modifier
+                                    .width(trWidthDp)
+                                    .fillMaxHeight()
+                                    .align(Alignment.CenterStart)
+                                    .background(MotionCyan.copy(alpha = 0.22f))
+                            )
+                        }
+
                         // Mini Waveform Background for Audio / Voiceover clips
                         if (clip.waveformSamples.isNotEmpty()) {
                             Canvas(modifier = Modifier.fillMaxSize().padding(top = 16.dp, bottom = 4.dp)) {
@@ -557,21 +820,79 @@ private fun TrackRow(
                             }
                         }
 
-                        // Title
-                        Text(
-                            text = clip.title,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            modifier = Modifier.align(Alignment.TopStart)
-                        )
+                        // Title + Parent Link Indicator
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(end = if (canTransition) 34.dp else 0.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (clip.parentClipId != null) {
+                                Icon(
+                                    imageVector = Icons.Default.Link,
+                                    contentDescription = "Linked to Parent",
+                                    tint = PlayheadAmber,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                            Text(
+                                text = clip.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+
+                        // Clickable Incoming Transition Badge
+                        if (canTransition) {
+                            val hasTr = tr != null && tr.type != TransitionType.NONE
+                            Surface(
+                                color = if (hasTr) MotionCyan else Color.Black.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (hasTr) Color.White.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.28f)
+                                ),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .clickable {
+                                        onSelectClip(clip.id)
+                                        onOpenTransitionEditor(clip.id)
+                                    }
+                                    .testTag("timeline_transition_badge_${clip.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    if (hasTr) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoAwesome,
+                                            contentDescription = "Edit Transition",
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(9.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = if (hasTr) tr!!.type.label.take(4) else "+Tr",
+                                        color = if (hasTr) Color.Black else Color.White.copy(alpha = 0.85f),
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
 
                         // Duration & speed badge
                         val speedLabel = buildString {
                             append(String.format(java.util.Locale.US, "%.1fs", clip.durationMs / 1000f))
-                            if (kotlin.math.abs(clip.speed - 1.0f) > 0.02f) {
+                            if (clip.speedRampPoints.size >= 2) {
+                                append(" • RAMP")
+                            } else if (abs(clip.speed - 1.0f) > 0.02f) {
                                 append(String.format(java.util.Locale.US, " • %.2gx", clip.speed))
                             }
                             if (clip.isReversed) {
@@ -581,39 +902,65 @@ private fun TrackRow(
                         Text(
                             text = speedLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (clip.speed != 1.0f || clip.isReversed) PlayheadAmber else Color.LightGray,
+                            color = if (clip.speed != 1.0f || clip.isReversed || clip.speedRampPoints.size >= 2) PlayheadAmber else Color.LightGray,
                             fontSize = 9.sp,
                             modifier = Modifier.align(Alignment.BottomStart)
                         )
 
-                        // Keyframe Diamonds drawn on clip (tap to seek directly to keyframe!)
-                        clip.keyframeTracks.forEach { (prop, kTrack) ->
-                            kTrack.keyframes.forEach { kf ->
-                                val kfOffsetXDp = (kf.timeMs / 1000f * pxPerSecond).dp
-                                val kfAbsTime = clip.startTimeMs + kf.timeMs
-                                val isAtPlayhead = kotlin.math.abs(kfAbsTime - currentTimeMs) <= 160L
-                                val diamondColor = when {
-                                    isAtPlayhead -> PlayheadAmber
-                                    prop == activeProperty -> Color.White
-                                    else -> KeyframeViolet
-                                }
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .offset(x = kfOffsetXDp - 12.dp)
-                                        .size(24.dp)
-                                        .align(Alignment.CenterStart)
-                                        .clickable {
-                                            onSelectClip(clip.id)
-                                            onSelectProperty(prop)
-                                            onSeek(kfAbsTime)
+                        // Consolidated single-Canvas Keyframe Diamonds (one GPU draw pass per clip + tap-to-seek)
+                        val keyframeMarkers = remember(clip.keyframeTracks) {
+                            clip.keyframeTracks.entries.flatMap { (prop, kTrack) ->
+                                kTrack.keyframes.map { kf -> prop to kf.timeMs }
+                            }
+                        }
+                        if (keyframeMarkers.isNotEmpty()) {
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(clip.id, clip.startTimeMs, keyframeMarkers) {
+                                        detectTapGestures { tapOffset ->
+                                            val pxSec = pxPerSecond * density
+                                            val hit = keyframeMarkers.minByOrNull { (_, relMs) ->
+                                                val x = (relMs / 1000f) * pxSec
+                                                abs(tapOffset.x - x)
+                                            }
+                                            if (hit != null) {
+                                                val hitX = (hit.second / 1000f) * pxSec
+                                                if (abs(tapOffset.x - hitX) <= 18.dp.toPx()) {
+                                                    onSelectClip(clip.id)
+                                                    onSelectProperty(hit.first)
+                                                    onSeek(clip.startTimeMs + hit.second)
+                                                } else {
+                                                    onSelectClip(if (isSelected) null else clip.id)
+                                                }
+                                            }
                                         }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Diamond,
-                                        contentDescription = "Keyframe at ${kf.timeMs}ms",
-                                        tint = diamondColor,
-                                        modifier = Modifier.size(13.dp)
+                                    }
+                            ) {
+                                val cy = size.height / 2f
+                                val r = 5.5.dp.toPx()
+                                val pxSec = pxPerSecond * density
+                                keyframeMarkers.forEach { (prop, relTimeMs) ->
+                                    val cx = (relTimeMs / 1000f) * pxSec
+                                    val kfAbsTime = clip.startTimeMs + relTimeMs
+                                    val isAtPlayhead = abs(kfAbsTime - currentTimeMs) <= 160L
+                                    val diamondColor = when {
+                                        isAtPlayhead -> PlayheadAmber
+                                        prop == activeProperty -> Color.White
+                                        else -> KeyframeViolet
+                                    }
+                                    val path = Path().apply {
+                                        moveTo(cx, cy - r)
+                                        lineTo(cx + r, cy)
+                                        lineTo(cx, cy + r)
+                                        lineTo(cx - r, cy)
+                                        close()
+                                    }
+                                    drawPath(path, color = diamondColor)
+                                    drawPath(
+                                        path = path,
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        style = Stroke(width = 1.dp.toPx())
                                     )
                                 }
                             }

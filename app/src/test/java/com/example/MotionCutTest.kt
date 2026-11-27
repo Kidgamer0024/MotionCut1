@@ -754,12 +754,16 @@ class MotionCutTest {
     @Test
     fun testMultiSuiteCuratedEffectCatalogAndApplication() {
         val all = com.example.data.EffectCatalog.allPresets
-        assertTrue("Expected curated effects >= 18, got ${all.size}", all.size >= 18)
+        assertTrue("Expected curated effects >= 60, got ${all.size}", all.size >= 60)
         assertEquals("Curated preset names must be distinct", all.size, all.map { it.name }.distinct().size)
         assertEquals("Curated preset IDs must be distinct", all.size, all.map { it.id }.distinct().size)
 
+        // All 50 EffectKernel entries should be covered in the catalog
+        val coveredKernels = all.map { it.kernel }.toSet()
+        assertEquals(com.example.model.EffectKernel.entries.toSet(), coveredKernels)
+
         val rgbMatches = com.example.data.EffectCatalog.filterPresets(
-            category = "Filter",
+            category = "Filters",
             query = "Chromatic"
         )
         assertTrue(rgbMatches.isNotEmpty())
@@ -1157,14 +1161,37 @@ class MotionCutTest {
     @Test
     fun testEffectCatalogCategoriesAndColorCustomization() {
         assertEquals(
-            listOf("All", "Background", "Blur", "Lighting", "Filter", "Other"),
+            listOf(
+                "All",
+                "Animated Backgrounds",
+                "Filters",
+                "Blur",
+                "Lighting",
+                "Glitch & Retro",
+                "Motion & Shake",
+                "Distortion",
+                "Atmosphere",
+                "Color & Stylize",
+                "Framing & HUD",
+                "Background"
+            ),
             com.example.data.EffectCatalog.categories
         )
+        val bannedBrands = listOf("alight", "gold motion", "ultra motion", "node video", "capcut")
+        com.example.data.EffectCatalog.categories.forEach { cat ->
+            bannedBrands.forEach { brand ->
+                assertFalse("Unexpected brand '$brand' in category $cat", cat.contains(brand, ignoreCase = true))
+            }
+        }
         com.example.data.EffectCatalog.allPresets.forEach { preset ->
             assertFalse("Unexpected 'cyber' in ${preset.name}", preset.name.contains("cyber", ignoreCase = true))
             assertFalse("Unexpected 'neon' in ${preset.name}", preset.name.contains("neon", ignoreCase = true))
             assertFalse("Unexpected 'cyber' in ${preset.description}", preset.description.contains("cyber", ignoreCase = true))
             assertFalse("Unexpected 'neon' in ${preset.description}", preset.description.contains("neon", ignoreCase = true))
+            bannedBrands.forEach { brand ->
+                assertFalse("Unexpected brand '$brand' in ${preset.name}", preset.name.contains(brand, ignoreCase = true))
+                assertFalse("Unexpected brand '$brand' in ${preset.description}", preset.description.contains(brand, ignoreCase = true))
+            }
         }
 
         val vm = com.example.ui.EditorViewModel(repository = ProjectRepository(seedSampleProjects = true))
@@ -1313,12 +1340,12 @@ class MotionCutTest {
         assertNotNull(overlayTrack)
         assertTrue(overlayTrack!!.clips.any { it.id == "png_overlay" })
 
-        // One-tap addQuickTextLayer creates a selectable TEXT clip and switches to TEXT tab
+        // One-tap addQuickTextLayer creates a selectable TEXT clip without switching away from TIMELINE
         vm.addQuickTextLayer()
         val textTrack = vm.currentProject.value.tracks.find { it.type == com.example.model.TrackType.TEXT_STICKER }
         assertNotNull(textTrack)
         assertTrue(textTrack!!.clips.any { it.type == com.example.model.ClipType.TEXT })
-        assertEquals(com.example.ui.EditorToolTab.TEXT, vm.activeToolTab.value)
+        assertEquals(com.example.ui.EditorToolTab.TIMELINE, vm.activeToolTab.value)
     }
 
     @Test
@@ -1446,5 +1473,747 @@ class MotionCutTest {
         assertTrue("Expected google_app_id generated from google-services.json", googleAppIdRes != 0)
         assertTrue("Expected default_web_client_id generated from google-services.json", clientIdRes != 0)
         assertTrue(com.example.ui.auth.ensureFirebaseInitialized(app))
+    }
+
+    @Test
+    fun testEditorDockOptionsForDefaultAndClipSelectedStates() {
+        val defaultOptions = com.example.ui.components.EditorDockOption.forSelectionState(hasSelectedClip = false)
+        assertEquals(
+            listOf(
+                com.example.ui.components.EditorDockOption.ADD,
+                com.example.ui.components.EditorDockOption.LINK,
+                com.example.ui.components.EditorDockOption.LAYOUT,
+                com.example.ui.components.EditorDockOption.REMOVE_BG,
+                com.example.ui.components.EditorDockOption.SPLIT_PARTS,
+                com.example.ui.components.EditorDockOption.UPSCALE,
+                com.example.ui.components.EditorDockOption.COLORIZE,
+                com.example.ui.components.EditorDockOption.DEPTH_CLOUD,
+                com.example.ui.components.EditorDockOption.EDIT,
+                com.example.ui.components.EditorDockOption.EFFECTS,
+                com.example.ui.components.EditorDockOption.CAPTIONS,
+                com.example.ui.components.EditorDockOption.FILTERS,
+                com.example.ui.components.EditorDockOption.ADJUST
+            ),
+            defaultOptions
+        )
+
+        val clipSelectedOptions = com.example.ui.components.EditorDockOption.forSelectionState(hasSelectedClip = true)
+        assertEquals(
+            listOf(
+                com.example.ui.components.EditorDockOption.CLIP_SPLIT,
+                com.example.ui.components.EditorDockOption.CLIP_VOLUME,
+                com.example.ui.components.EditorDockOption.CLIP_ANIMATIONS,
+                com.example.ui.components.EditorDockOption.CLIP_EFFECTS,
+                com.example.ui.components.EditorDockOption.CLIP_DELETE,
+                com.example.ui.components.EditorDockOption.CLIP_SPEED,
+                com.example.ui.components.EditorDockOption.CLIP_BEATS,
+                com.example.ui.components.EditorDockOption.CLIP_CROP,
+                com.example.ui.components.EditorDockOption.CLIP_DUPLICATE,
+                com.example.ui.components.EditorDockOption.CLIP_REPLACE,
+                com.example.ui.components.EditorDockOption.CLIP_FREEZE,
+                com.example.ui.components.EditorDockOption.CLIP_REVERSE,
+                com.example.ui.components.EditorDockOption.CLIP_UNLINK
+            ),
+            clipSelectedOptions
+        )
+
+        val tabLabels = com.example.ui.EditorToolTab.entries.map { it.label }
+        assertFalse(tabLabels.contains("FX Stack"))
+        assertFalse(tabLabels.contains("Masking"))
+        assertFalse(tabLabels.contains("Text Studio"))
+        assertFalse(tabLabels.contains("Null, Cam & Light"))
+    }
+
+    @Test
+    fun testDefaultAndClipSelectedDockViewModelAndRepositoryActions() {
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+
+        val mainClip = com.example.model.ClipItem(
+            id = "dock_vid_1",
+            trackId = "",
+            title = "HeroShot.mp4",
+            type = com.example.model.ClipType.VIDEO_SAMPLE,
+            mediaUri = "content://media/video/501",
+            startTimeMs = 0L,
+            durationMs = 4000L,
+            volume = 1.0f
+        )
+        vm.addClip(mainClip)
+        vm.selectClip("dock_vid_1")
+
+        // 1. AddLayerDialog tab targeting & reset
+        vm.openAddLayerOnTab(com.example.ui.components.AddLayerTab.SHAPE)
+        assertTrue(vm.showAddLayerDialog.value)
+        assertEquals(com.example.ui.components.AddLayerTab.SHAPE, vm.initialAddLayerTab.value)
+        vm.setShowAddLayer(false)
+        assertFalse(vm.showAddLayerDialog.value)
+        assertEquals(com.example.ui.components.AddLayerTab.MEDIA, vm.initialAddLayerTab.value)
+
+        // 2. EffectLibrary category targeting & reset
+        vm.openEffectLibraryCategory("Filters")
+        assertTrue(vm.showEffectLibrarySheet.value)
+        assertEquals("Filters", vm.initialEffectCategory.value)
+        vm.setShowEffectLibrary(false)
+        assertEquals("All", vm.initialEffectCategory.value)
+
+        // 3. Volume update
+        vm.updateSelectedClipVolume(1.5f)
+        assertEquals(1.5f, vm.currentProject.value.findClip("dock_vid_1")!!.volume, 0.01f)
+
+        // 4. Animations preset + reset
+        vm.applySelectedClipAnimation("pop_zoom", "Pop Zoom")
+        assertTrue(vm.currentProject.value.findClip("dock_vid_1")!!.keyframeTracks.containsKey(AnimatableProperty.SCALE))
+        vm.applySelectedClipAnimation("none", "None")
+        assertFalse(vm.currentProject.value.findClip("dock_vid_1")!!.keyframeTracks.containsKey(AnimatableProperty.SCALE))
+
+        // 5. Beat markers (playhead pulse, BPM grid, clear)
+        vm.seek(1000L)
+        vm.addBeatAtPlayheadForSelectedClip()
+        assertTrue(vm.currentProject.value.findClip("dock_vid_1")!!.keyframeTracks[AnimatableProperty.SCALE]!!.keyframes.isNotEmpty())
+        vm.autoGenerateBeatsForSelectedClip(120)
+        val beatKfs = vm.currentProject.value.findClip("dock_vid_1")!!.keyframeTracks[AnimatableProperty.SCALE]!!.keyframes
+        assertTrue(beatKfs.size >= 6)
+        vm.clearBeatsForSelectedClip()
+        assertFalse(vm.currentProject.value.findClip("dock_vid_1")!!.keyframeTracks.containsKey(AnimatableProperty.SCALE))
+
+        // 6. Replace clip picker & confirm replacement preserves clip ID & timing
+        vm.openReplaceClipPicker()
+        assertEquals("dock_vid_1", vm.replacingClipId.value)
+        assertEquals(com.example.ui.components.AddLayerTab.MEDIA, vm.initialAddLayerTab.value)
+        vm.onAddLayerClipConfirmed(
+            com.example.model.ClipItem(
+                trackId = "",
+                title = "ReplacementTake.mp4",
+                type = com.example.model.ClipType.VIDEO_SAMPLE,
+                mediaUri = "content://media/video/999",
+                startTimeMs = 0L,
+                durationMs = 2500L
+            )
+        )
+        val replaced = vm.currentProject.value.findClip("dock_vid_1")!!
+        assertEquals("ReplacementTake.mp4", replaced.title)
+        assertEquals("content://media/video/999", replaced.mediaUri)
+        assertEquals(4000L, replaced.durationMs)
+        assertTrue(vm.replacingClipId.value == null)
+
+        // 7. Overlay toggle moves clip to OVERLAY track and back to MAIN_VIDEO
+        vm.toggleSelectedClipOverlay()
+        val overlayTrack = vm.currentProject.value.tracks.find { it.type == com.example.model.TrackType.OVERLAY }
+        assertNotNull(overlayTrack)
+        assertTrue(overlayTrack!!.clips.any { it.id == "dock_vid_1" })
+        vm.toggleSelectedClipOverlay()
+        val mainTrack = vm.currentProject.value.tracks.find { it.type == com.example.model.TrackType.MAIN_VIDEO }
+        assertTrue(mainTrack!!.clips.any { it.id == "dock_vid_1" })
+
+        // 8. Reverse toggle
+        assertFalse(vm.currentProject.value.findClip("dock_vid_1")!!.isReversed)
+        vm.toggleSelectedClipReverse()
+        assertTrue(vm.currentProject.value.findClip("dock_vid_1")!!.isReversed)
+
+        // 9. Unlink detaches audio from video clip with audible volume and mutes source video clip
+        vm.unlinkSelectedClip()
+        val afterUnlinkVid = vm.currentProject.value.findClip("dock_vid_1")!!
+        assertEquals(0f, afterUnlinkVid.volume, 0.001f)
+        val audioTrack = vm.currentProject.value.tracks.find { it.type == com.example.model.TrackType.AUDIO }
+        assertNotNull(audioTrack)
+        assertTrue(audioTrack!!.clips.any { it.title == "ReplacementTake.mp4 (Audio)" && it.volume > 0f })
+
+        // 10. Freeze frame at midpoint creates Freeze + Resumed clips & supports Undo
+        vm.seek(1500L)
+        vm.freezeSelectedClipAtPlayhead()
+        val afterFreezeMain = vm.currentProject.value.tracks.find { it.type == com.example.model.TrackType.MAIN_VIDEO }!!
+        assertTrue(afterFreezeMain.clips.any { it.title.contains("(Freeze)") && it.durationMs == 2000L })
+        assertTrue(afterFreezeMain.clips.any { it.title.contains("(Resumed)") })
+        vm.undo()
+        assertFalse(vm.currentProject.value.tracks.find { it.type == com.example.model.TrackType.MAIN_VIDEO }!!.clips.any { it.title.contains("(Freeze)") })
+    }
+
+    @Test
+    fun testAnimatedBackgroundsCategoryStickersAndTemplates() {
+        val animBgPresets = com.example.data.EffectCatalog.filterPresets(category = "Animated Backgrounds")
+        assertTrue(animBgPresets.size >= 6)
+        val expectedKernels = setOf(
+            com.example.model.EffectKernel.PLASMA_WAVE,
+            com.example.model.EffectKernel.AURORA_RIBBONS,
+            com.example.model.EffectKernel.TUNNEL_RINGS,
+            com.example.model.EffectKernel.STARFIELD_WARP,
+            com.example.model.EffectKernel.LIQUID_MESH,
+            com.example.model.EffectKernel.RADIAL_CHECKER
+        )
+        assertTrue(animBgPresets.map { it.kernel }.toSet().containsAll(expectedKernels))
+
+        // Sticker enum & JSON roundtrip + track routing
+        assertTrue(com.example.model.StickerType.entries.size >= 20)
+        assertTrue(com.example.ui.components.AddLayerTab.entries.contains(com.example.ui.components.AddLayerTab.STICKERS))
+
+        val repo = ProjectRepository()
+        val stickerClip = com.example.model.ClipItem(
+            id = "stk_1",
+            trackId = "",
+            title = "NEW DROP",
+            type = com.example.model.ClipType.STICKER,
+            startTimeMs = 0L,
+            durationMs = 3000L,
+            stickerConfig = com.example.model.StickerConfig(
+                type = com.example.model.StickerType.STAR_AWARD,
+                primaryColorHex = 0xFFFFB020,
+                accentColorHex = 0xFF111827,
+                badgeText = "FRESH"
+            )
+        )
+        repo.addClipToTrack("", stickerClip)
+        val stickerTrack = repo.currentProject.value.tracks.find { it.type == com.example.model.TrackType.TEXT_STICKER }
+        assertNotNull(stickerTrack)
+        assertEquals("FRESH", stickerTrack!!.clips.first().stickerConfig?.badgeText)
+
+        // Expanded marketplace templates + template project factory
+        assertTrue(SampleMarketplaceData.getInitialMarketplaceItems().count { it.category == com.example.model.MarketplaceCategory.TEMPLATES } >= 5)
+        val vm = com.example.ui.EditorViewModel(repository = ProjectRepository())
+        vm.createProjectFromTemplate(
+            templateKey = "camera_rig",
+            title = "Cam Rig Test",
+            ratio = com.example.model.AspectRatio.LANDSCAPE_16_9,
+            frameRate = com.example.model.FrameRate.FPS_24,
+            resolution = com.example.model.ExportResolution.UHD_4K
+        )
+        val proj = vm.currentProject.value
+        val allClips = proj.tracks.flatMap { it.clips }
+        assertTrue(allClips.any { it.type == com.example.model.ClipType.NULL_OBJECT })
+        assertTrue(allClips.any { it.type == com.example.model.ClipType.CAMERA })
+        assertTrue(allClips.any { it.parentClipId != null })
+    }
+
+    @Test
+    fun testNullParentLinkingCameraOptionsAndJsonCodecRoundtrip() {
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+
+        val nullClip = com.example.model.ClipItem(
+            id = "null_rig",
+            trackId = "",
+            title = "Master Null",
+            type = com.example.model.ClipType.NULL_OBJECT,
+            startTimeMs = 0L,
+            durationMs = 5000L,
+            baseTransform = com.example.model.TransformState(positionX = 40f, positionY = -20f, scaleX = 1.5f, scaleY = 1.5f, rotation = 15f),
+            nullConfig = com.example.model.NullConfig(
+                markerStyle = com.example.model.NullMarkerStyle.DIAMOND,
+                influence = 1.0f,
+                anchorOffsetX = 10f
+            )
+        )
+        val childClip = com.example.model.ClipItem(
+            id = "child_layer",
+            trackId = "",
+            title = "Child Badge",
+            type = com.example.model.ClipType.SHAPE,
+            startTimeMs = 0L,
+            durationMs = 5000L,
+            baseTransform = com.example.model.TransformState(positionX = 20f, positionY = 5f, scaleX = 1.0f, scaleY = 1.0f, rotation = 5f)
+        )
+        val cameraClip = com.example.model.ClipItem(
+            id = "cam_rig",
+            trackId = "",
+            title = "Main Cam",
+            type = com.example.model.ClipType.CAMERA,
+            startTimeMs = 0L,
+            durationMs = 5000L,
+            cameraConfig = com.example.model.CameraConfig(
+                zoom = 1.4f,
+                panX = 25f,
+                motionPreset = com.example.model.CameraMotionPreset.PUSH_IN,
+                vignette = 0.35f
+            )
+        )
+
+        vm.addClip(nullClip)
+        vm.addClip(childClip)
+        vm.addClip(cameraClip)
+        assertEquals(com.example.ui.EditorToolTab.TIMELINE, vm.activeToolTab.value)
+
+        // Link child -> null, verify cycle rejection
+        vm.linkClipToParent("child_layer", "null_rig")
+        assertEquals("null_rig", vm.currentProject.value.findClip("child_layer")?.parentClipId)
+        assertFalse(repo.linkClipToParent("null_rig", "child_layer"))
+        assertFalse(repo.linkClipToParent("child_layer", "child_layer"))
+
+        // Evaluate world transform inherits Null position, scale, rotation, anchor pivot
+        val world = KeyframeEvaluator.evaluateClipWorldTransform(
+            clip = vm.currentProject.value.findClip("child_layer")!!,
+            project = vm.currentProject.value,
+            currentTimeMs = 1000L
+        )
+        // rel = ((20 - 10) * 1.5, (5 - 0) * 1.5) = (15, 7.5), rotated +15 deg around pivot(10, 0) + (40, -20)
+        val rad15 = Math.toRadians(15.0)
+        val expectedX = 10f + (15f * kotlin.math.cos(rad15).toFloat() - 7.5f * kotlin.math.sin(rad15).toFloat()) + 40f
+        val expectedY = 0f + (15f * kotlin.math.sin(rad15).toFloat() + 7.5f * kotlin.math.cos(rad15).toFloat()) - 20f
+        assertEquals(expectedX, world.positionX, 0.5f)
+        assertEquals(expectedY, world.positionY, 0.5f)
+        assertEquals(1.5f, world.scaleX, 0.05f)
+        assertEquals(20f, world.rotation, 0.5f)
+
+        // Active camera evaluation applies zoom + motion preset
+        val camEval = KeyframeEvaluator.evaluateActiveCameraTransform(vm.currentProject.value, 2500L)
+        assertTrue(camEval.zoom > 1.4f)
+        assertEquals(25f, camEval.panX, 0.5f)
+        assertEquals(0.35f, camEval.vignette, 0.01f)
+
+        // JSON persistence roundtrip
+        val encoded = com.example.data.local.ProjectJsonCodec.encode(vm.currentProject.value)
+        val decoded = com.example.data.local.ProjectJsonCodec.decode(encoded)!!
+        assertEquals("null_rig", decoded.findClip("child_layer")?.parentClipId)
+        assertEquals(com.example.model.NullMarkerStyle.DIAMOND, decoded.findClip("null_rig")?.nullConfig?.markerStyle)
+        assertEquals(com.example.model.CameraMotionPreset.PUSH_IN, decoded.findClip("cam_rig")?.cameraConfig?.motionPreset)
+    }
+
+    @Test
+    fun testClipScopedEffectsAndColorGradingIsolation() {
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+
+        val clipA = com.example.model.ClipItem(id = "clip_a", trackId = "", title = "Clip A", startTimeMs = 0L, durationMs = 3000L)
+        val clipB = com.example.model.ClipItem(id = "clip_b", trackId = "", title = "Clip B", startTimeMs = 3000L, durationMs = 3000L)
+        vm.addClip(clipA)
+        vm.addClip(clipB)
+
+        vm.selectClip("clip_a")
+        val fxPreset = com.example.data.EffectCatalog.allPresets.first()
+        vm.addEffectPreset(fxPreset)
+        vm.updateColorGrading(ColorGradingSettings(contrast = 1.6f, saturation = 0.2f))
+
+        val loadedA = vm.currentProject.value.findClip("clip_a")!!
+        val loadedB = vm.currentProject.value.findClip("clip_b")!!
+        assertEquals(1, loadedA.effects.size)
+        assertEquals(0, loadedB.effects.size)
+        assertEquals(1.6f, loadedA.colorGrading.contrast, 0.01f)
+        assertEquals(1.0f, loadedB.colorGrading.contrast, 0.01f)
+        assertEquals(1.0f, vm.currentProject.value.masterColorGrading.contrast, 0.01f)
+    }
+
+    @Test
+    fun testAppThemesDefaultMonochromeAndPersistence() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        app.getSharedPreferences("motioncut_theme_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        // Default theme preset is MONOCHROME (Black & White)
+        assertEquals(com.example.ui.theme.AppThemePreset.MONOCHROME, com.example.ui.theme.ThemeManager.currentTheme.value)
+        val bwPalette = com.example.ui.theme.paletteForPreset(com.example.ui.theme.AppThemePreset.MONOCHROME)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF000000), bwPalette.darkBg)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFFFFFF), bwPalette.accentPrimary)
+
+        com.example.ui.theme.ThemeManager.setTheme(com.example.ui.theme.AppThemePreset.MINIMAL_LIGHT, app)
+        assertEquals(com.example.ui.theme.AppThemePreset.MINIMAL_LIGHT, com.example.ui.theme.ThemeManager.currentTheme.value)
+        assertTrue(com.example.ui.theme.paletteForPreset(com.example.ui.theme.AppThemePreset.MINIMAL_LIGHT).isLight)
+
+        // Restore default Monochrome for subsequent tests
+        com.example.ui.theme.ThemeManager.setTheme(com.example.ui.theme.AppThemePreset.MONOCHROME, app)
+    }
+
+    @Test
+    fun testLightElementCustomizationPivotKeyframesAndVelocityCurves() {
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+
+        vm.createQuickLightClip()
+        assertEquals(com.example.ui.EditorToolTab.TIMELINE, vm.activeToolTab.value)
+        val lightClip = vm.currentProject.value.tracks.flatMap { it.clips }
+            .firstOrNull { it.type == com.example.model.ClipType.LIGHT }
+        assertNotNull(lightClip)
+
+        val customLight = com.example.model.LightConfig(
+            type = com.example.model.LightType.SPOTLIGHT,
+            colorHex = 0xFF38BDF8,
+            intensity = 1.6f,
+            radius = 280f,
+            angleDegrees = -30f,
+            coneSpreadDegrees = 55f,
+            feather = 0.45f
+        )
+        vm.updateLightConfig(lightClip!!.id, customLight)
+        val updatedLight = vm.currentProject.value.findClip(lightClip.id)!!
+        assertEquals(com.example.model.LightType.SPOTLIGHT, updatedLight.lightConfig?.type)
+        assertEquals(1.6f, updatedLight.lightConfig?.intensity ?: 0f, 0.01f)
+
+        // Pivot keyframes & evaluation (first toggle creates anchor KF; subsequent setPivotPosition auto-keyframes)
+        vm.selectClip(lightClip.id)
+        vm.seek(0L)
+        vm.setPivotPosition(-100f, 50f)
+        vm.togglePivotKeyframe()
+        vm.seek(2000L)
+        vm.setPivotPosition(100f, -50f)
+
+        val midTransform = KeyframeEvaluator.evaluateClipTransform(
+            vm.currentProject.value.findClip(lightClip.id)!!,
+            1000L
+        )
+        assertEquals(0f, midTransform.pivotX, 1.5f)
+        assertEquals(0f, midTransform.pivotY, 1.5f)
+
+        // Velocity curve profile on EaseInOut easing
+        val profile = KeyframeEvaluator.evaluateVelocityProfile(EasingType.EaseInOut, steps = 30)
+        assertEquals(31, profile.size)
+        // EaseInOut has peak velocity around the midpoint and near-zero velocity at ends
+        val startVel = profile.first()
+        val midVel = profile[profile.size / 2]
+        val endVel = profile.last()
+        assertTrue("Midpoint velocity ($midVel) should exceed start ($startVel) & end ($endVel)", midVel > startVel && midVel > endVel)
+
+        // JSON persistence roundtrip preserves LightConfig + Pivot keyframes
+        val encoded = com.example.data.local.ProjectJsonCodec.encode(vm.currentProject.value)
+        val decoded = com.example.data.local.ProjectJsonCodec.decode(encoded)!!
+        val decodedLight = decoded.findClip(lightClip.id)!!
+        assertEquals(com.example.model.LightType.SPOTLIGHT, decodedLight.lightConfig?.type)
+        assertEquals(55f, decodedLight.lightConfig?.coneSpreadDegrees ?: 0f, 0.1f)
+        assertTrue(decodedLight.keyframeTracks.containsKey(AnimatableProperty.PIVOT_X))
+        assertTrue(decodedLight.keyframeTracks.containsKey(AnimatableProperty.PIVOT_Y))
+    }
+
+    @Test
+    fun testTransitionsBlendModesMotionBlurSpeedRampAndJsonRoundtrip() {
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+
+        val clip = com.example.model.ClipItem(
+            id = "pro_clip_1",
+            trackId = "",
+            title = "Action Shot",
+            type = com.example.model.ClipType.SHAPE,
+            startTimeMs = 0L,
+            durationMs = 4000L,
+            keyframeTracks = mapOf(
+                AnimatableProperty.POSITION_X to KeyframeTrack(
+                    property = AnimatableProperty.POSITION_X,
+                    keyframes = listOf(
+                        Keyframe(timeMs = 0L, value = 0f),
+                        Keyframe(timeMs = 1000L, value = 300f)
+                    )
+                )
+            )
+        )
+        vm.addClip(clip)
+        vm.selectClip("pro_clip_1")
+
+        // Blend Mode + Motion Blur + Transition + Speed Ramp
+        vm.updateClipBlendMode("pro_clip_1", com.example.model.ClipBlendMode.SCREEN)
+        vm.updateClipMotionBlur("pro_clip_1", com.example.model.MotionBlurConfig(enabled = true, intensity = 0.7f, shutterAngle = 220f))
+        vm.setClipTransition("pro_clip_1", com.example.model.ClipTransition(type = com.example.model.TransitionType.ZOOM_IN, durationMs = 800L))
+        val ramp = listOf(
+            com.example.model.SpeedRampPoint(0.0f, 1.0f),
+            com.example.model.SpeedRampPoint(0.5f, 3.0f),
+            com.example.model.SpeedRampPoint(1.0f, 1.0f)
+        )
+        vm.updateClipSpeedRamp(ramp)
+
+        val updated = vm.currentProject.value.findClip("pro_clip_1")!!
+        assertEquals(com.example.model.ClipBlendMode.SCREEN, updated.blendMode)
+        assertTrue(updated.motionBlur.enabled)
+        assertEquals(220f, updated.motionBlur.shutterAngle, 0.1f)
+        assertEquals(com.example.model.TransitionType.ZOOM_IN, updated.inTransition?.type)
+        assertEquals(3, updated.speedRampPoints.size)
+
+        // Transition evaluation at t = 400ms (halfway through 800ms ZOOM_IN)
+        val transEval = KeyframeEvaluator.evaluateInTransition(updated, 400L)
+        assertNotNull(transEval)
+        assertEquals(com.example.model.TransitionType.ZOOM_IN, transEval!!.first)
+        assertEquals(0.5f, transEval.second, 0.02f)
+
+        // Speed ramp evaluation at normalized 0.5 -> ~3.0x; source time advances faster than 1x
+        assertEquals(3.0f, KeyframeEvaluator.evaluateSpeedRampFactor(updated.speedRampPoints, 0.5f), 0.05f)
+        val srcMid = KeyframeEvaluator.mapTimelineToSourceTimeMs(updated, 2000L)
+        assertTrue("Expected speed-ramped source time > 2000ms, got $srcMid", srcMid > 2000L)
+
+        // Motion blur velocity delta should be positive while moving on X
+        val (dx, _) = KeyframeEvaluator.evaluateClipVelocityDelta(updated, vm.currentProject.value, 500L)
+        assertTrue("Expected positive X velocity delta, got $dx", dx > 0f)
+
+        // JSON persistence roundtrip
+        val encoded = com.example.data.local.ProjectJsonCodec.encode(vm.currentProject.value)
+        val decoded = com.example.data.local.ProjectJsonCodec.decode(encoded)!!
+        val decodedClip = decoded.findClip("pro_clip_1")!!
+        assertEquals(com.example.model.ClipBlendMode.SCREEN, decodedClip.blendMode)
+        assertTrue(decodedClip.motionBlur.enabled)
+        assertEquals(com.example.model.TransitionType.ZOOM_IN, decodedClip.inTransition?.type)
+        assertEquals(3, decodedClip.speedRampPoints.size)
+    }
+
+    @Test
+    fun testMagneticSnappingRamPreviewProxiesAudioAutoCaptionsAndBatchExport() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val shadowMainLooper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+
+        val clipA = com.example.model.ClipItem(
+            id = "snap_a",
+            trackId = "",
+            title = "Clip A",
+            type = com.example.model.ClipType.COLOR_BG,
+            startTimeMs = 0L,
+            durationMs = 2000L
+        )
+        val clipB = com.example.model.ClipItem(
+            id = "snap_b",
+            trackId = "",
+            title = "Clip B",
+            type = com.example.model.ClipType.SHAPE,
+            startTimeMs = 3000L,
+            durationMs = 1500L
+        )
+        val audioClip = com.example.model.ClipItem(
+            id = "aud_voice",
+            trackId = "",
+            title = "Host Intro Audio",
+            type = com.example.model.ClipType.AUDIO,
+            startTimeMs = 500L,
+            durationMs = 2500L,
+            waveformSamples = listOf(0.2f, 0.85f, 0.9f, 0.4f)
+        )
+        vm.addClip(clipA)
+        vm.addClip(clipB)
+        vm.addClip(audioClip)
+
+        // Magnetic Snapping pulls 2090ms directly to Clip A end edge 2000ms
+        assertTrue(vm.isMagneticSnapEnabled.value)
+        vm.moveClipWithMagneticSnap("snap_b", 2090L)
+        assertEquals(2000L, vm.currentProject.value.findClip("snap_b")?.startTimeMs)
+
+        // With snap off, free placement preserves exact timestamp
+        vm.toggleMagneticSnap()
+        assertFalse(vm.isMagneticSnapEnabled.value)
+        vm.moveClipWithMagneticSnap("snap_b", 2090L)
+        assertEquals(2090L, vm.currentProject.value.findClip("snap_b")?.startTimeMs)
+
+        // 720p Proxy generation creates real local file and marks clip READY
+        vm.generateProxyForClip(app, "snap_a")
+        val deadline = System.currentTimeMillis() + 4000L
+        while (vm.currentProject.value.findClip("snap_a")?.proxyStatus != com.example.model.ProxyStatus.READY &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(25)
+            shadowMainLooper.idle()
+        }
+        val proxiedClip = vm.currentProject.value.findClip("snap_a")!!
+        assertEquals(com.example.model.ProxyStatus.READY, proxiedClip.proxyStatus)
+        assertNotNull(proxiedClip.proxyUri)
+        assertTrue(vm.useProxies.value)
+
+        // RAM Preview builds transform cache slices
+        vm.toggleRamPreview()
+        val ramDeadline = System.currentTimeMillis() + 3000L
+        while (vm.ramCacheProgress.value < 1f && System.currentTimeMillis() < ramDeadline) {
+            Thread.sleep(20)
+            shadowMainLooper.idle()
+        }
+        assertTrue(vm.ramPreviewEnabled.value)
+        assertEquals(1f, vm.ramCacheProgress.value, 0.01f)
+        assertNotNull(vm.getCachedRamTransform(500L, "snap_a"))
+
+        // Auto-caption from audio tracks inserts kinetic captions at audio start
+        vm.autoCaptionFromAudioTracks("Bold Highlight")
+        val capDeadline = System.currentTimeMillis() + 4000L
+        while (vm.isAiProcessing.value && System.currentTimeMillis() < capDeadline) {
+            Thread.sleep(25)
+            shadowMainLooper.idle()
+        }
+        shadowMainLooper.idle()
+        val textClips = vm.currentProject.value.tracks
+            .filter { it.type == com.example.model.TrackType.TEXT_STICKER }
+            .flatMap { it.clips }
+        assertTrue("Expected auto-captions added to TEXT_STICKER track", textClips.isNotEmpty())
+
+        // Export Presets & Batch Queue management
+        val initialPresetCount = vm.exportPresets.value.size
+        vm.saveExportPreset("Custom 24Mbps", com.example.model.ExportResolution.FHD_1080P, com.example.model.FrameRate.FPS_60, 24f)
+        assertEquals(initialPresetCount + 1, vm.exportPresets.value.size)
+        assertTrue(vm.exportPresets.value.any { it.name == "Custom 24Mbps" && it.bitrateMbps == 24f })
+
+        vm.addProjectToBatchQueue(vm.currentProject.value, com.example.model.ExportResolution.HD_720P, com.example.model.FrameRate.FPS_30, 8f)
+        assertEquals(1, vm.batchExportQueue.value.size)
+        val jobId = vm.batchExportQueue.value.first().id
+        vm.removeBatchJob(jobId)
+        assertTrue(vm.batchExportQueue.value.isEmpty())
+    }
+
+    @Test
+    fun testHardwareRenderPipelineCullingCachingScaleAndTexturePool() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        com.example.engine.gpu.GpuTexturePool.clearAll()
+
+        val visibleActive = com.example.model.ClipItem(
+            id = "vis_active",
+            trackId = "t_main",
+            title = "Active BG",
+            type = com.example.model.ClipType.COLOR_BG,
+            startTimeMs = 0L,
+            durationMs = 4000L,
+            baseTransform = com.example.model.TransformState(positionX = 10f, opacity = 0.9f),
+            colorGrading = ColorGradingSettings(contrast = 1.25f, saturation = 1.15f)
+        )
+        val zeroAlphaUnselected = com.example.model.ClipItem(
+            id = "alpha_culled",
+            trackId = "t_main",
+            title = "Zero Alpha",
+            type = com.example.model.ClipType.SHAPE,
+            startTimeMs = 0L,
+            durationMs = 4000L,
+            baseTransform = com.example.model.TransformState(opacity = 0f)
+        )
+        val outOfRange = com.example.model.ClipItem(
+            id = "out_of_range",
+            trackId = "t_main",
+            title = "Future Clip",
+            type = com.example.model.ClipType.SHAPE,
+            startTimeMs = 2500L,
+            durationMs = 1500L
+        )
+        val hiddenTrackClip = com.example.model.ClipItem(
+            id = "hidden_track_clip",
+            trackId = "t_hidden",
+            title = "Hidden Layer",
+            type = com.example.model.ClipType.SHAPE,
+            startTimeMs = 0L,
+            durationMs = 4000L
+        )
+        val cameraClip = com.example.model.ClipItem(
+            id = "cam_1",
+            trackId = "t_main",
+            title = "Main Cam",
+            type = com.example.model.ClipType.CAMERA,
+            startTimeMs = 0L,
+            durationMs = 4000L
+        )
+
+        val project = com.example.model.Project(
+            id = "hw_test_proj",
+            title = "HW Pipeline Test",
+            tracks = listOf(
+                com.example.model.Track(
+                    id = "t_main",
+                    name = "Main",
+                    type = com.example.model.TrackType.MAIN_VIDEO,
+                    isVisible = true,
+                    clips = listOf(visibleActive, zeroAlphaUnselected, outOfRange, cameraClip)
+                ),
+                com.example.model.Track(
+                    id = "t_hidden",
+                    name = "Hidden",
+                    type = com.example.model.TrackType.OVERLAY,
+                    isVisible = false,
+                    clips = listOf(hiddenTrackClip)
+                )
+            )
+        )
+
+        val pipeline = com.example.engine.gpu.HardwareRenderPipeline()
+
+        // 1. Track visibility, time-range, camera, and zero-alpha culling
+        val plan = pipeline.buildFramePlan(
+            project = project,
+            currentTimeMs = 500L,
+            selectedClipId = null
+        )
+        assertEquals(1, plan.layers.size)
+        assertEquals("vis_active", plan.layers.first().clip.id)
+        assertEquals(4, plan.culledCount)
+
+        // Zero-alpha clip stays visible when selected (so user can inspect selection box)
+        val selectedPlan = pipeline.buildFramePlan(
+            project = project,
+            currentTimeMs = 500L,
+            selectedClipId = "alpha_culled"
+        )
+        assertEquals(2, selectedPlan.layers.size)
+        assertEquals(3, selectedPlan.culledCount)
+
+        // 2. LRU ColorFilter / ColorMatrix cache reuses identical entry
+        val grading = ColorGradingSettings(contrast = 1.35f, saturation = 0.8f)
+        val entry1 = pipeline.getCachedColorFilterEntry(grading)
+        val entry2 = pipeline.getCachedColorFilterEntry(grading)
+        assertTrue("Expected cached ColorFilter identity reuse", entry1.first === entry2.first)
+        assertTrue("Expected cached ColorMatrix float array reuse", entry1.second === entry2.second)
+
+        // 3. RAM transform lookup fast-path overrides evaluated world transform
+        val ramOverride = com.example.model.TransformState(positionX = 123f, positionY = -45f, scaleX = 2.2f, opacity = 0.8f)
+        val fastPlan = pipeline.buildFramePlan(
+            project = project,
+            currentTimeMs = 500L,
+            selectedClipId = null,
+            cachedTransformLookup = { id -> if (id == "vis_active") ramOverride else null }
+        )
+        assertEquals(123f, fastPlan.layers.first().worldTransform.positionX, 0.01f)
+        assertEquals(2.2f, fastPlan.layers.first().effectiveScaleX, 0.01f)
+
+        // 4. PreviewRenderScale cycling & ViewModel hardware toggle telemetry
+        val vm = com.example.ui.EditorViewModel(repository = ProjectRepository())
+        assertTrue(vm.hardwareAccelerationEnabled.value)
+        assertEquals(com.example.engine.gpu.PreviewRenderScale.FULL, vm.previewRenderScale.value)
+        assertEquals(com.example.engine.gpu.HardwareBackend.RENDER_NODE_HW, vm.pipelineTelemetry.value.backend)
+
+        vm.cyclePreviewRenderScale()
+        assertEquals(com.example.engine.gpu.PreviewRenderScale.HALF, vm.previewRenderScale.value)
+        vm.cyclePreviewRenderScale()
+        assertEquals(com.example.engine.gpu.PreviewRenderScale.QUARTER, vm.previewRenderScale.value)
+        vm.cyclePreviewRenderScale()
+        assertEquals(com.example.engine.gpu.PreviewRenderScale.FULL, vm.previewRenderScale.value)
+
+        vm.toggleHardwareAcceleration()
+        assertFalse(vm.hardwareAccelerationEnabled.value)
+        assertEquals(com.example.engine.gpu.HardwareBackend.SOFTWARE_COMPAT, vm.pipelineTelemetry.value.backend)
+        vm.toggleHardwareAcceleration()
+        assertTrue(vm.hardwareAccelerationEnabled.value)
+
+        // 5. GpuTexturePool downsamples high-res image for QUARTER scale and tracks hits/misses + micro-thumbs
+        val tmpPng = java.io.File(app.cacheDir, "hw_highres_test.png")
+        val bigBmp = android.graphics.Bitmap.createBitmap(2048, 1024, android.graphics.Bitmap.Config.ARGB_8888)
+        java.io.FileOutputStream(tmpPng).use { fos ->
+            bigBmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, fos)
+        }
+        bigBmp.recycle()
+
+        try {
+            val uriStr = android.net.Uri.fromFile(tmpPng).toString()
+            val quarterBmp = com.example.engine.gpu.GpuTexturePool.decodeOrFetchPreviewFrame(
+                context = app,
+                uriString = uriStr,
+                isVideoHint = false,
+                sourceTimeMs = 0L,
+                previewScale = com.example.engine.gpu.PreviewRenderScale.QUARTER
+            )
+            assertNotNull(quarterBmp)
+            assertTrue(
+                "Expected QUARTER max edge <= 540, got ${quarterBmp!!.width}x${quarterBmp.height}",
+                maxOf(quarterBmp.width, quarterBmp.height) <= 540
+            )
+            assertEquals(1, com.example.engine.gpu.GpuTexturePool.misses.get())
+
+            // Second lookup hits LRU cache without re-decoding
+            val cachedBmp = com.example.engine.gpu.GpuTexturePool.decodeOrFetchPreviewFrame(
+                context = app,
+                uriString = uriStr,
+                isVideoHint = false,
+                sourceTimeMs = 0L,
+                previewScale = com.example.engine.gpu.PreviewRenderScale.QUARTER
+            )
+            assertTrue(cachedBmp === quarterBmp)
+            assertEquals(1, com.example.engine.gpu.GpuTexturePool.hits.get())
+
+            // Timeline micro-thumbnail capped at <= 112px
+            val thumbBmp = com.example.engine.gpu.GpuTexturePool.decodeOrFetchTimelineThumbnail(
+                context = app,
+                uriString = uriStr,
+                isVideoHint = false
+            )
+            assertNotNull(thumbBmp)
+            assertTrue(
+                "Expected timeline thumb max edge <= 112, got ${thumbBmp!!.width}x${thumbBmp.height}",
+                maxOf(thumbBmp.width, thumbBmp.height) <= 112
+            )
+            assertTrue(com.example.engine.gpu.GpuTexturePool.estimatedMemoryKb() > 0)
+            val keyframeResId = app.resources.getIdentifier("ic_keyframe_custom", "drawable", app.packageName)
+            assertTrue("Expected ic_keyframe_custom drawable resource to exist", keyframeResId != 0)
+        } finally {
+            tmpPng.delete()
+            com.example.engine.gpu.GpuTexturePool.clearAll()
+        }
     }
 }

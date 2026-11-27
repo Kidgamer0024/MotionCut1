@@ -59,10 +59,53 @@ import com.example.ui.theme.StudioCardBg
 import com.example.ui.theme.StudioDarkBg
 import com.example.ui.theme.StudioSurfaceVariant
 import com.example.ui.theme.SuccessEmerald
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import com.example.engine.KeyframeEvaluator
+import com.example.model.SpeedRampPoint
 import java.util.Locale
 import kotlin.math.abs
 
 private data class SpeedPreset(val label: String, val speed: Float)
+
+private data class SpeedRampPreset(val id: String, val label: String, val points: List<SpeedRampPoint>)
+
+private val SPEED_RAMP_PRESETS = listOf(
+    SpeedRampPreset(
+        "hero",
+        "Hero Ramp",
+        listOf(
+            SpeedRampPoint(0.0f, 1.0f),
+            SpeedRampPoint(0.28f, 2.6f),
+            SpeedRampPoint(0.55f, 0.35f),
+            SpeedRampPoint(0.82f, 2.2f),
+            SpeedRampPoint(1.0f, 1.0f)
+        )
+    ),
+    SpeedRampPreset(
+        "bullet",
+        "Bullet Time",
+        listOf(
+            SpeedRampPoint(0.0f, 1.8f),
+            SpeedRampPoint(0.35f, 0.25f),
+            SpeedRampPoint(0.65f, 0.25f),
+            SpeedRampPoint(1.0f, 1.8f)
+        )
+    ),
+    SpeedRampPreset(
+        "flash",
+        "Flash Out",
+        listOf(
+            SpeedRampPoint(0.0f, 0.6f),
+            SpeedRampPoint(0.5f, 1.3f),
+            SpeedRampPoint(1.0f, 3.2f)
+        )
+    ),
+    SpeedRampPreset("flat", "Flat 1.0x", emptyList())
+)
 
 private val SPEED_PRESETS = listOf(
     SpeedPreset("0.25x", 0.25f),
@@ -81,6 +124,7 @@ private val SPEED_PRESETS = listOf(
 fun ClipSpeedPanel(
     selectedClip: ClipItem?,
     onApplySpeed: (speed: Float, preserveAudioPitch: Boolean, isReversed: Boolean, adjustDuration: Boolean) -> Unit,
+    onApplySpeedRamp: (List<SpeedRampPoint>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (selectedClip == null) {
@@ -328,6 +372,178 @@ fun ClipSpeedPanel(
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 12.sp
             )
+        }
+
+        // Speed Ramping Curve Editor
+        var rampPoints by remember(selectedClip.id, selectedClip.speedRampPoints) {
+            mutableStateOf(
+                selectedClip.speedRampPoints.ifEmpty {
+                    listOf(SpeedRampPoint(0f, 1f), SpeedRampPoint(0.5f, 1f), SpeedRampPoint(1f, 1f))
+                }
+            )
+        }
+        val startSpeed = rampPoints.firstOrNull()?.speed ?: 1f
+        val midSpeed = rampPoints.getOrNull(rampPoints.size / 2)?.speed ?: 1f
+        val endSpeed = rampPoints.lastOrNull()?.speed ?: 1f
+
+        Surface(
+            color = StudioCardBg,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, StudioBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("speed_ramp_section")
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Speed Ramping Curve",
+                        color = PlayheadAmber,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = if (selectedClip.speedRampPoints.size >= 2) "Ramp Active" else "Linear 1.0x",
+                        color = if (selectedClip.speedRampPoints.size >= 2) MotionCyan else Color.Gray,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                // Speed Ramp Curve Canvas
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(84.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF070A0F))
+                        .padding(10.dp)
+                        .testTag("speed_ramp_canvas")
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    val baselineY = h - ((1f - 0.2f) / 3.8f) * h
+                    drawLine(
+                        color = Color(0x44FFFFFF),
+                        start = Offset(0f, baselineY),
+                        end = Offset(w, baselineY),
+                        strokeWidth = 1.5f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                    )
+                    val path = Path()
+                    val steps = 48
+                    for (i in 0..steps) {
+                        val frac = i.toFloat() / steps.toFloat()
+                        val spd = KeyframeEvaluator.evaluateSpeedRampFactor(rampPoints, frac).coerceIn(0.2f, 4.0f)
+                        val sx = frac * w
+                        val sy = h - ((spd - 0.2f) / 3.8f) * h
+                        if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+                    }
+                    drawPath(path, color = PlayheadAmber, style = Stroke(width = 3.dp.toPx()))
+                    rampPoints.forEach { pt ->
+                        val sx = pt.positionFraction.coerceIn(0f, 1f) * w
+                        val sy = h - ((pt.speed.coerceIn(0.2f, 4.0f) - 0.2f) / 3.8f) * h
+                        drawCircle(Color.White, 5.dp.toPx(), Offset(sx, sy))
+                        drawCircle(MotionCyan, 5.dp.toPx(), Offset(sx, sy), style = Stroke(2.dp.toPx()))
+                    }
+                }
+
+                // Speed Ramp Presets
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SPEED_RAMP_PRESETS.forEach { preset ->
+                        Surface(
+                            color = StudioSurfaceVariant,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, PlayheadAmber.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    rampPoints = preset.points.ifEmpty {
+                                        listOf(SpeedRampPoint(0f, 1f), SpeedRampPoint(0.5f, 1f), SpeedRampPoint(1f, 1f))
+                                    }
+                                    onApplySpeedRamp(preset.points)
+                                }
+                                .testTag("speed_ramp_preset_${preset.id}")
+                        ) {
+                            Text(
+                                text = preset.label,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Start / Mid / End custom speed point sliders
+                listOf(
+                    Triple("Start", startSpeed, "speed_ramp_start_slider") to { v: Float ->
+                        val updated = listOf(
+                            SpeedRampPoint(0f, v),
+                            SpeedRampPoint(0.5f, midSpeed),
+                            SpeedRampPoint(1f, endSpeed)
+                        )
+                        rampPoints = updated
+                        onApplySpeedRamp(updated)
+                    },
+                    Triple("Mid", midSpeed, "speed_ramp_mid_slider") to { v: Float ->
+                        val updated = listOf(
+                            SpeedRampPoint(0f, startSpeed),
+                            SpeedRampPoint(0.5f, v),
+                            SpeedRampPoint(1f, endSpeed)
+                        )
+                        rampPoints = updated
+                        onApplySpeedRamp(updated)
+                    },
+                    Triple("End", endSpeed, "speed_ramp_end_slider") to { v: Float ->
+                        val updated = listOf(
+                            SpeedRampPoint(0f, startSpeed),
+                            SpeedRampPoint(0.5f, midSpeed),
+                            SpeedRampPoint(1f, v)
+                        )
+                        rampPoints = updated
+                        onApplySpeedRamp(updated)
+                    }
+                ).forEach { (meta, onSlide) ->
+                    val (label, valSpeed, tag) = meta
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(28.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(label, color = Color.LightGray, fontSize = 10.sp, modifier = Modifier.width(34.dp))
+                        Slider(
+                            value = valSpeed.coerceIn(0.25f, 4.0f),
+                            onValueChange = onSlide,
+                            valueRange = 0.25f..4.0f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = PlayheadAmber,
+                                activeTrackColor = PlayheadAmber,
+                                inactiveTrackColor = StudioBorder
+                            ),
+                            modifier = Modifier.weight(1f).testTag(tag)
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.2fx", valSpeed),
+                            color = PlayheadAmber,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.width(36.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

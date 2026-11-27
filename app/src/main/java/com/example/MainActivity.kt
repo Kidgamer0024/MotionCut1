@@ -32,6 +32,7 @@ import com.example.ui.auth.signOutGoogle
 import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.LandingScreen
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.ThemeManager
 import com.example.util.configureAppCheck
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -60,9 +61,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
+        ThemeManager.initialize(this)
         enableEdgeToEdge()
         setContent {
-            MyApplicationTheme {
+            val currentTheme by ThemeManager.currentTheme.collectAsStateWithLifecycle()
+            MyApplicationTheme(themePreset = currentTheme) {
                 MotionCutAppRoot()
             }
         }

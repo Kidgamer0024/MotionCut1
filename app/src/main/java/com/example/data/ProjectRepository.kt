@@ -402,8 +402,12 @@ class ProjectRepository(
             com.example.model.ClipType.AUDIO -> TrackType.AUDIO
             com.example.model.ClipType.TEXT,
             com.example.model.ClipType.SHAPE,
+            com.example.model.ClipType.STICKER,
             com.example.model.ClipType.MODEL_3D -> TrackType.TEXT_STICKER
-            com.example.model.ClipType.ADJUSTMENT, com.example.model.ClipType.NULL_OBJECT -> TrackType.EFFECTS
+            com.example.model.ClipType.ADJUSTMENT,
+            com.example.model.ClipType.NULL_OBJECT,
+            com.example.model.ClipType.CAMERA,
+            com.example.model.ClipType.LIGHT -> TrackType.EFFECTS
             com.example.model.ClipType.VIDEO_SAMPLE -> {
                 if (isStillImage && mainHasOverlap) TrackType.OVERLAY else TrackType.MAIN_VIDEO
             }
@@ -483,13 +487,17 @@ class ProjectRepository(
                 val secondDuration = clip.endTimeMs - splitTimeMs
 
                 val firstClip = clip.copy(
-                    durationMs = firstDuration
+                    durationMs = firstDuration,
+                    beatMarkersMs = clip.beatMarkersMs.filter { it < firstDuration }
                 )
                 val secondClip = clip.copy(
                     id = UUID.randomUUID().toString(),
                     title = "${clip.title} (Part 2)",
                     startTimeMs = splitTimeMs,
-                    durationMs = secondDuration
+                    durationMs = secondDuration,
+                    beatMarkersMs = clip.beatMarkersMs
+                        .filter { it >= firstDuration }
+                        .map { (it - firstDuration).coerceIn(0L, secondDuration) }
                 )
                 val newClips = track.clips.flatMap {
                     if (it.id == clipId) listOf(firstClip, secondClip) else listOf(it)
@@ -514,15 +522,22 @@ class ProjectRepository(
                 val newClips = track.clips.flatMap { clip ->
                     if (clip.id == clipId) {
                         var offset = clip.startTimeMs
+                        var relOffset = 0L
                         (0 until count).map { idx ->
                             val segDur = partDuration + if (idx == count - 1) remainder else 0L
+                            val segEndRel = relOffset + segDur
+                            val segMarkers = clip.beatMarkersMs
+                                .filter { it in relOffset until segEndRel }
+                                .map { (it - relOffset).coerceIn(0L, segDur) }
                             val seg = clip.copy(
                                 id = if (idx == 0) clip.id else UUID.randomUUID().toString(),
                                 title = "${clip.title.substringBefore(" (")} (${idx + 1}/$count)",
                                 startTimeMs = offset,
-                                durationMs = segDur
+                                durationMs = segDur,
+                                beatMarkersMs = segMarkers
                             )
                             offset += segDur
+                            relOffset += segDur
                             seg
                         }
                     } else {
@@ -736,6 +751,8 @@ class ProjectRepository(
             val updatedTransform = when (property) {
                 AnimatableProperty.POSITION_X -> clip.baseTransform.copy(positionX = clamped)
                 AnimatableProperty.POSITION_Y -> clip.baseTransform.copy(positionY = clamped)
+                AnimatableProperty.PIVOT_X -> clip.baseTransform.copy(pivotX = clamped)
+                AnimatableProperty.PIVOT_Y -> clip.baseTransform.copy(pivotY = clamped)
                 AnimatableProperty.SCALE -> clip.baseTransform.copy(scaleX = clamped, scaleY = clamped)
                 AnimatableProperty.ROTATION -> clip.baseTransform.copy(rotation = clamped)
                 AnimatableProperty.OPACITY -> clip.baseTransform.copy(opacity = clamped)
@@ -971,6 +988,180 @@ class ProjectRepository(
         }
     }
 
+    fun togglePivotKeyframe(clipId: String, playheadTimeMs: Long, curPivotX: Float, curPivotY: Float): Boolean {
+        var added = false
+        updateClip(clipId, "Toggle Pivot Keyframe") { clip ->
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val pxTrack = clip.keyframeTracks[AnimatableProperty.PIVOT_X] ?: KeyframeTrack(AnimatableProperty.PIVOT_X)
+            val pyTrack = clip.keyframeTracks[AnimatableProperty.PIVOT_Y] ?: KeyframeTrack(AnimatableProperty.PIVOT_Y)
+            val existingX = pxTrack.getKeyframeAt(relTime, toleranceMs = 160L)
+            val existingY = pyTrack.getKeyframeAt(relTime, toleranceMs = 160L)
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+
+            if (existingX != null || existingY != null) {
+                added = false
+                val remX = pxTrack.keyframes.filter { it.id != existingX?.id }
+                val remY = pyTrack.keyframes.filter { it.id != existingY?.id }
+                if (remX.isEmpty()) updatedMap.remove(AnimatableProperty.PIVOT_X)
+                else updatedMap[AnimatableProperty.PIVOT_X] = pxTrack.copy(keyframes = remX)
+                if (remY.isEmpty()) updatedMap.remove(AnimatableProperty.PIVOT_Y)
+                else updatedMap[AnimatableProperty.PIVOT_Y] = pyTrack.copy(keyframes = remY)
+            } else {
+                added = true
+                val bez = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f)
+                val newX = Keyframe(
+                    timeMs = relTime,
+                    value = curPivotX.coerceIn(AnimatableProperty.PIVOT_X.minVal, AnimatableProperty.PIVOT_X.maxVal),
+                    easing = bez
+                )
+                val newY = Keyframe(
+                    timeMs = relTime,
+                    value = curPivotY.coerceIn(AnimatableProperty.PIVOT_Y.minVal, AnimatableProperty.PIVOT_Y.maxVal),
+                    easing = bez
+                )
+                updatedMap[AnimatableProperty.PIVOT_X] = pxTrack.copy(keyframes = (pxTrack.keyframes + newX).sortedBy { it.timeMs })
+                updatedMap[AnimatableProperty.PIVOT_Y] = pyTrack.copy(keyframes = (pyTrack.keyframes + newY).sortedBy { it.timeMs })
+            }
+            clip.copy(keyframeTracks = updatedMap)
+        }
+        return added
+    }
+
+    fun deletePivotKeyframeAtTime(clipId: String, playheadTimeMs: Long) {
+        updateClip(clipId, "Delete Pivot Keyframe") { clip ->
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+            listOf(AnimatableProperty.PIVOT_X, AnimatableProperty.PIVOT_Y).forEach { prop ->
+                val track = updatedMap[prop] ?: return@forEach
+                val target = track.getKeyframeAt(relTime, toleranceMs = 160L) ?: return@forEach
+                val remaining = track.keyframes.filter { it.id != target.id }
+                if (remaining.isEmpty()) updatedMap.remove(prop)
+                else updatedMap[prop] = track.copy(keyframes = remaining)
+            }
+            clip.copy(keyframeTracks = updatedMap)
+        }
+    }
+
+    fun clearPivotKeyframes(clipId: String) {
+        updateClip(clipId, "Clear Pivot Keyframes") { clip ->
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+            updatedMap.remove(AnimatableProperty.PIVOT_X)
+            updatedMap.remove(AnimatableProperty.PIVOT_Y)
+            clip.copy(keyframeTracks = updatedMap)
+        }
+    }
+
+    fun setPivotValues(clipId: String, playheadTimeMs: Long, pivotX: Float, pivotY: Float) {
+        val clampedX = pivotX.coerceIn(AnimatableProperty.PIVOT_X.minVal, AnimatableProperty.PIVOT_X.maxVal)
+        val clampedY = pivotY.coerceIn(AnimatableProperty.PIVOT_Y.minVal, AnimatableProperty.PIVOT_Y.maxVal)
+        updateClip(clipId, "Adjust Pivot", coalesceIntervalMs = 200L) { clip ->
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val pxTrack = clip.keyframeTracks[AnimatableProperty.PIVOT_X]
+            val pyTrack = clip.keyframeTracks[AnimatableProperty.PIVOT_Y]
+            val hasAnyPivotKf = !pxTrack?.keyframes.isNullOrEmpty() || !pyTrack?.keyframes.isNullOrEmpty()
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+
+            if (hasAnyPivotKf) {
+                val activeX = pxTrack ?: KeyframeTrack(AnimatableProperty.PIVOT_X)
+                val existingX = activeX.getKeyframeAt(relTime, toleranceMs = 160L)
+                val nextX = if (existingX != null) {
+                    activeX.keyframes.map { if (it.id == existingX.id) it.copy(value = clampedX) else it }
+                } else {
+                    (activeX.keyframes + Keyframe(timeMs = relTime, value = clampedX, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[AnimatableProperty.PIVOT_X] = activeX.copy(keyframes = nextX)
+
+                val activeY = pyTrack ?: KeyframeTrack(AnimatableProperty.PIVOT_Y)
+                val existingY = activeY.getKeyframeAt(relTime, toleranceMs = 160L)
+                val nextY = if (existingY != null) {
+                    activeY.keyframes.map { if (it.id == existingY.id) it.copy(value = clampedY) else it }
+                } else {
+                    (activeY.keyframes + Keyframe(timeMs = relTime, value = clampedY, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[AnimatableProperty.PIVOT_Y] = activeY.copy(keyframes = nextY)
+            }
+
+            clip.copy(
+                baseTransform = if (hasAnyPivotKf) clip.baseTransform else clip.baseTransform.copy(
+                    pivotX = clampedX,
+                    pivotY = clampedY
+                ),
+                keyframeTracks = updatedMap
+            )
+        }
+    }
+
+    fun updatePivotKeyframeEasing(clipId: String, relTimeMs: Long, easing: EasingType) {
+        updateClip(clipId, "Change Pivot Keyframe Curve") { clip ->
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+            listOf(AnimatableProperty.PIVOT_X, AnimatableProperty.PIVOT_Y).forEach { prop ->
+                val track = updatedMap[prop] ?: return@forEach
+                val target = track.getKeyframeAt(relTimeMs, toleranceMs = 160L) ?: return@forEach
+                updatedMap[prop] = track.copy(
+                    keyframes = track.keyframes.map { if (it.id == target.id) it.copy(easing = easing) else it }
+                )
+            }
+            clip.copy(keyframeTracks = updatedMap)
+        }
+    }
+
+    fun updateLightConfig(clipId: String, lightConfig: com.example.model.LightConfig) {
+        updateClip(clipId, "Adjust Light", coalesceIntervalMs = 200L) { clip ->
+            clip.copy(lightConfig = lightConfig)
+        }
+    }
+
+    fun updateClipBlendMode(clipId: String, blendMode: com.example.model.ClipBlendMode) {
+        updateClip(clipId, "Blend Mode: ${blendMode.label}") { clip ->
+            clip.copy(blendMode = blendMode)
+        }
+    }
+
+    fun updateClipMotionBlur(clipId: String, motionBlur: com.example.model.MotionBlurConfig) {
+        val label = if (motionBlur.enabled) "Enable Motion Blur" else "Disable Motion Blur"
+        updateClip(clipId, label, coalesceIntervalMs = 200L) { clip ->
+            clip.copy(motionBlur = motionBlur)
+        }
+    }
+
+    fun setClipTransition(clipId: String, transition: com.example.model.ClipTransition?) {
+        val label = transition?.takeIf { it.type != com.example.model.TransitionType.NONE }
+            ?.let { "Transition: ${it.type.label}" } ?: "Clear Transition"
+        updateClip(clipId, label) { clip ->
+            clip.copy(inTransition = transition?.takeIf { it.type != com.example.model.TransitionType.NONE })
+        }
+    }
+
+    fun updateClipSpeedRamp(clipId: String, points: List<com.example.model.SpeedRampPoint>) {
+        updateClip(clipId, "Speed Ramp Curve", coalesceIntervalMs = 200L) { clip ->
+            clip.copy(speedRampPoints = points.sortedBy { it.positionFraction })
+        }
+    }
+
+    fun updateClipProxy(clipId: String, status: com.example.model.ProxyStatus, proxyUri: String?) {
+        updateClip(clipId, "Proxy ${status.label}") { clip ->
+            clip.copy(proxyStatus = status, proxyUri = proxyUri)
+        }
+    }
+
+    fun moveClipTime(clipId: String, newStartTimeMs: Long) {
+        val cur = _currentProject.value
+        val clampedStart = newStartTimeMs.coerceAtLeast(0L)
+        val updatedTracks = cur.tracks.map { track ->
+            track.copy(
+                clips = track.clips.map { clip ->
+                    if (clip.id == clipId) clip.copy(startTimeMs = clampedStart) else clip
+                }
+            )
+        }
+        val maxEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: cur.durationMs
+        updateCurrentProject(
+            cur.copy(tracks = updatedTracks, durationMs = maxOf(cur.durationMs, maxEnd)),
+            "Move Clip",
+            coalesceIntervalMs = 250L
+        )
+    }
+
     fun updateClipSpeed(
         clipId: String,
         speed: Float,
@@ -1003,12 +1194,18 @@ class ProjectRepository(
                                 )
                             }
                         } else clip.keyframeTracks
+                        val rescaledMarkers = if (adjustDuration && ratio != 1f) {
+                            clip.beatMarkersMs.map { m ->
+                                (m * ratio).toLong().coerceIn(0L, newDuration)
+                            }.distinct().sorted()
+                        } else clip.beatMarkersMs
                         clip.copy(
                             speed = safeSpeed,
                             preserveAudioPitch = preserveAudioPitch,
                             isReversed = isReversed,
                             durationMs = newDuration,
-                            keyframeTracks = rescaledKfs
+                            keyframeTracks = rescaledKfs,
+                            beatMarkersMs = rescaledMarkers
                         )
                     } else clip
                 }
@@ -1279,5 +1476,384 @@ class ProjectRepository(
         }
 
         updateCurrentProject(cur.copy(tracks = updatedTracks), "Add AI Captions (${captions.size})")
+    }
+
+    // --- CLIP-SELECTED DOCK ACTIONS ---
+    fun updateClipVolume(clipId: String, volume: Float) {
+        val safeVol = volume.coerceIn(0f, 2.0f)
+        updateClip(clipId, "Adjust Volume", coalesceIntervalMs = 200L) { clip ->
+            clip.copy(volume = safeVol)
+        }
+    }
+
+    fun applyClipAnimation(clipId: String, animId: String, label: String) {
+        updateClip(clipId, "Animation: $label") { clip ->
+            val updatedText = clip.textConfig?.let { tc ->
+                val mapped = when (animId) {
+                    "fade_in" -> com.example.model.TextAnimationType.FADE_POP
+                    "pop_zoom" -> com.example.model.TextAnimationType.BOUNCE_IN
+                    "slide_up" -> com.example.model.TextAnimationType.SLIDE_UP
+                    "pulse_loop" -> com.example.model.TextAnimationType.ZOOM_BURST
+                    "rotate_in" -> com.example.model.TextAnimationType.TRACKING_REVEAL
+                    else -> com.example.model.TextAnimationType.NONE
+                }
+                tc.copy(animationType = mapped)
+            }
+            val updatedTracks = clip.keyframeTracks.toMutableMap()
+            val dur = clip.durationMs.coerceAtLeast(300L)
+            val introEnd = (dur / 3L).coerceIn(250L, 650L)
+            when (animId) {
+                "none" -> {
+                    updatedTracks.remove(AnimatableProperty.OPACITY)
+                    updatedTracks.remove(AnimatableProperty.SCALE)
+                    updatedTracks.remove(AnimatableProperty.POSITION_Y)
+                    updatedTracks.remove(AnimatableProperty.ROTATION)
+                }
+                "fade_in" -> {
+                    updatedTracks[AnimatableProperty.OPACITY] = KeyframeTrack(
+                        property = AnimatableProperty.OPACITY,
+                        keyframes = listOf(
+                            Keyframe(timeMs = 0L, value = 0f, easing = EasingType.EaseOut),
+                            Keyframe(timeMs = introEnd, value = 1f, easing = EasingType.Linear)
+                        )
+                    )
+                }
+                "pop_zoom" -> {
+                    updatedTracks[AnimatableProperty.SCALE] = KeyframeTrack(
+                        property = AnimatableProperty.SCALE,
+                        keyframes = listOf(
+                            Keyframe(timeMs = 0L, value = 0.65f, easing = EasingType.Bounce),
+                            Keyframe(timeMs = introEnd, value = 1.0f, easing = EasingType.EaseOut)
+                        )
+                    )
+                }
+                "slide_up" -> {
+                    val baseY = clip.baseTransform.positionY
+                    updatedTracks[AnimatableProperty.POSITION_Y] = KeyframeTrack(
+                        property = AnimatableProperty.POSITION_Y,
+                        keyframes = listOf(
+                            Keyframe(timeMs = 0L, value = (baseY + 140f).coerceIn(AnimatableProperty.POSITION_Y.minVal, AnimatableProperty.POSITION_Y.maxVal), easing = EasingType.EaseOut),
+                            Keyframe(timeMs = introEnd, value = baseY, easing = EasingType.Linear)
+                        )
+                    )
+                }
+                "pulse_loop" -> {
+                    val mid = dur / 2L
+                    updatedTracks[AnimatableProperty.SCALE] = KeyframeTrack(
+                        property = AnimatableProperty.SCALE,
+                        keyframes = listOf(
+                            Keyframe(timeMs = 0L, value = 1.0f, easing = EasingType.EaseInOut),
+                            Keyframe(timeMs = mid, value = 1.14f, easing = EasingType.EaseInOut),
+                            Keyframe(timeMs = dur, value = 1.0f, easing = EasingType.Linear)
+                        )
+                    )
+                }
+                "rotate_in" -> {
+                    updatedTracks[AnimatableProperty.ROTATION] = KeyframeTrack(
+                        property = AnimatableProperty.ROTATION,
+                        keyframes = listOf(
+                            Keyframe(timeMs = 0L, value = -25f, easing = EasingType.EaseOut),
+                            Keyframe(timeMs = introEnd, value = 0f, easing = EasingType.Linear)
+                        )
+                    )
+                }
+            }
+            clip.copy(textConfig = updatedText, keyframeTracks = updatedTracks)
+        }
+    }
+
+    fun addBeatPulseAtTime(clipId: String, playheadTimeMs: Long, withPulse: Boolean = true) {
+        updateClip(clipId, "Add Beat Marker") { clip ->
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val updatedMarkers = (clip.beatMarkersMs.filterNot { kotlin.math.abs(it - relTime) <= 80L } + relTime).sorted()
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+            if (withPulse) {
+                val existing = clip.keyframeTracks[AnimatableProperty.SCALE]?.keyframes.orEmpty().toMutableList()
+                val beatEnd = (relTime + 140L).coerceAtMost(clip.durationMs)
+                existing.removeAll { kotlin.math.abs(it.timeMs - relTime) <= 80L }
+                existing.add(Keyframe(timeMs = relTime, value = 1.12f, easing = EasingType.EaseOut))
+                if (beatEnd > relTime) {
+                    existing.removeAll { kotlin.math.abs(it.timeMs - beatEnd) <= 40L }
+                    existing.add(Keyframe(timeMs = beatEnd, value = 1.0f, easing = EasingType.EaseInOut))
+                }
+                updatedMap[AnimatableProperty.SCALE] = KeyframeTrack(
+                    property = AnimatableProperty.SCALE,
+                    keyframes = existing.sortedBy { it.timeMs }
+                )
+            }
+            clip.copy(keyframeTracks = updatedMap, beatMarkersMs = updatedMarkers)
+        }
+    }
+
+    fun applyBeatMarkersToClip(clipId: String, bpm: Int, withPulse: Boolean = true) {
+        val safeBpm = bpm.coerceIn(60, 200)
+        val intervalMs = (60_000L / safeBpm).coerceAtLeast(250L)
+        updateClip(clipId, "Beats $safeBpm BPM") { clip ->
+            val markers = mutableListOf<Long>()
+            val kfs = mutableListOf<Keyframe>()
+            var t = 0L
+            while (t < clip.durationMs) {
+                markers.add(t)
+                if (withPulse) {
+                    kfs.add(Keyframe(timeMs = t, value = 1.12f, easing = EasingType.EaseOut))
+                    val settle = (t + 140L).coerceAtMost(clip.durationMs)
+                    if (settle > t && settle < t + intervalMs) {
+                        kfs.add(Keyframe(timeMs = settle, value = 1.0f, easing = EasingType.Linear))
+                    }
+                }
+                t += intervalMs
+            }
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+            if (withPulse) {
+                updatedMap[AnimatableProperty.SCALE] = KeyframeTrack(
+                    property = AnimatableProperty.SCALE,
+                    keyframes = kfs.sortedBy { it.timeMs }
+                )
+            }
+            clip.copy(keyframeTracks = updatedMap, beatMarkersMs = markers)
+        }
+    }
+
+    fun removeBeatMarkerAtTime(clipId: String, markerRelMs: Long) {
+        updateClip(clipId, "Remove Beat Marker") { clip ->
+            val updatedMarkers = clip.beatMarkersMs.filterNot { kotlin.math.abs(it - markerRelMs) <= 80L }
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+            val scaleTrack = updatedMap[AnimatableProperty.SCALE]
+            if (scaleTrack != null) {
+                val filteredScale = scaleTrack.keyframes.filterNot { kf ->
+                    val atBeat = kotlin.math.abs(kf.timeMs - markerRelMs) <= 80L && kotlin.math.abs(kf.value - 1.12f) < 0.02f
+                    val atSettle = kotlin.math.abs(kf.timeMs - (markerRelMs + 140L).coerceAtMost(clip.durationMs)) <= 40L && kotlin.math.abs(kf.value - 1.0f) < 0.02f
+                    atBeat || atSettle
+                }
+                if (filteredScale.isEmpty()) updatedMap.remove(AnimatableProperty.SCALE)
+                else updatedMap[AnimatableProperty.SCALE] = scaleTrack.copy(keyframes = filteredScale)
+            }
+            clip.copy(keyframeTracks = updatedMap, beatMarkersMs = updatedMarkers)
+        }
+    }
+
+    fun clearBeatMarkers(clipId: String) {
+        updateClip(clipId, "Clear Beat Markers") { clip ->
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+            updatedMap.remove(AnimatableProperty.SCALE)
+            clip.copy(keyframeTracks = updatedMap, beatMarkersMs = emptyList())
+        }
+    }
+
+    fun replaceClipContent(clipId: String, replacement: ClipItem) {
+        val cur = _currentProject.value
+        val existing = cur.findClip(clipId) ?: return
+        updateClip(clipId, "Replace '${existing.title}'") { old ->
+            old.copy(
+                title = replacement.title,
+                type = replacement.type,
+                assetResId = replacement.assetResId,
+                mediaUri = replacement.mediaUri,
+                colorHex = replacement.colorHex,
+                textConfig = replacement.textConfig,
+                shapeConfig = replacement.shapeConfig,
+                stickerConfig = replacement.stickerConfig,
+                nullConfig = replacement.nullConfig,
+                cameraConfig = replacement.cameraConfig,
+                model3dConfig = replacement.model3dConfig,
+                lightConfig = replacement.lightConfig,
+                waveformSamples = replacement.waveformSamples
+            )
+        }
+    }
+
+    fun wouldCreateParentCycle(project: Project, childClipId: String, candidateParentId: String?): Boolean {
+        if (candidateParentId.isNullOrBlank()) return false
+        if (candidateParentId == childClipId) return true
+        val visited = mutableSetOf(childClipId)
+        var cursorId: String? = candidateParentId
+        var depth = 0
+        while (!cursorId.isNullOrBlank() && depth < 32) {
+            if (!visited.add(cursorId)) return true
+            cursorId = project.findClip(cursorId)?.parentClipId
+            depth++
+        }
+        return false
+    }
+
+    fun linkClipToParent(childClipId: String, parentClipId: String?): Boolean {
+        val cur = _currentProject.value
+        val child = cur.findClip(childClipId) ?: return false
+        if (parentClipId != null) {
+            if (cur.findClip(parentClipId) == null) return false
+            if (wouldCreateParentCycle(cur, childClipId, parentClipId)) return false
+        }
+        val parentTitle = parentClipId?.let { cur.findClip(it)?.title }
+        val actionLabel = if (parentTitle != null) {
+            "Link '${child.title}' to '$parentTitle'"
+        } else {
+            "Unlink '${child.title}' Parent"
+        }
+        updateClip(childClipId, actionLabel) { clip ->
+            clip.copy(parentClipId = parentClipId)
+        }
+        return true
+    }
+
+    fun updateNullConfig(clipId: String, nullConfig: com.example.model.NullConfig) {
+        updateClip(clipId, "Null Options", coalesceIntervalMs = 250L) { clip ->
+            clip.copy(nullConfig = nullConfig)
+        }
+    }
+
+    fun updateCameraConfig(clipId: String, cameraConfig: com.example.model.CameraConfig) {
+        updateClip(clipId, "Camera Options", coalesceIntervalMs = 250L) { clip ->
+            clip.copy(cameraConfig = cameraConfig)
+        }
+    }
+
+    fun resetClipTransform(clipId: String) {
+        updateClip(clipId, "Reset Transform") { clip ->
+            clip.copy(baseTransform = com.example.model.TransformState())
+        }
+    }
+
+    fun toggleClipOverlayTrack(clipId: String): TrackType? {
+        val cur = _currentProject.value
+        val sourceTrack = cur.tracks.find { t -> t.clips.any { it.id == clipId } } ?: return null
+        val clip = sourceTrack.clips.find { it.id == clipId } ?: return null
+        val targetType = if (sourceTrack.type == TrackType.OVERLAY) TrackType.MAIN_VIDEO else TrackType.OVERLAY
+        val existingTarget = cur.tracks.find { it.type == targetType }
+
+        val targetTrackId = existingTarget?.id
+            ?: "track_${targetType.name.lowercase()}_${UUID.randomUUID().toString().take(4)}"
+        val movedClip = clip.copy(trackId = targetTrackId)
+
+        val tracksWithoutClip = cur.tracks.map { track ->
+            if (track.id == sourceTrack.id) {
+                track.copy(clips = track.clips.filter { it.id != clipId })
+            } else track
+        }
+
+        val finalTracks = if (existingTarget != null) {
+            tracksWithoutClip.map { track ->
+                if (track.id == targetTrackId) {
+                    track.copy(clips = track.clips + movedClip)
+                } else track
+            }
+        } else {
+            tracksWithoutClip + Track(
+                id = targetTrackId,
+                name = targetType.label,
+                type = targetType,
+                clips = listOf(movedClip)
+            )
+        }
+
+        val actionLabel = if (targetType == TrackType.OVERLAY) "Move '${clip.title}' to Overlay" else "Move '${clip.title}' to Main Track"
+        updateCurrentProject(cur.copy(tracks = finalTracks), actionLabel)
+        return targetType
+    }
+
+    fun freezeClipAtPlayhead(clipId: String, playheadTimeMs: Long): ClipItem? {
+        val cur = _currentProject.value
+        val sourceTrack = cur.tracks.find { t -> t.clips.any { it.id == clipId } } ?: return null
+        val clip = sourceTrack.clips.find { it.id == clipId } ?: return null
+        val freezeDurationMs = 2000L
+        val insertStart = playheadTimeMs.coerceIn(clip.startTimeMs, clip.endTimeMs)
+
+        val frozenClip = clip.copy(
+            id = UUID.randomUUID().toString(),
+            title = "${clip.title} (Freeze)",
+            startTimeMs = insertStart,
+            durationMs = freezeDurationMs,
+            speed = 1.0f,
+            isReversed = false,
+            volume = 0f,
+            keyframeTracks = emptyMap()
+        )
+
+        val updatedTracks = cur.tracks.map { track ->
+            if (track.id != sourceTrack.id) track
+            else {
+                val rebuilt = mutableListOf<ClipItem>()
+                track.clips.forEach { c ->
+                    if (c.id != clipId) {
+                        rebuilt.add(
+                            if (c.startTimeMs >= insertStart) c.copy(startTimeMs = c.startTimeMs + freezeDurationMs) else c
+                        )
+                    } else if (insertStart > c.startTimeMs && insertStart < c.endTimeMs) {
+                        val beforeDur = insertStart - c.startTimeMs
+                        val afterDur = c.endTimeMs - insertStart
+                        rebuilt.add(c.copy(durationMs = beforeDur))
+                        rebuilt.add(frozenClip)
+                        rebuilt.add(
+                            c.copy(
+                                id = UUID.randomUUID().toString(),
+                                title = "${c.title} (Resumed)",
+                                startTimeMs = insertStart + freezeDurationMs,
+                                durationMs = afterDur
+                            )
+                        )
+                    } else {
+                        rebuilt.add(c)
+                        rebuilt.add(frozenClip.copy(startTimeMs = c.endTimeMs))
+                    }
+                }
+                track.copy(clips = rebuilt)
+            }
+        }
+        val maxEnd = updatedTracks.flatMap { it.clips }.maxOfOrNull { it.endTimeMs } ?: cur.durationMs
+        updateCurrentProject(
+            cur.copy(tracks = updatedTracks, durationMs = maxOf(cur.durationMs, maxEnd)),
+            "Freeze Frame '${clip.title}'"
+        )
+        return frozenClip
+    }
+
+    fun unlinkClipAudioOrLock(clipId: String): String? {
+        val cur = _currentProject.value
+        val clip = cur.findClip(clipId) ?: return null
+        if (clip.isLocked) {
+            updateClip(clipId, "Unlink '${clip.title}'") { it.copy(isLocked = false) }
+            return "Unlinked '${clip.title}'"
+        }
+        if (clip.type == com.example.model.ClipType.VIDEO_SAMPLE && clip.volume > 0.001f) {
+            val existingAudioTrack = cur.tracks.find { it.type == TrackType.AUDIO }
+            val audioTrackId = existingAudioTrack?.id
+                ?: "track_detached_audio_${UUID.randomUUID().toString().take(4)}"
+            val detachedAudio = ClipItem(
+                id = UUID.randomUUID().toString(),
+                trackId = audioTrackId,
+                title = "${clip.title} (Audio)",
+                type = com.example.model.ClipType.AUDIO,
+                mediaUri = clip.mediaUri,
+                colorHex = 0xFF00BFA5,
+                startTimeMs = clip.startTimeMs,
+                durationMs = clip.durationMs,
+                volume = clip.volume,
+                waveformSamples = clip.waveformSamples.ifEmpty {
+                    listOf(0.25f, 0.55f, 0.8f, 0.45f, 0.7f, 0.9f, 0.5f, 0.35f)
+                }
+            )
+            val mutedTracks = cur.tracks.map { track ->
+                track.copy(
+                    clips = track.clips.map {
+                        if (it.id == clipId) it.copy(volume = 0f, isLocked = false) else it
+                    }
+                )
+            }
+            val finalTracks = if (existingAudioTrack != null) {
+                mutedTracks.map { track ->
+                    if (track.id == audioTrackId) track.copy(clips = track.clips + detachedAudio) else track
+                }
+            } else {
+                mutedTracks + Track(
+                    id = audioTrackId,
+                    name = "Audio",
+                    type = TrackType.AUDIO,
+                    clips = listOf(detachedAudio)
+                )
+            }
+            updateCurrentProject(cur.copy(tracks = finalTracks), "Unlink Audio '${clip.title}'")
+            return "Detached audio from '${clip.title}'"
+        }
+        updateClip(clipId, "Unlink '${clip.title}'") { it.copy(isLocked = false) }
+        return "Unlinked '${clip.title}'"
     }
 }

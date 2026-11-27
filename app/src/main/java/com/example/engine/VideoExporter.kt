@@ -15,6 +15,8 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
@@ -32,18 +34,24 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.core.content.FileProvider
 import com.example.data.DeviceMediaScanner
 import com.example.model.AspectRatio
+import com.example.model.ClipBlendMode
 import com.example.model.ClipItem
 import com.example.model.ClipType
 import com.example.model.EffectKernel
 import com.example.model.ExportResolution
 import com.example.model.FrameRate
+import com.example.model.LightConfig
+import com.example.model.LightType
 import com.example.model.Model3DConfig
 import com.example.model.Project
 import com.example.model.RenderMode3D
 import com.example.model.ShapeType
+import com.example.model.StickerConfig
 import com.example.model.TrackType
+import com.example.model.TransitionType
 import com.example.model.Vec3
 import com.example.model.VideoEffect
+import com.example.ui.components.StickerRenderer
 import com.example.ui.components.TextStyleRegistry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -60,6 +68,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 data class ExportedVideoResult(
     val localFile: File,
@@ -111,6 +120,7 @@ object VideoExporter {
         project: Project,
         resolution: ExportResolution,
         frameRate: FrameRate,
+        bitrateMbpsOverride: Float? = null,
         onProgress: (progress: Float, currentFrame: Int, totalFrames: Int) -> Unit
     ): ExportedVideoResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
@@ -122,6 +132,7 @@ object VideoExporter {
         val durationMs = project.durationMs.coerceAtLeast(1000L)
         val fps = frameRate.fps.coerceIn(15, 60)
         val totalFrames = max(1, ((durationMs / 1000f) * fps).roundToInt())
+        val effectiveBitrate = (bitrateMbpsOverride ?: resolution.bitrateMbps).coerceIn(2f, 60f)
 
         val bitmapCache = preloadClipBitmaps(appContext, project)
         val retrieverCache = preloadVideoRetrievers(appContext, project)
@@ -138,7 +149,7 @@ object VideoExporter {
                     width = targetW,
                     height = targetH,
                     fps = fps,
-                    bitrateMbps = resolution.bitrateMbps,
+                    bitrateMbps = effectiveBitrate,
                     totalFrames = totalFrames,
                     onProgress = onProgress
                 )
@@ -157,7 +168,7 @@ object VideoExporter {
                         width = fallbackW,
                         height = fallbackH,
                         fps = fps,
-                        bitrateMbps = ExportResolution.FHD_1080P.bitrateMbps,
+                        bitrateMbps = bitrateMbpsOverride ?: ExportResolution.FHD_1080P.bitrateMbps,
                         totalFrames = totalFrames,
                         onProgress = onProgress
                     )
@@ -227,9 +238,10 @@ object VideoExporter {
         var lastPtsUs = -frameDurationUs
         var encodedFrameIndex = 0L
 
-        val frameBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        val frameCanvas = Canvas(frameBitmap)
+        var fallbackBitmap: Bitmap? = null
+        var fallbackCanvas: Canvas? = null
         val surfaceBlitPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        var useHardwareSurfaceCanvas = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M
 
         fun drainEncoder(endOfStream: Boolean) {
             if (endOfStream) {
@@ -279,13 +291,35 @@ object VideoExporter {
             for (frameIdx in 0 until totalFrames) {
                 renderContext.ensureActive()
                 val timeMs = ((frameIdx.toLong() * 1000L) / fps).coerceAtMost(project.durationMs)
-                renderProjectFrame(context, frameCanvas, project, bitmapCache, retrieverCache, timeMs, width, height)
 
-                val surfaceCanvas = inputSurface.lockCanvas(null)
-                try {
-                    surfaceCanvas.drawBitmap(frameBitmap, 0f, 0f, surfaceBlitPaint)
-                } finally {
-                    inputSurface.unlockCanvasAndPost(surfaceCanvas)
+                var renderedOnHardwareCanvas = false
+                if (useHardwareSurfaceCanvas) {
+                    val hwCanvas = runCatching { inputSurface.lockHardwareCanvas() }.getOrNull()
+                    if (hwCanvas != null) {
+                        try {
+                            renderProjectFrame(context, hwCanvas, project, bitmapCache, retrieverCache, timeMs, width, height)
+                            renderedOnHardwareCanvas = true
+                        } finally {
+                            inputSurface.unlockCanvasAndPost(hwCanvas)
+                        }
+                    } else {
+                        useHardwareSurfaceCanvas = false
+                    }
+                }
+
+                if (!renderedOnHardwareCanvas) {
+                    val bmp = fallbackBitmap ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                        fallbackBitmap = it
+                        fallbackCanvas = Canvas(it)
+                    }
+                    val fCanvas = fallbackCanvas!!
+                    renderProjectFrame(context, fCanvas, project, bitmapCache, retrieverCache, timeMs, width, height)
+                    val surfaceCanvas = inputSurface.lockCanvas(null)
+                    try {
+                        surfaceCanvas.drawBitmap(bmp, 0f, 0f, surfaceBlitPaint)
+                    } finally {
+                        inputSurface.unlockCanvasAndPost(surfaceCanvas)
+                    }
                 }
                 drainEncoder(endOfStream = false)
 
@@ -294,7 +328,7 @@ object VideoExporter {
             }
             drainEncoder(endOfStream = true)
         } finally {
-            if (!frameBitmap.isRecycled) frameBitmap.recycle()
+            fallbackBitmap?.let { if (!it.isRecycled) it.recycle() }
             runCatching { codec.stop() }
             runCatching { codec.release() }
             runCatching { inputSurface.release() }
@@ -332,12 +366,48 @@ object VideoExporter {
             .filter { clip -> timeMs in clip.startTimeMs..clip.endTimeMs }
 
         val scaleRef = min(canvasW, canvasH) / 420f
+        val activeCamera = KeyframeEvaluator.evaluateActiveCameraTransform(project, timeMs)
+        if (activeCamera.isActive) {
+            canvas.save()
+            canvas.translate(canvasW / 2f, canvasH / 2f)
+            canvas.rotate(-activeCamera.rollDegrees)
+            canvas.scale(activeCamera.zoom, activeCamera.zoom)
+            canvas.translate(-canvasW / 2f - activeCamera.panX * scaleRef, -canvasH / 2f - activeCamera.panY * scaleRef)
+        }
 
         for (clip in activeClips) {
-            if (clip.type == ClipType.AUDIO || clip.type == ClipType.NULL_OBJECT) continue
-            val transform = KeyframeEvaluator.evaluateClipTransform(clip, timeMs)
-            val opacity = transform.opacity.coerceIn(0f, 1f)
-            if (opacity <= 0.01f) continue
+            if (clip.type == ClipType.AUDIO || clip.type == ClipType.NULL_OBJECT || clip.type == ClipType.CAMERA) continue
+            val transform = KeyframeEvaluator.evaluateClipWorldTransform(clip, project, timeMs)
+            val baseOpacity = transform.opacity.coerceIn(0f, 1f)
+            if (baseOpacity <= 0.01f) continue
+
+            val activeTr = KeyframeEvaluator.evaluateInTransition(clip, timeMs)
+            val trType = activeTr?.first ?: TransitionType.NONE
+            val trProg = activeTr?.second ?: 1f
+
+            val trAlpha = when (trType) {
+                TransitionType.CROSS_FADE -> trProg
+                TransitionType.WHIP_PAN -> (trProg * 1.4f).coerceIn(0.25f, 1f)
+                else -> 1f
+            }
+            val trOffsetX = when (trType) {
+                TransitionType.SLIDE_LEFT -> (1f - trProg) * canvasW
+                TransitionType.SLIDE_RIGHT -> -(1f - trProg) * canvasW
+                TransitionType.WHIP_PAN -> (1f - trProg) * canvasW * 1.2f
+                else -> 0f
+            }
+            val trOffsetY = when (trType) {
+                TransitionType.SLIDE_UP -> (1f - trProg) * canvasH
+                else -> 0f
+            }
+            val trScale = when (trType) {
+                TransitionType.ZOOM_IN -> 0.45f + 0.55f * trProg
+                TransitionType.ZOOM_OUT -> 1.55f - 0.55f * trProg
+                else -> 1f
+            }
+            val wipeFraction = if (trType == TransitionType.WIPE_RIGHT) {
+                trProg.coerceIn(0.02f, 1f)
+            } else 1f
 
             var shakeX = 0f
             var shakeY = 0f
@@ -350,19 +420,24 @@ object VideoExporter {
                 }
             }
 
-            val cx = canvasW / 2f + (transform.positionX + shakeX) * scaleRef
-            val cy = canvasH / 2f + (transform.positionY + shakeY) * scaleRef
-            val sx = transform.scaleX
-            val sy = transform.scaleY
+            val cx = canvasW / 2f + (transform.positionX + shakeX) * scaleRef + trOffsetX
+            val cy = canvasH / 2f + (transform.positionY + shakeY) * scaleRef + trOffsetY
+            val pivX = transform.pivotX * scaleRef
+            val pivY = transform.pivotY * scaleRef
+            val sx = transform.scaleX * trScale
+            val sy = transform.scaleY * trScale
             val rot = transform.rotation
-
-            canvas.save()
-            canvas.translate(cx, cy)
-            canvas.rotate(rot)
-            canvas.scale(sx, sy)
+            val opacity = (baseOpacity * trAlpha).coerceIn(0f, 1f)
 
             val cm = ColorMatrix(ColorGradingCompositor.createColorMatrix(clip.colorGrading).values)
             val colorFilter = ColorMatrixColorFilter(cm)
+
+            val (clipBoundW, clipBoundH) = when (clip.type) {
+                ClipType.SHAPE, ClipType.STICKER -> (160f * scaleRef) to (160f * scaleRef)
+                ClipType.MODEL_3D -> (min(canvasW, canvasH) * 0.72f) to (min(canvasW, canvasH) * 0.72f)
+                ClipType.TEXT -> (canvasW * 0.78f) to (canvasH * 0.28f)
+                else -> canvasW.toFloat() to canvasH.toFloat()
+            }
 
             val enabledMask = clip.masks.firstOrNull { it.isEnabled }
             val evaluatedMask = enabledMask?.let { mask ->
@@ -370,184 +445,412 @@ object VideoExporter {
                     mask = mask,
                     currentTimeMs = timeMs,
                     clipStartTimeMs = clip.startTimeMs,
-                    clipWidth = canvasW.toFloat(),
-                    clipHeight = canvasH.toFloat()
+                    clipWidth = clipBoundW,
+                    clipHeight = clipBoundH
                 )
             }
-            if (evaluatedMask != null) {
-                canvas.save()
-                canvas.translate(evaluatedMask.positionX * scaleRef, evaluatedMask.positionY * scaleRef)
-                canvas.rotate(evaluatedMask.rotation)
-                canvas.clipPath(evaluatedMask.path.asAndroidPath())
-                canvas.rotate(-evaluatedMask.rotation)
-                canvas.translate(-evaluatedMask.positionX * scaleRef, -evaluatedMask.positionY * scaleRef)
-            }
 
-            when (clip.type) {
-                ClipType.VIDEO_SAMPLE -> {
-                    val videoRet = retrieverCache[clip.id]
-                    val dynamicFrame = if (videoRet != null) {
-                        val srcTimeMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, timeMs)
-                        runCatching {
-                            videoRet.getFrameAtTime(srcTimeMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                        }.getOrNull()
-                    } else null
-                    val bmp = dynamicFrame ?: bitmapCache[clip.id]
-                    if (bmp != null && !bmp.isRecycled) {
-                        val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
-                        val canvasRatio = canvasW.toFloat() / canvasH.toFloat().coerceAtLeast(1f)
-                        val drawW: Float
-                        val drawH: Float
-                        if (bmpRatio > canvasRatio) {
-                            drawW = canvasW.toFloat()
-                            drawH = drawW / bmpRatio
-                        } else {
-                            drawH = canvasH.toFloat()
-                            drawW = drawH * bmpRatio
+            fun renderClipPass(passCx: Float, passCy: Float, passOpacity: Float) {
+                canvas.save()
+                canvas.translate(passCx + pivX, passCy + pivY)
+                canvas.rotate(rot)
+                canvas.scale(sx, sy)
+                canvas.translate(-pivX, -pivY)
+
+                val blendLayerPaint = createExportBlendPaint(clip)
+                val blendLayerId = if (blendLayerPaint != null) {
+                    canvas.saveLayer(-clipBoundW, -clipBoundH, clipBoundW, clipBoundH, blendLayerPaint)
+                } else -1
+
+                if (evaluatedMask != null) {
+                    canvas.save()
+                    canvas.translate(evaluatedMask.positionX * scaleRef, evaluatedMask.positionY * scaleRef)
+                    canvas.rotate(evaluatedMask.rotation)
+                    canvas.clipPath(evaluatedMask.path.asAndroidPath())
+                    canvas.rotate(-evaluatedMask.rotation)
+                    canvas.translate(-evaluatedMask.positionX * scaleRef, -evaluatedMask.positionY * scaleRef)
+                }
+                canvas.save()
+                canvas.clipRect(-clipBoundW / 2f, -clipBoundH / 2f, -clipBoundW / 2f + clipBoundW * wipeFraction, clipBoundH / 2f)
+
+                when (clip.type) {
+                    ClipType.VIDEO_SAMPLE -> {
+                        val videoRet = retrieverCache[clip.id]
+                        val dynamicFrame = if (videoRet != null) {
+                            val srcTimeMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, timeMs)
+                            runCatching {
+                                videoRet.getFrameAtTime(srcTimeMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                            }.getOrNull()
+                        } else null
+                        val bmp = dynamicFrame ?: bitmapCache[clip.id]
+                        if (bmp != null && !bmp.isRecycled) {
+                            val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+                            val canvasRatio = canvasW.toFloat() / canvasH.toFloat().coerceAtLeast(1f)
+                            val drawW: Float
+                            val drawH: Float
+                            if (bmpRatio > canvasRatio) {
+                                drawW = canvasW.toFloat()
+                                drawH = drawW / bmpRatio
+                            } else {
+                                drawH = canvasH.toFloat()
+                                drawW = drawH * bmpRatio
+                            }
+                            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                                alpha = (passOpacity * 255).roundToInt().coerceIn(0, 255)
+                                this.colorFilter = colorFilter
+                            }
+                            val dst = RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f)
+                            canvas.drawBitmap(bmp, null, dst, paint)
+                            if (dynamicFrame != null && dynamicFrame !== bitmapCache[clip.id]) {
+                                dynamicFrame.recycle()
+                            }
+                        } else if (clip.mediaUri == null && clip.assetResId == null) {
+                            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = clip.colorHex.toInt()
+                                alpha = (passOpacity * 255).roundToInt().coerceIn(0, 255)
+                                this.colorFilter = colorFilter
+                            }
+                            canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, bgPaint)
                         }
-                        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                            alpha = (opacity * 255).roundToInt().coerceIn(0, 255)
-                            this.colorFilter = colorFilter
-                        }
-                        val dst = RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f)
-                        canvas.drawBitmap(bmp, null, dst, paint)
-                        if (dynamicFrame != null && dynamicFrame !== bitmapCache[clip.id]) {
-                            dynamicFrame.recycle()
-                        }
-                    } else if (clip.mediaUri == null && clip.assetResId == null) {
+                    }
+                    ClipType.COLOR_BG -> {
                         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             color = clip.colorHex.toInt()
-                            alpha = (opacity * 255).roundToInt().coerceIn(0, 255)
+                            alpha = (passOpacity * 255).roundToInt().coerceIn(0, 255)
                             this.colorFilter = colorFilter
                         }
                         canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, bgPaint)
                     }
-                }
-                ClipType.COLOR_BG -> {
-                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = clip.colorHex.toInt()
-                        alpha = (opacity * 255).roundToInt().coerceIn(0, 255)
-                        this.colorFilter = colorFilter
+                    ClipType.SHAPE -> {
+                        val cfg = clip.shapeConfig
+                        if (cfg != null) {
+                            drawShapeToCanvas(
+                                canvas = canvas,
+                                type = cfg.type,
+                                shapeSize = min(canvasW, canvasH) * 0.34f,
+                                fillColor = cfg.fillColor.toInt(),
+                                strokeColor = cfg.strokeColor.toInt(),
+                                strokeWidth = cfg.strokeWidth * scaleRef,
+                                alpha = passOpacity
+                            )
+                        }
                     }
-                    canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, bgPaint)
-                }
-                ClipType.SHAPE -> {
-                    val cfg = clip.shapeConfig
-                    if (cfg != null) {
-                        drawShapeToCanvas(
+                    ClipType.STICKER -> {
+                        StickerRenderer.drawStickerToCanvas(
                             canvas = canvas,
-                            type = cfg.type,
-                            shapeSize = min(canvasW, canvasH) * 0.34f,
-                            fillColor = cfg.fillColor.toInt(),
-                            strokeColor = cfg.strokeColor.toInt(),
-                            strokeWidth = cfg.strokeWidth * scaleRef,
-                            alpha = opacity
+                            config = clip.stickerConfig ?: StickerConfig(),
+                            sizePx = min(canvasW, canvasH) * 0.32f,
+                            alpha = passOpacity
                         )
                     }
-                }
-                ClipType.TEXT -> {
-                    val tc = clip.textConfig
-                    if (tc != null && tc.text.isNotBlank()) {
-                        val anim = TextStyleRegistry.evaluateAnimatedText(
-                            config = tc,
-                            relTimeMs = (timeMs - clip.startTimeMs).coerceAtLeast(0L),
-                            durationMs = clip.durationMs
+                    ClipType.TEXT -> {
+                        val tc = clip.textConfig
+                        if (tc != null && tc.text.isNotBlank()) {
+                            val anim = TextStyleRegistry.evaluateAnimatedText(
+                                config = tc,
+                                relTimeMs = (timeMs - clip.startTimeMs).coerceAtLeast(0L),
+                                durationMs = clip.durationMs
+                            )
+                            val effOpacity = (passOpacity * anim.alphaMultiplier).coerceIn(0f, 1f)
+                            val alphaInt = (effOpacity * 255).roundToInt().coerceIn(0, 255)
+                            val textSizePx = tc.fontSizeSp * scaleRef * 1.45f * anim.scaleMultiplier
+                            val tf = TextStyleRegistry.androidTypeface(context, tc.fontChoice, tc.isBold)
+
+                            canvas.save()
+                            canvas.translate(anim.offsetX * scaleRef + anim.glitchXShift * scaleRef, anim.offsetY * scaleRef)
+
+                            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                style = Paint.Style.FILL
+                                color = tc.textColor.toInt()
+                                alpha = alphaInt
+                                textSize = textSizePx
+                                textAlign = Paint.Align.CENTER
+                                typeface = tf
+                                letterSpacing = (tc.letterSpacing + anim.letterSpacingDelta) * 0.04f
+                                if (tc.shadowEnabled) {
+                                    setShadowLayer(6f * scaleRef, 2f * scaleRef, 3f * scaleRef, Color.argb((effOpacity * 180).roundToInt(), 0, 0, 0))
+                                }
+                            }
+
+                            if (tc.hasBackgroundPill && anim.visibleText.isNotEmpty()) {
+                                val tw = fillPaint.measureText(anim.visibleText)
+                                val padX = 18f * scaleRef
+                                val padY = 10f * scaleRef
+                                val boxH = textSizePx + padY * 2f
+                                val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                    color = tc.backgroundColor.toInt()
+                                    alpha = (effOpacity * Color.alpha(tc.backgroundColor.toInt())).roundToInt().coerceIn(0, 255)
+                                }
+                                val rect = RectF(-tw / 2f - padX, -boxH / 2f, tw / 2f + padX, boxH / 2f)
+                                canvas.drawRoundRect(rect, tc.backgroundCornerRadius * scaleRef, tc.backgroundCornerRadius * scaleRef, pillPaint)
+                            }
+
+                            val strokePaint = Paint(fillPaint).apply {
+                                style = Paint.Style.STROKE
+                                strokeWidth = tc.strokeWidth * scaleRef * 2f
+                                color = tc.strokeColor.toInt()
+                                clearShadowLayer()
+                            }
+                            val yOff = -(fillPaint.descent() + fillPaint.ascent()) / 2f
+                            if (tc.strokeWidth > 0f) {
+                                canvas.drawText(anim.visibleText, 0f, yOff, strokePaint)
+                            }
+                            canvas.drawText(anim.visibleText, 0f, yOff, fillPaint)
+                            canvas.restore()
+                        }
+                    }
+                    ClipType.MODEL_3D -> {
+                        val eval3d = KeyframeEvaluator.evaluateModel3D(clip, timeMs) ?: clip.model3dConfig
+                        if (eval3d != null) {
+                            val texKey = "tex3d_${clip.id}"
+                            drawModel3DToCanvas(
+                                context = context,
+                                canvas = canvas,
+                                config = eval3d,
+                                viewportDim = min(canvasW, canvasH) * 0.55f,
+                                opacity = passOpacity,
+                                textureBitmap = bitmapCache[texKey]
+                            )
+                        }
+                    }
+                    ClipType.LIGHT -> {
+                        drawLightClipToCanvas(
+                            canvas = canvas,
+                            config = clip.lightConfig ?: LightConfig(),
+                            canvasW = canvasW.toFloat(),
+                            canvasH = canvasH.toFloat(),
+                            scaleRef = scaleRef,
+                            opacity = passOpacity,
+                            timeMs = timeMs
                         )
-                        val effOpacity = (opacity * anim.alphaMultiplier).coerceIn(0f, 1f)
-                        val alphaInt = (effOpacity * 255).roundToInt().coerceIn(0, 255)
-                        val textSizePx = tc.fontSizeSp * scaleRef * 1.45f * anim.scaleMultiplier
-                        val tf = TextStyleRegistry.androidTypeface(context, tc.fontChoice, tc.isBold)
+                    }
+                    ClipType.ADJUSTMENT, ClipType.AUDIO, ClipType.NULL_OBJECT, ClipType.CAMERA -> {
+                    }
+                }
 
-                        canvas.save()
-                        canvas.translate(anim.offsetX * scaleRef + anim.glitchXShift * scaleRef, anim.offsetY * scaleRef)
+                if (clip.effects.isNotEmpty()) {
+                    drawEffectOverlaysToCanvas(
+                        canvas = canvas,
+                        effects = clip.effects,
+                        canvasW = clipBoundW,
+                        canvasH = clipBoundH,
+                        scaleRef = scaleRef,
+                        timeMs = timeMs
+                    )
+                }
+                canvas.restore()
 
-                        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            style = Paint.Style.FILL
-                            color = tc.textColor.toInt()
-                            alpha = alphaInt
-                            textSize = textSizePx
-                            textAlign = Paint.Align.CENTER
-                            typeface = tf
-                            letterSpacing = (tc.letterSpacing + anim.letterSpacingDelta) * 0.04f
-                            if (tc.shadowEnabled) {
-                                setShadowLayer(6f * scaleRef, 2f * scaleRef, 3f * scaleRef, Color.argb((effOpacity * 180).roundToInt(), 0, 0, 0))
-                            }
-                        }
-
-                        if (tc.hasBackgroundPill && anim.visibleText.isNotEmpty()) {
-                            val tw = fillPaint.measureText(anim.visibleText)
-                            val padX = 18f * scaleRef
-                            val padY = 10f * scaleRef
-                            val boxH = textSizePx + padY * 2f
-                            val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                                color = tc.backgroundColor.toInt()
-                                alpha = (effOpacity * Color.alpha(tc.backgroundColor.toInt())).roundToInt().coerceIn(0, 255)
-                            }
-                            val rect = RectF(-tw / 2f - padX, -boxH / 2f, tw / 2f + padX, boxH / 2f)
-                            canvas.drawRoundRect(rect, tc.backgroundCornerRadius * scaleRef, tc.backgroundCornerRadius * scaleRef, pillPaint)
-                        }
-
-                        val strokePaint = Paint(fillPaint).apply {
+                if (evaluatedMask != null) {
+                    canvas.restore()
+                    if (evaluatedMask.borderWidthPx > 0.2f) {
+                        val bPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                             style = Paint.Style.STROKE
-                            strokeWidth = tc.strokeWidth * scaleRef * 2f
-                            color = tc.strokeColor.toInt()
-                            clearShadowLayer()
+                            strokeWidth = evaluatedMask.borderWidthPx * scaleRef
+                            color = evaluatedMask.borderColorHex.toInt()
                         }
-                        val yOff = -(fillPaint.descent() + fillPaint.ascent()) / 2f
-                        if (tc.strokeWidth > 0f) {
-                            canvas.drawText(anim.visibleText, 0f, yOff, strokePaint)
-                        }
-                        canvas.drawText(anim.visibleText, 0f, yOff, fillPaint)
+                        canvas.save()
+                        canvas.translate(evaluatedMask.positionX * scaleRef, evaluatedMask.positionY * scaleRef)
+                        canvas.rotate(evaluatedMask.rotation)
+                        canvas.drawPath(evaluatedMask.path.asAndroidPath(), bPaint)
                         canvas.restore()
                     }
                 }
-                ClipType.MODEL_3D -> {
-                    val eval3d = KeyframeEvaluator.evaluateModel3D(clip, timeMs) ?: clip.model3dConfig
-                    if (eval3d != null) {
-                        val texKey = "tex3d_${clip.id}"
-                        drawModel3DToCanvas(
-                            context = context,
-                            canvas = canvas,
-                            config = eval3d,
-                            viewportDim = min(canvasW, canvasH) * 0.55f,
-                            opacity = opacity,
-                            textureBitmap = bitmapCache[texKey]
+
+                if (blendLayerId >= 0) {
+                    canvas.restoreToCount(blendLayerId)
+                }
+                canvas.restore()
+            }
+
+            // Motion Blur directional velocity ghost passes
+            val (velDx, velDy) = KeyframeEvaluator.evaluateClipVelocityDelta(clip, project, timeMs)
+            if (clip.motionBlur.enabled && (abs(velDx) > 0.4f || abs(velDy) > 0.4f)) {
+                val steps = 3
+                for (step in 1..steps) {
+                    val frac = step.toFloat() / steps.toFloat()
+                    val ghostOpacity = (opacity * clip.motionBlur.intensity * 0.24f / step).coerceIn(0.02f, 0.5f)
+                    renderClipPass(
+                        passCx = cx - velDx * frac * clip.motionBlur.intensity * scaleRef,
+                        passCy = cy - velDy * frac * clip.motionBlur.intensity * scaleRef,
+                        passOpacity = ghostOpacity
+                    )
+                }
+            }
+
+            renderClipPass(cx, cy, opacity)
+        }
+
+        if (activeCamera.isActive) {
+            canvas.restore()
+            if (activeCamera.vignette > 0.01f) {
+                val radius = max(canvasW, canvasH) * 0.65f
+                val vigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        canvasW / 2f,
+                        canvasH / 2f,
+                        radius,
+                        Color.TRANSPARENT,
+                        Color.argb((0.72f * activeCamera.vignette * 255f).roundToInt().coerceIn(0, 220), 0, 0, 0),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, canvasW.toFloat(), canvasH.toFloat(), vigPaint)
+            }
+        }
+    }
+
+    private fun createExportBlendPaint(clip: ClipItem): Paint? {
+        val effMode = if (clip.blendMode == ClipBlendMode.NORMAL && clip.type == ClipType.LIGHT && clip.lightConfig?.blendAdd == true) {
+            ClipBlendMode.ADD
+        } else {
+            clip.blendMode
+        }
+        if (effMode == ClipBlendMode.NORMAL) return null
+        return Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                blendMode = when (effMode) {
+                    ClipBlendMode.NORMAL -> android.graphics.BlendMode.SRC_OVER
+                    ClipBlendMode.MULTIPLY -> android.graphics.BlendMode.MULTIPLY
+                    ClipBlendMode.SCREEN -> android.graphics.BlendMode.SCREEN
+                    ClipBlendMode.OVERLAY -> android.graphics.BlendMode.OVERLAY
+                    ClipBlendMode.SOFT_LIGHT -> android.graphics.BlendMode.SOFT_LIGHT
+                    ClipBlendMode.ADD -> android.graphics.BlendMode.PLUS
+                    ClipBlendMode.DARKEN -> android.graphics.BlendMode.DARKEN
+                    ClipBlendMode.LIGHTEN -> android.graphics.BlendMode.LIGHTEN
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                xfermode = when (effMode) {
+                    ClipBlendMode.MULTIPLY -> PorterDuffXfermode(PorterDuff.Mode.MULTIPLY)
+                    ClipBlendMode.SCREEN -> PorterDuffXfermode(PorterDuff.Mode.SCREEN)
+                    ClipBlendMode.OVERLAY, ClipBlendMode.SOFT_LIGHT -> PorterDuffXfermode(PorterDuff.Mode.OVERLAY)
+                    ClipBlendMode.ADD -> PorterDuffXfermode(PorterDuff.Mode.ADD)
+                    ClipBlendMode.DARKEN -> PorterDuffXfermode(PorterDuff.Mode.DARKEN)
+                    ClipBlendMode.LIGHTEN -> PorterDuffXfermode(PorterDuff.Mode.LIGHTEN)
+                    ClipBlendMode.NORMAL -> PorterDuffXfermode(PorterDuff.Mode.SRC_OVER)
+                }
+            }
+        }
+    }
+
+    private fun drawLightClipToCanvas(
+        canvas: Canvas,
+        config: LightConfig,
+        canvasW: Float,
+        canvasH: Float,
+        scaleRef: Float,
+        opacity: Float,
+        timeMs: Long
+    ) {
+        val pulseMult = if (config.pulsing) {
+            0.68f + 0.32f * sin((timeMs / 1000f) * config.pulseSpeed * 4.0f)
+        } else 1f
+        val effIntensity = (config.intensity * pulseMult * opacity).coerceIn(0f, 2f)
+        val cInt = config.colorHex.toInt()
+        val r = Color.red(cInt)
+        val g = Color.green(cInt)
+        val b = Color.blue(cInt)
+        val radiusPx = (config.radius * 0.65f * scaleRef).coerceAtLeast(32f)
+        val featherStop = (0.15f + config.feather * 0.65f).coerceIn(0.15f, 0.85f)
+
+        when (config.type) {
+            LightType.POINT -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        0f, 0f, radiusPx,
+                        intArrayOf(
+                            Color.argb((0.72f * effIntensity * 255).roundToInt().coerceIn(0, 245), 255, 255, 255),
+                            Color.argb((0.58f * effIntensity * 255).roundToInt().coerceIn(0, 230), r, g, b),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, featherStop, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawCircle(0f, 0f, radiusPx, p)
+            }
+            LightType.SPOTLIGHT -> {
+                val beamLen = radiusPx * 2.1f
+                val halfSpreadRad = Math.toRadians((config.coneSpreadDegrees * 0.5f).toDouble().coerceIn(8.0, 80.0))
+                val halfEndW = (beamLen * tan(halfSpreadRad)).toFloat()
+                canvas.save()
+                canvas.rotate(config.angleDegrees)
+                val path = Path().apply {
+                    moveTo(0f, 0f)
+                    lineTo(beamLen, -halfEndW)
+                    lineTo(beamLen, halfEndW)
+                    close()
+                }
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(
+                        0f, 0f, beamLen, 0f,
+                        intArrayOf(
+                            Color.argb((0.75f * effIntensity * 255).roundToInt().coerceIn(0, 245), 255, 255, 255),
+                            Color.argb((0.48f * effIntensity * 255).roundToInt().coerceIn(0, 220), r, g, b),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, featherStop, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawPath(path, p)
+                canvas.restore()
+            }
+            LightType.SUNBEAM -> {
+                canvas.save()
+                canvas.rotate(config.angleDegrees)
+                for (rIdx in -2..2) {
+                    val yOff = rIdx * 24f * scaleRef
+                    val rayW = (18f + (2 - abs(rIdx)) * 10f) * scaleRef
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            -radiusPx * 0.4f, yOff, radiusPx * 1.6f, yOff,
+                            intArrayOf(
+                                Color.argb((0.50f * effIntensity * 255).roundToInt().coerceIn(0, 210), 255, 255, 255),
+                                Color.argb((0.35f * effIntensity * 255).roundToInt().coerceIn(0, 180), r, g, b),
+                                Color.TRANSPARENT
+                            ),
+                            floatArrayOf(0f, featherStop, 1f),
+                            Shader.TileMode.CLAMP
                         )
                     }
+                    canvas.drawRect(-radiusPx * 0.4f, yOff - rayW / 2f, radiusPx * 1.6f, yOff + rayW / 2f, p)
                 }
-                ClipType.ADJUSTMENT, ClipType.AUDIO, ClipType.NULL_OBJECT -> {
-                    // Adjustment layer effects render via drawEffectOverlaysToCanvas below
-                }
-            }
-
-            if (evaluatedMask != null) {
                 canvas.restore()
-                if (evaluatedMask.borderWidthPx > 0.2f) {
-                    val bPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        style = Paint.Style.STROKE
-                        strokeWidth = evaluatedMask.borderWidthPx * scaleRef
-                        color = evaluatedMask.borderColorHex.toInt()
-                    }
-                    canvas.save()
-                    canvas.translate(evaluatedMask.positionX * scaleRef, evaluatedMask.positionY * scaleRef)
-                    canvas.rotate(evaluatedMask.rotation)
-                    canvas.drawPath(evaluatedMask.path.asAndroidPath(), bPaint)
-                    canvas.restore()
+            }
+            LightType.LIGHT_LEAK -> {
+                val radA = radiusPx * 1.35f
+                val cx = -canvasW * 0.18f
+                val cy = -canvasH * 0.14f
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        cx, cy, radA,
+                        intArrayOf(
+                            Color.argb((0.65f * effIntensity * 255).roundToInt().coerceIn(0, 235), r, g, b),
+                            Color.argb((0.36f * effIntensity * 255).roundToInt().coerceIn(0, 180), 255, 77, 109),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, featherStop, 1f),
+                        Shader.TileMode.CLAMP
+                    )
                 }
+                canvas.drawCircle(cx, cy, radA, p)
             }
-
-            if (clip.effects.isNotEmpty()) {
-                drawEffectOverlaysToCanvas(
-                    canvas = canvas,
-                    effects = clip.effects,
-                    canvasW = canvasW.toFloat(),
-                    canvasH = canvasH.toFloat(),
-                    scaleRef = scaleRef,
-                    timeMs = timeMs
-                )
+            LightType.AMBIENT -> {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = RadialGradient(
+                        0f, 0f, max(canvasW, canvasH) * 0.75f,
+                        intArrayOf(
+                            Color.argb((0.42f * effIntensity * 255).roundToInt().coerceIn(0, 220), r, g, b),
+                            Color.argb((0.20f * effIntensity * 255).roundToInt().coerceIn(0, 140), r, g, b),
+                            Color.TRANSPARENT
+                        ),
+                        floatArrayOf(0f, featherStop, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, p)
             }
-
-            canvas.restore()
         }
     }
 
@@ -871,6 +1174,474 @@ object VideoExporter {
                         val aInt = (0.24f * intensity * 255).roundToInt().coerceIn(0, 255)
                         p.color = if (b % 2 == 0) Color.argb(aInt, fxR, fxG, fxB) else Color.argb(aInt, 255, 46, 99)
                         canvas.drawRect(-canvasW * 0.35f + xShift, y, canvasW * 0.35f + xShift, y + (8f + detail * 10f) * scaleRef, p)
+                    }
+                }
+                EffectKernel.VHS_TRACKING -> {
+                    val bandY = -canvasH * 0.45f + (((timePhase * 0.35f) % 1f) * canvasH * 0.9f)
+                    val bandH = (16f + detail * 28f) * scaleRef
+                    val pBand = Paint().apply {
+                        color = Color.argb((0.18f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    canvas.drawRect(-canvasW / 2f, bandY, canvasW / 2f, bandY + bandH, pBand)
+                    val pSnow = Paint().apply {
+                        color = Color.argb((0.36f * intensity * 255).roundToInt().coerceIn(0, 255), 255, 255, 255)
+                        strokeWidth = 1.5f * scaleRef
+                    }
+                    for (s in 0 until 8) {
+                        val sy = bandY + (s / 8f) * bandH
+                        val sx = sin(timePhase * 11f + s * 3f) * 24f * scaleRef * intensity
+                        canvas.drawLine(-canvasW * 0.48f + sx, sy, canvasW * 0.48f + sx, sy, pSnow)
+                    }
+                }
+                EffectKernel.LIGHT_LEAK -> {
+                    val pulse = 0.78f + 0.22f * sin(timePhase * 1.3f)
+                    val radius = (max(canvasW, canvasH) * (0.55f + detail * 0.35f)).coerceAtLeast(32f)
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(
+                            -canvasW * 0.36f, -canvasH * 0.32f, radius,
+                            intArrayOf(
+                                Color.argb((0.44f * intensity * pulse * 255).roundToInt().coerceIn(0, 255), 255, 209, 102),
+                                Color.argb((0.32f * intensity * pulse * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB),
+                                Color.TRANSPARENT
+                            ),
+                            floatArrayOf(0f, 0.55f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, p)
+                }
+                EffectKernel.ANAMORPHIC_FLARE -> {
+                    val flareY = sin(timePhase * 0.6f) * canvasH * 0.08f
+                    val barH = (12f + detail * 22f) * scaleRef
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            -canvasW / 2f, 0f, canvasW / 2f, 0f,
+                            intArrayOf(
+                                Color.TRANSPARENT,
+                                Color.argb((0.45f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB),
+                                Color.argb((0.75f * intensity * 255).roundToInt().coerceIn(0, 255), 255, 255, 255),
+                                Color.argb((0.45f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB),
+                                Color.TRANSPARENT
+                            ),
+                            null,
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(-canvasW / 2f, flareY - barH / 2f, canvasW / 2f, flareY + barH / 2f, p)
+                    val core = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb((0.55f * intensity * 255).roundToInt().coerceIn(0, 255), 255, 255, 255)
+                    }
+                    canvas.drawCircle(0f, flareY, (10f + detail * 14f) * scaleRef, core)
+                }
+                EffectKernel.TILT_SHIFT -> {
+                    val bandH = canvasH * (0.24f + detail * 0.14f)
+                    val aInt = (0.34f * intensity * 255).roundToInt().coerceIn(0, 255)
+                    val topPaint = Paint().apply {
+                        shader = LinearGradient(
+                            0f, -canvasH / 2f, 0f, -canvasH / 2f + bandH,
+                            Color.argb(aInt, fxR, fxG, fxB), Color.TRANSPARENT, Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, -canvasH / 2f + bandH, topPaint)
+                    val botPaint = Paint().apply {
+                        shader = LinearGradient(
+                            0f, canvasH / 2f - bandH, 0f, canvasH / 2f,
+                            Color.TRANSPARENT, Color.argb(aInt, fxR, fxG, fxB), Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(-canvasW / 2f, canvasH / 2f - bandH, canvasW / 2f, canvasH / 2f, botPaint)
+                }
+                EffectKernel.SPEED_LINES -> {
+                    val lines = (16 + (detail * 20).toInt()).coerceIn(12, 36)
+                    val innerR = min(canvasW, canvasH) * (0.24f + effect.paramB * 0.16f)
+                    val outerR = max(canvasW, canvasH) * 0.65f
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb((0.38f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    for (i in 0 until lines) {
+                        val a = (i / lines.toFloat()) * 2f * PI.toFloat() + sin(timePhase * 6f + i) * 0.03f
+                        val jitter = 0.85f + 0.15f * cos(timePhase * 8f + i * 2f)
+                        p.strokeWidth = (1.4f + (i % 2)) * scaleRef
+                        canvas.drawLine(cos(a) * innerR * jitter, sin(a) * innerR * jitter, cos(a) * outerR, sin(a) * outerR, p)
+                    }
+                }
+                EffectKernel.STROBE_FLASH -> {
+                    val wave = ((sin(timePhase * 6f) + 1f) * 0.5f)
+                    val flashAlpha = if (wave > (1f - detail * 0.5f)) intensity * 0.52f else 0f
+                    if (flashAlpha > 0.01f) {
+                        val p = Paint().apply {
+                            color = Color.argb((flashAlpha * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                        }
+                        canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, p)
+                    }
+                }
+                EffectKernel.DUOTONE_GRADE -> {
+                    val p = Paint().apply {
+                        shader = LinearGradient(
+                            -canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f,
+                            Color.argb((0.28f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB),
+                            Color.argb((0.18f * intensity * 255).roundToInt().coerceIn(0, 255), 15, 23, 42),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, p)
+                }
+                EffectKernel.SHARPEN_CLARITY -> {
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 1.5f * scaleRef
+                        color = Color.argb((0.16f * intensity * detail * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    val rect = RectF(-canvasW * 0.48f, -canvasH * 0.48f, canvasW * 0.48f, canvasH * 0.48f)
+                    canvas.drawRoundRect(rect, 6f * scaleRef, 6f * scaleRef, p)
+                }
+                EffectKernel.RAINDROPS -> {
+                    val drops = (16 + (detail * 24).toInt()).coerceIn(12, 40)
+                    val slant = (effect.paramB - 0.5f) * 28f * scaleRef
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        strokeWidth = 1.4f * scaleRef
+                        color = Color.argb((0.42f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    for (i in 0 until drops) {
+                        val rx = (((i * 53) % 100) / 100f - 0.5f) * canvasW
+                        val ry = (((i * 37 + (timePhase * 90f).toInt()) % 100) / 100f - 0.5f) * canvasH
+                        val len = (14f + (i % 3) * 8f) * scaleRef
+                        canvas.drawLine(rx, ry, rx + slant, ry + len, p)
+                    }
+                }
+                EffectKernel.CONFETTI_FALL -> {
+                    val pieces = (18 + (detail * 20).toInt()).coerceIn(14, 38)
+                    val palette = intArrayOf(
+                        Color.rgb(255, 77, 109), Color.rgb(0, 229, 255),
+                        Color.rgb(255, 209, 102), Color.rgb(16, 232, 120),
+                        Color.rgb(fxR, fxG, fxB)
+                    )
+                    val aInt = (0.72f * intensity * 255).roundToInt().coerceIn(0, 255)
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                    for (i in 0 until pieces) {
+                        val cx = (((i * 61) % 100) / 100f - 0.5f) * canvasW + sin(timePhase * 2f + i) * 10f * scaleRef
+                        val cy = (((i * 29 + (timePhase * 45f).toInt()) % 100) / 100f - 0.5f) * canvasH
+                        val base = palette[i % palette.size]
+                        p.color = Color.argb(aInt, Color.red(base), Color.green(base), Color.blue(base))
+                        canvas.drawRect(cx, cy, cx + 6f * scaleRef, cy + 4f * scaleRef, p)
+                    }
+                }
+                EffectKernel.SHADOW_DROP -> {
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = (2f + detail * 2.5f) * scaleRef
+                        color = Color.argb((0.40f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    val rect = RectF(-canvasW * 0.46f, -canvasH * 0.46f, canvasW * 0.46f, canvasH * 0.46f)
+                    canvas.drawRoundRect(rect, 14f * scaleRef, 14f * scaleRef, p)
+                }
+                EffectKernel.CINEMA_BARS -> {
+                    val barH = canvasH * (0.08f + detail * 0.12f) * intensity
+                    val p = Paint().apply {
+                        color = Color.argb(245, fxR, fxG, fxB)
+                    }
+                    canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, -canvasH / 2f + barH, p)
+                    canvas.drawRect(-canvasW / 2f, canvasH / 2f - barH, canvasW / 2f, canvasH / 2f, p)
+                }
+                EffectKernel.VIEWFINDER_HUD -> {
+                    val padX = canvasW * 0.40f
+                    val padY = canvasH * 0.40f
+                    val arm = (16f + detail * 14f) * scaleRef
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        strokeWidth = 2f * scaleRef
+                        color = Color.argb((0.78f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    canvas.drawLine(-padX, -padY, -padX + arm, -padY, p)
+                    canvas.drawLine(-padX, -padY, -padX, -padY + arm, p)
+                    canvas.drawLine(padX, -padY, padX - arm, -padY, p)
+                    canvas.drawLine(padX, -padY, padX, -padY + arm, p)
+                    canvas.drawLine(-padX, padY, -padX + arm, padY, p)
+                    canvas.drawLine(-padX, padY, -padX, padY - arm, p)
+                    canvas.drawLine(padX, padY, padX - arm, padY, p)
+                    canvas.drawLine(padX, padY, padX, padY - arm, p)
+                    canvas.drawLine(-8f * scaleRef, 0f, 8f * scaleRef, 0f, p)
+                    canvas.drawLine(0f, -8f * scaleRef, 0f, 8f * scaleRef, p)
+                    if (sin(timePhase * 3.5f) > -0.2f) {
+                        val rec = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.argb((0.90f * intensity * 255).roundToInt().coerceIn(0, 255), 255, 59, 92)
+                        }
+                        canvas.drawCircle(padX - 10f * scaleRef, -padY + 12f * scaleRef, 5f * scaleRef, rec)
+                    }
+                }
+                EffectKernel.THERMAL_HEAT -> {
+                    val radius = (max(canvasW, canvasH) * 0.55f).coerceAtLeast(32f)
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(
+                            0f, 0f, radius,
+                            intArrayOf(
+                                Color.argb((0.25f * intensity * 255).roundToInt().coerceIn(0, 255), 255, 255, 0),
+                                Color.argb((0.24f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB),
+                                Color.argb((0.30f * intensity * 255).roundToInt().coerceIn(0, 255), 76, 29, 149)
+                            ),
+                            floatArrayOf(0f, 0.55f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, p)
+                }
+                EffectKernel.NIGHT_VISION -> {
+                    val pTint = Paint().apply {
+                        color = Color.argb((0.26f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, pTint)
+                    val pScope = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 18f * scaleRef
+                        color = Color.argb((0.45f * intensity * 255).roundToInt().coerceIn(0, 255), 0, 0, 0)
+                    }
+                    canvas.drawCircle(0f, 0f, min(canvasW, canvasH) * 0.46f, pScope)
+                }
+                EffectKernel.OLD_FILM_SCRATCH -> {
+                    val scratches = (3 + (detail * 5).toInt()).coerceIn(2, 8)
+                    val p = Paint().apply {
+                        strokeWidth = 1.2f * scaleRef
+                        color = Color.argb((0.32f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    for (i in 0 until scratches) {
+                        val sx = sin(timePhase * 4f + i * 2.1f) * canvasW * 0.42f
+                        canvas.drawLine(sx, -canvasH / 2f, sx + 2f * scaleRef, canvasH / 2f, p)
+                    }
+                }
+                EffectKernel.SKETCH_CONTOUR -> {
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2f * scaleRef
+                        color = Color.argb((0.42f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    canvas.drawRect(-canvasW * 0.46f, -canvasH * 0.46f, canvasW * 0.46f, canvasH * 0.46f, p)
+                    p.strokeWidth = 1f * scaleRef
+                    p.color = Color.argb((0.12f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    for (i in -3..3) {
+                        canvas.drawLine(-canvasW * 0.46f, i * canvasH * 0.12f, canvasW * 0.46f, i * canvasH * 0.12f + 12f * scaleRef, p)
+                    }
+                }
+                EffectKernel.CRT_CURVATURE -> {
+                    val r = (18f + detail * 24f) * scaleRef
+                    val pOuter = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 10f * scaleRef
+                        color = Color.argb((0.55f * intensity * 255).roundToInt().coerceIn(0, 255), 0, 0, 0)
+                    }
+                    canvas.drawRoundRect(RectF(-canvasW * 0.49f, -canvasH * 0.49f, canvasW * 0.49f, canvasH * 0.49f), r, r, pOuter)
+                    val pInner = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = 1.5f * scaleRef
+                        color = Color.argb((0.25f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    canvas.drawRoundRect(RectF(-canvasW * 0.47f, -canvasH * 0.47f, canvasW * 0.47f, canvasH * 0.47f), r * 0.8f, r * 0.8f, pInner)
+                }
+                EffectKernel.AUDIO_SPECTRUM -> {
+                    val barCount = 16
+                    val totalW = canvasW * 0.78f
+                    val step = totalW / barCount
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb((0.75f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    for (i in 0 until barCount) {
+                        val norm = 0.25f + 0.75f * abs(sin(timePhase * 3.5f + i * 0.65f))
+                        val barH = norm * canvasH * (0.12f + detail * 0.18f) * intensity
+                        val bx = -totalW / 2f + i * step + 1.5f * scaleRef
+                        val bw = (step - 3f * scaleRef).coerceAtLeast(2f)
+                        canvas.drawRect(bx, canvasH * 0.44f - barH, bx + bw, canvasH * 0.44f, p)
+                    }
+                }
+                EffectKernel.SPOTLIGHT_BEAM -> {
+                    val swayX = sin(timePhase * 0.8f) * canvasW * 0.15f
+                    val beam = Path().apply {
+                        moveTo(swayX - 18f * scaleRef, -canvasH / 2f)
+                        lineTo(swayX + 18f * scaleRef, -canvasH / 2f)
+                        lineTo(canvasW * (0.30f + detail * 0.20f) + swayX, canvasH / 2f)
+                        lineTo(-canvasW * (0.30f + detail * 0.20f) + swayX, canvasH / 2f)
+                        close()
+                    }
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            0f, -canvasH / 2f, 0f, canvasH / 2f,
+                            Color.argb((0.36f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB),
+                            Color.TRANSPARENT,
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawPath(beam, p)
+                }
+                EffectKernel.EDGE_FEATHER -> {
+                    val radius = (max(canvasW, canvasH) * (0.62f - detail * 0.18f)).coerceAtLeast(32f)
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(
+                            0f, 0f, radius,
+                            Color.TRANSPARENT,
+                            Color.argb((0.75f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, p)
+                }
+                EffectKernel.ZOOM_PULSE -> {
+                    val pulseFrac = 0.28f + 0.14f * ((sin(timePhase * 3f) + 1f) * 0.5f)
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = (2f + detail * 3f) * scaleRef
+                        color = Color.argb((0.38f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    canvas.drawCircle(0f, 0f, min(canvasW, canvasH) * pulseFrac, p)
+                }
+                EffectKernel.SOLARIZE_INVERT -> {
+                    val aInt = (0.21f * intensity * 255).roundToInt().coerceIn(0, 255)
+                    val p = Paint().apply {
+                        shader = LinearGradient(
+                            -canvasW / 2f, 0f, canvasW / 2f, 0f,
+                            intArrayOf(
+                                Color.argb(aInt, 0, 229, 255),
+                                Color.argb(aInt, fxR, fxG, fxB),
+                                Color.argb(aInt, 253, 224, 71)
+                            ),
+                            null,
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(-canvasW / 2f, -canvasH / 2f, canvasW / 2f, canvasH / 2f, p)
+                }
+                EffectKernel.FROSTED_GLASS -> {
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb((0.24f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    canvas.drawRoundRect(RectF(-canvasW * 0.45f, -canvasH * 0.45f, canvasW * 0.45f, canvasH * 0.45f), 16f * scaleRef, 16f * scaleRef, p)
+                }
+                EffectKernel.FOG_MIST -> {
+                    val p = Paint().apply {
+                        shader = LinearGradient(
+                            0f, -canvasH * 0.05f, 0f, canvasH / 2f,
+                            intArrayOf(
+                                Color.TRANSPARENT,
+                                Color.argb((0.34f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB),
+                                Color.argb((0.50f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                            ),
+                            null,
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(-canvasW / 2f, -canvasH * 0.05f, canvasW / 2f, canvasH / 2f, p)
+                }
+                EffectKernel.PLASMA_WAVE -> {
+                    val radius = (max(canvasW, canvasH) * (0.42f + detail * 0.18f)).coerceAtLeast(24f)
+                    for (i in 0 until 5) {
+                        val phase = timePhase * (1.0f + i * 0.15f) + i * 1.1f
+                        val cy = sin(phase) * canvasH * (0.22f + detail * 0.16f)
+                        val cx = cos(phase * 0.7f) * canvasW * 0.20f
+                        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            shader = RadialGradient(
+                                cx, cy, radius,
+                                Color.argb((0.34f * intensity * 255).roundToInt().coerceIn(0, 210), fxR, fxG, fxB),
+                                Color.TRANSPARENT,
+                                Shader.TileMode.CLAMP
+                            )
+                        }
+                        canvas.drawCircle(cx, cy, radius, p)
+                    }
+                }
+                EffectKernel.AURORA_RIBBONS -> {
+                    for (i in 0 until 4) {
+                        val yBase = -canvasH * 0.25f + i * canvasH * 0.14f
+                        val sway = sin(timePhase * 0.9f + i * 1.3f) * canvasH * 0.10f
+                        val ribbonH = canvasH * (0.24f + detail * 0.16f)
+                        val y0 = yBase + sway - ribbonH * 0.5f
+                        val y1 = yBase + sway + ribbonH * 0.5f
+                        val p = Paint().apply {
+                            shader = LinearGradient(
+                                0f, y0, 0f, y1,
+                                intArrayOf(
+                                    Color.TRANSPARENT,
+                                    Color.argb((0.32f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB),
+                                    Color.TRANSPARENT
+                                ),
+                                null,
+                                Shader.TileMode.CLAMP
+                            )
+                        }
+                        canvas.drawRect(-canvasW / 2f, y0, canvasW / 2f, y1, p)
+                    }
+                }
+                EffectKernel.TUNNEL_RINGS -> {
+                    val ringCount = (6 + (detail * 8).toInt()).coerceIn(5, 14)
+                    val maxR = max(canvasW, canvasH) * 0.65f
+                    val drift = (timePhase * 0.35f) % 1f
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                    }
+                    for (i in 0 until ringCount) {
+                        val frac = ((i / ringCount.toFloat()) + drift) % 1f
+                        val radius = (frac * maxR).coerceAtLeast(4f)
+                        val aInt = (0.55f * (1f - frac * 0.65f) * intensity * 255f).roundToInt().coerceIn(0, 255)
+                        p.color = Color.argb(aInt, fxR, fxG, fxB)
+                        p.strokeWidth = (1.5f + frac * 4.5f) * scaleRef
+                        canvas.drawCircle(
+                            sin(timePhase + i * 0.4f) * canvasW * 0.04f,
+                            cos(timePhase + i * 0.4f) * canvasH * 0.04f,
+                            radius,
+                            p
+                        )
+                    }
+                }
+                EffectKernel.STARFIELD_WARP -> {
+                    val stars = (18 + (detail * 28).toInt()).coerceIn(14, 48)
+                    val maxR = max(canvasW, canvasH) * 0.65f
+                    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+                    for (i in 0 until stars) {
+                        val angle = i * 2.39996f
+                        val speedNorm = 0.45f + (i % 5) * 0.15f
+                        val progress = ((timePhase * 0.45f * speedNorm + i * 0.13f) % 1f)
+                        val r0 = progress * maxR
+                        val r1 = (progress + 0.08f + effect.paramB * 0.08f) * maxR
+                        p.color = Color.argb((0.80f * progress * intensity * 255f).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                        p.strokeWidth = (1.2f + progress * 2.2f) * scaleRef
+                        canvas.drawLine(cos(angle) * r0, sin(angle) * r0, cos(angle) * r1, sin(angle) * r1, p)
+                    }
+                }
+                EffectKernel.LIQUID_MESH -> {
+                    val radius = (min(canvasW, canvasH) * (0.36f + detail * 0.22f)).coerceAtLeast(24f)
+                    for (i in 0 until 4) {
+                        val angle = timePhase * 0.8f + i * (PI.toFloat() / 2f)
+                        val bx = cos(angle) * canvasW * 0.22f
+                        val by = sin(angle * 1.3f) * canvasH * 0.22f
+                        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            shader = RadialGradient(
+                                bx, by, radius,
+                                Color.argb((0.45f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB),
+                                Color.TRANSPARENT,
+                                Shader.TileMode.CLAMP
+                            )
+                        }
+                        canvas.drawCircle(bx, by, radius, p)
+                    }
+                }
+                EffectKernel.RADIAL_CHECKER -> {
+                    val cellSize = ((28f + (1f - detail) * 44f) * scaleRef).coerceAtLeast(16f)
+                    val shiftX = (timePhase * 34f * scaleRef) % (cellSize * 2f)
+                    val shiftY = (timePhase * 22f * scaleRef) % (cellSize * 2f)
+                    val cols = ((canvasW / cellSize).toInt() + 4).coerceAtMost(24)
+                    val rows = ((canvasH / cellSize).toInt() + 4).coerceAtMost(24)
+                    val startX = -canvasW / 2f - cellSize * 2f + shiftX
+                    val startY = -canvasH / 2f - cellSize * 2f + shiftY
+                    val p = Paint().apply {
+                        color = Color.argb((0.22f * intensity * 255).roundToInt().coerceIn(0, 255), fxR, fxG, fxB)
+                    }
+                    for (r in 0 until rows) {
+                        for (c in 0 until cols) {
+                            if ((r + c) % 2 == 0) {
+                                canvas.drawRect(
+                                    startX + c * cellSize,
+                                    startY + r * cellSize,
+                                    startX + (c + 1) * cellSize,
+                                    startY + (r + 1) * cellSize,
+                                    p
+                                )
+                            }
+                        }
                     }
                 }
             }

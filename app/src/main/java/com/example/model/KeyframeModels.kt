@@ -8,6 +8,8 @@ enum class AnimatableProperty(val displayName: String, val unit: String, val def
     SCALE("Scale", "x", 1.0f, 0.1f, 5.0f),
     ROTATION("Rotation", "°", 0f, -360f, 360f),
     OPACITY("Opacity", "%", 1.0f, 0.0f, 1.0f),
+    PIVOT_X("Pivot X", "px", 0f, -500f, 500f),
+    PIVOT_Y("Pivot Y", "px", 0f, -500f, 500f),
     ROTATION_X_3D("3D Pitch X", "°", 18f, -360f, 360f),
     ROTATION_Y_3D("3D Yaw Y", "°", -28f, -360f, 360f),
     ROTATION_Z_3D("3D Roll Z", "°", 0f, -360f, 360f),

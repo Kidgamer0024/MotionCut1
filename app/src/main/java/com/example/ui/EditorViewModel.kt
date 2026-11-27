@@ -1,9 +1,14 @@
 package com.example.ui
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.DeviceMediaScanner
 import com.example.data.ProjectRepository
 import com.example.data.local.ProjectEntity
 import com.example.data.remote.FirestoreProjectRepository
@@ -14,34 +19,51 @@ import com.example.engine.CameraTracker
 import com.example.engine.KeyframeEvaluator
 import com.example.engine.PlaybackEngine
 import com.example.engine.RecordedVoiceOver
+import com.example.engine.VideoExporter
 import com.example.engine.VoiceOverRecorderEngine
-import com.example.model.MaskShapeType
+import com.example.engine.gpu.HardwareRenderPipeline
+import com.example.engine.gpu.PipelineTelemetry
+import com.example.engine.gpu.PreviewRenderScale
 import com.example.model.AnimatableProperty
 import com.example.model.AspectRatio
+import com.example.model.BatchExportJob
+import com.example.model.ClipBlendMode
 import com.example.model.ClipItem
+import com.example.model.ClipTransition
 import com.example.model.CloudProject
 import com.example.model.ColorGradingSettings
 import com.example.model.EasingType
 import com.example.model.EffectPreset
 import com.example.model.EffectType
+import com.example.model.ExportPreset
 import com.example.model.ExportResolution
 import com.example.model.FrameRate
 import com.example.model.MarketplaceCategory
 import com.example.model.MarketplaceItem
 import com.example.model.MaskConfig
+import com.example.model.MaskShapeType
 import com.example.model.Model3DConfig
+import com.example.model.MotionBlurConfig
 import com.example.model.MusicTrack
 import com.example.model.Project
+import com.example.model.ProxyStatus
 import com.example.model.ReviewItem
+import com.example.model.SpeedRampPoint
 import com.example.model.TextConfig
 import com.example.model.Track
 import com.example.model.TrackType
+import com.example.model.TransformState
 import com.example.model.VideoEffect
+import com.example.ui.components.AddLayerTab
 import com.example.ui.components.ScopeMode
+import com.example.ui.components.computeMagneticSnapTime
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -56,18 +78,21 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 enum class EditorToolTab(val label: String) {
     TIMELINE("Timeline"),
     KEYFRAMES("Keyframe Graph"),
-    TEXT("Text Studio"),
     SPEED("Speed"),
     CAMERA_TRACK("Tracker"),
     COLOR_GRADING("Color Grading"),
-    EFFECTS("FX Stack"),
-    MASKING("Masking"),
     MODEL_3D("3D Studio")
 }
 
@@ -96,6 +121,11 @@ class EditorViewModel(
     val playbackEngine = PlaybackEngine(viewModelScope)
     val audioSynthesizerEngine = AudioSynthesizerEngine(viewModelScope)
     val voiceOverRecorderEngine = VoiceOverRecorderEngine(viewModelScope)
+    val renderPipeline = HardwareRenderPipeline()
+
+    val hardwareAccelerationEnabled: StateFlow<Boolean> = renderPipeline.hardwareAccelerationEnabled
+    val previewRenderScale: StateFlow<PreviewRenderScale> = renderPipeline.previewRenderScale
+    val pipelineTelemetry: StateFlow<PipelineTelemetry> = renderPipeline.telemetry
 
     val currentProject: StateFlow<Project> = repository.currentProject
     val allProjects: StateFlow<List<Project>> = repository.projects
@@ -211,6 +241,12 @@ class EditorViewModel(
     private val _showAddLayerDialog = MutableStateFlow(false)
     val showAddLayerDialog: StateFlow<Boolean> = _showAddLayerDialog.asStateFlow()
 
+    private val _initialAddLayerTab = MutableStateFlow(AddLayerTab.MEDIA)
+    val initialAddLayerTab: StateFlow<AddLayerTab> = _initialAddLayerTab.asStateFlow()
+
+    private val _replacingClipId = MutableStateFlow<String?>(null)
+    val replacingClipId: StateFlow<String?> = _replacingClipId.asStateFlow()
+
     private val _showProjectPicker = MutableStateFlow(false)
     val showProjectPicker: StateFlow<Boolean> = _showProjectPicker.asStateFlow()
 
@@ -231,6 +267,18 @@ class EditorViewModel(
 
     private val _showEffectLibrarySheet = MutableStateFlow(false)
     val showEffectLibrarySheet: StateFlow<Boolean> = _showEffectLibrarySheet.asStateFlow()
+
+    private val _initialEffectCategory = MutableStateFlow("All")
+    val initialEffectCategory: StateFlow<String> = _initialEffectCategory.asStateFlow()
+
+    private val _showVolumeDialog = MutableStateFlow(false)
+    val showVolumeDialog: StateFlow<Boolean> = _showVolumeDialog.asStateFlow()
+
+    private val _showAnimationsDialog = MutableStateFlow(false)
+    val showAnimationsDialog: StateFlow<Boolean> = _showAnimationsDialog.asStateFlow()
+
+    private val _showBeatsDialog = MutableStateFlow(false)
+    val showBeatsDialog: StateFlow<Boolean> = _showBeatsDialog.asStateFlow()
 
     private val _favoriteEffectIds = MutableStateFlow<Set<String>>(emptySet())
     val favoriteEffectIds: StateFlow<Set<String>> = _favoriteEffectIds.asStateFlow()
@@ -274,6 +322,40 @@ class EditorViewModel(
 
     private val _cameraTrackingStatus = MutableStateFlow<String?>(null)
     val cameraTrackingStatus: StateFlow<String?> = _cameraTrackingStatus.asStateFlow()
+
+    // Pro Timeline & Editing Feature States
+    private val _isMagneticSnapEnabled = MutableStateFlow(true)
+    val isMagneticSnapEnabled: StateFlow<Boolean> = _isMagneticSnapEnabled.asStateFlow()
+
+    private val _ramPreviewEnabled = MutableStateFlow(false)
+    val ramPreviewEnabled: StateFlow<Boolean> = _ramPreviewEnabled.asStateFlow()
+
+    private val _ramCacheProgress = MutableStateFlow(0f)
+    val ramCacheProgress: StateFlow<Float> = _ramCacheProgress.asStateFlow()
+
+    private var ramCacheJob: Job? = null
+    private val cachedRamTransforms = ConcurrentHashMap<Long, Map<String, TransformState>>()
+
+    private val _useProxies = MutableStateFlow(false)
+    val useProxies: StateFlow<Boolean> = _useProxies.asStateFlow()
+
+    private val _transitionEditingClipId = MutableStateFlow<String?>(null)
+    val transitionEditingClipId: StateFlow<String?> = _transitionEditingClipId.asStateFlow()
+
+    private val _exportPresets = MutableStateFlow(
+        listOf(
+            ExportPreset("ig_reels", "Reels 1080p", ExportResolution.FHD_1080P, FrameRate.FPS_60, 16f, isBuiltIn = true),
+            ExportPreset("yt_standard", "YouTube HD", ExportResolution.FHD_1080P, FrameRate.FPS_30, 12f, isBuiltIn = true),
+            ExportPreset("cinema_4k", "Cinema 4K", ExportResolution.UHD_4K, FrameRate.FPS_24, 35f, isBuiltIn = true)
+        )
+    )
+    val exportPresets: StateFlow<List<ExportPreset>> = _exportPresets.asStateFlow()
+
+    private val _batchExportQueue = MutableStateFlow<List<BatchExportJob>>(emptyList())
+    val batchExportQueue: StateFlow<List<BatchExportJob>> = _batchExportQueue.asStateFlow()
+
+    private val _isBatchExporting = MutableStateFlow(false)
+    val isBatchExporting: StateFlow<Boolean> = _isBatchExporting.asStateFlow()
 
     init {
         playbackEngine.setDuration(currentProject.value.durationMs)
@@ -414,6 +496,237 @@ class EditorViewModel(
         syncCurrentProjectToCloud()
     }
 
+    fun createProjectFromTemplate(
+        templateKey: String,
+        title: String,
+        ratio: AspectRatio,
+        frameRate: FrameRate,
+        resolution: ExportResolution
+    ) {
+        val mainTrackId = "track_main_${UUID.randomUUID().toString().take(4)}"
+        val overlayTrackId = "track_overlay_${UUID.randomUUID().toString().take(4)}"
+        val textTrackId = "track_text_${UUID.randomUUID().toString().take(4)}"
+        val fxTrackId = "track_fx_${UUID.randomUUID().toString().take(4)}"
+
+        val tracks = mutableListOf<Track>()
+        when (templateKey) {
+            "monochrome_noir" -> {
+                tracks += Track(
+                    id = mainTrackId,
+                    name = "Main Video",
+                    type = TrackType.MAIN_VIDEO,
+                    clips = listOf(
+                        ClipItem(
+                            trackId = mainTrackId,
+                            title = "Noir Film Matte",
+                            type = com.example.model.ClipType.COLOR_BG,
+                            colorHex = 0xFF141414,
+                            startTimeMs = 0L,
+                            durationMs = 6000L,
+                            colorGrading = ColorGradingSettings(contrast = 1.35f, saturation = 0.0f)
+                        )
+                    )
+                )
+                tracks += Track(
+                    id = textTrackId,
+                    name = "Text & Stickers",
+                    type = TrackType.TEXT_STICKER,
+                    clips = listOf(
+                        ClipItem(
+                            trackId = textTrackId,
+                            title = "NOIR TITLE",
+                            type = com.example.model.ClipType.TEXT,
+                            colorHex = 0xFFFFFFFF,
+                            startTimeMs = 400L,
+                            durationMs = 4800L,
+                            textConfig = TextConfig(
+                                text = "MONOCHROME",
+                                fontSizeSp = 34f,
+                                textColor = 0xFFFFFFFF,
+                                isBold = true,
+                                letterSpacing = 4f
+                            )
+                        )
+                    )
+                )
+            }
+            "animated_intro" -> {
+                val plasmaPreset = com.example.data.EffectCatalog.allPresets.firstOrNull {
+                    it.category == "Animated Backgrounds"
+                }
+                val bgEffects = if (plasmaPreset != null) {
+                    listOf(
+                        VideoEffect(
+                            type = plasmaPreset.kernel.toLegacyEffectType(),
+                            isEnabled = true,
+                            intensity = plasmaPreset.defaultIntensity,
+                            speed = plasmaPreset.defaultSpeed,
+                            presetId = plasmaPreset.id,
+                            customName = plasmaPreset.name,
+                            category = plasmaPreset.category,
+                            kernel = plasmaPreset.kernel,
+                            colorHex = plasmaPreset.defaultColorHex,
+                            paramA = plasmaPreset.defaultParamA,
+                            paramB = plasmaPreset.defaultParamB,
+                            paramALabel = plasmaPreset.paramALabel,
+                            paramBLabel = plasmaPreset.paramBLabel
+                        )
+                    )
+                } else emptyList()
+                tracks += Track(
+                    id = mainTrackId,
+                    name = "Main Video",
+                    type = TrackType.MAIN_VIDEO,
+                    clips = listOf(
+                        ClipItem(
+                            trackId = mainTrackId,
+                            title = "Aurora Opener",
+                            type = com.example.model.ClipType.COLOR_BG,
+                            colorHex = 0xFF101824,
+                            startTimeMs = 0L,
+                            durationMs = 6000L,
+                            effects = bgEffects
+                        )
+                    )
+                )
+                tracks += Track(
+                    id = textTrackId,
+                    name = "Text & Stickers",
+                    type = TrackType.TEXT_STICKER,
+                    clips = listOf(
+                        ClipItem(
+                            trackId = textTrackId,
+                            title = "Intro Headline",
+                            type = com.example.model.ClipType.TEXT,
+                            colorHex = 0xFFFFFFFF,
+                            startTimeMs = 300L,
+                            durationMs = 5000L,
+                            textConfig = TextConfig(
+                                text = "STUDIO REEL",
+                                fontSizeSp = 32f,
+                                textColor = 0xFFFFFFFF,
+                                isBold = true
+                            )
+                        )
+                    )
+                )
+            }
+            "camera_rig" -> {
+                val nullId = "clip_null_${UUID.randomUUID().toString().take(6)}"
+                tracks += Track(
+                    id = mainTrackId,
+                    name = "Main Video",
+                    type = TrackType.MAIN_VIDEO,
+                    clips = listOf(
+                        ClipItem(
+                            trackId = mainTrackId,
+                            title = "Scene Backdrop",
+                            type = com.example.model.ClipType.COLOR_BG,
+                            colorHex = 0xFF1B2330,
+                            startTimeMs = 0L,
+                            durationMs = 7000L,
+                            parentClipId = nullId
+                        )
+                    )
+                )
+                tracks += Track(
+                    id = overlayTrackId,
+                    name = "Overlay Layers",
+                    type = TrackType.OVERLAY,
+                    clips = listOf(
+                        ClipItem(
+                            id = nullId,
+                            trackId = overlayTrackId,
+                            title = "Master Null Rig",
+                            type = com.example.model.ClipType.NULL_OBJECT,
+                            colorHex = 0xFF00E5FF,
+                            startTimeMs = 0L,
+                            durationMs = 7000L,
+                            nullConfig = com.example.model.NullConfig()
+                        )
+                    )
+                )
+                tracks += Track(
+                    id = fxTrackId,
+                    name = "Effects & Filters",
+                    type = TrackType.EFFECTS,
+                    clips = listOf(
+                        ClipItem(
+                            trackId = fxTrackId,
+                            title = "Cinema Push Camera",
+                            type = com.example.model.ClipType.CAMERA,
+                            colorHex = 0xFF38BDF8,
+                            startTimeMs = 0L,
+                            durationMs = 7000L,
+                            cameraConfig = com.example.model.CameraConfig(
+                                motionPreset = com.example.model.CameraMotionPreset.PUSH_IN,
+                                vignette = 0.25f
+                            )
+                        )
+                    )
+                )
+            }
+            "beat_sync" -> {
+                tracks += Track(
+                    id = mainTrackId,
+                    name = "Main Video",
+                    type = TrackType.MAIN_VIDEO,
+                    clips = listOf(
+                        ClipItem(
+                            trackId = mainTrackId,
+                            title = "Beat Canvas",
+                            type = com.example.model.ClipType.COLOR_BG,
+                            colorHex = 0xFF1E1E28,
+                            startTimeMs = 0L,
+                            durationMs = 6000L
+                        )
+                    )
+                )
+                tracks += Track(
+                    id = textTrackId,
+                    name = "Text & Stickers",
+                    type = TrackType.TEXT_STICKER,
+                    clips = listOf(
+                        ClipItem(
+                            trackId = textTrackId,
+                            title = "Beat Badge",
+                            type = com.example.model.ClipType.STICKER,
+                            colorHex = 0xFFFFB020,
+                            startTimeMs = 0L,
+                            durationMs = 6000L,
+                            stickerConfig = com.example.model.StickerConfig(
+                                type = com.example.model.StickerType.STAR_AWARD,
+                                primaryColorHex = 0xFFFFB020,
+                                accentColorHex = 0xFF111827,
+                                badgeText = "DROP"
+                            )
+                        )
+                    )
+                )
+            }
+            else -> {
+                tracks += Track(
+                    id = mainTrackId,
+                    name = "Main Video",
+                    type = TrackType.MAIN_VIDEO,
+                    clips = emptyList()
+                )
+            }
+        }
+
+        val newProj = Project(
+            title = title,
+            aspectRatio = ratio,
+            frameRate = frameRate,
+            resolution = resolution,
+            durationMs = 10_000L,
+            tracks = tracks
+        )
+        repository.createNewProject(newProj)
+        selectProject(newProj.id)
+        syncCurrentProjectToCloud()
+    }
+
     fun setToolTab(tab: EditorToolTab) {
         _activeToolTab.value = tab
     }
@@ -439,7 +752,46 @@ class EditorViewModel(
     }
 
     fun setShowAddLayer(show: Boolean) {
+        if (!show) {
+            _initialAddLayerTab.value = AddLayerTab.MEDIA
+            _replacingClipId.value = null
+        }
         _showAddLayerDialog.value = show
+    }
+
+    fun openAddLayerOnTab(tab: AddLayerTab) {
+        _replacingClipId.value = null
+        _initialAddLayerTab.value = tab
+        _showAddLayerDialog.value = true
+    }
+
+    fun openReplaceClipPicker() {
+        val clipId = resolveTargetClipId()
+        if (clipId == null) {
+            _undoToastMessage.value = "Select a clip first to replace"
+            return
+        }
+        val target = currentProject.value.findClip(clipId)
+        _replacingClipId.value = clipId
+        _initialAddLayerTab.value = when (target?.type) {
+            com.example.model.ClipType.AUDIO -> AddLayerTab.AUDIO
+            com.example.model.ClipType.SHAPE -> AddLayerTab.SHAPE
+            else -> AddLayerTab.MEDIA
+        }
+        _showAddLayerDialog.value = true
+    }
+
+    fun onAddLayerClipConfirmed(clip: ClipItem) {
+        val replaceTargetId = _replacingClipId.value
+        if (replaceTargetId != null) {
+            repository.replaceClipContent(replaceTargetId, clip)
+            _replacingClipId.value = null
+            _undoToastMessage.value = "Replaced clip with '${clip.title}'"
+            syncCurrentProjectToCloud()
+        } else {
+            addClip(clip)
+        }
+        setShowAddLayer(false)
     }
 
     fun setShowProjectPicker(show: Boolean) {
@@ -458,7 +810,27 @@ class EditorViewModel(
     }
 
     fun setShowEffectLibrary(show: Boolean) {
+        if (!show) {
+            _initialEffectCategory.value = "All"
+        }
         _showEffectLibrarySheet.value = show
+    }
+
+    fun openEffectLibraryCategory(category: String = "All") {
+        _initialEffectCategory.value = category
+        _showEffectLibrarySheet.value = true
+    }
+
+    fun setShowVolumeDialog(show: Boolean) {
+        _showVolumeDialog.value = show
+    }
+
+    fun setShowAnimationsDialog(show: Boolean) {
+        _showAnimationsDialog.value = show
+    }
+
+    fun setShowBeatsDialog(show: Boolean) {
+        _showBeatsDialog.value = show
     }
 
     fun toggleFavoriteEffect(presetId: String) {
@@ -624,10 +996,52 @@ class EditorViewModel(
         syncCurrentProjectToCloud()
     }
 
+    fun togglePivotKeyframe() {
+        val clipId = resolveTargetClipId() ?: return
+        val clip = currentProject.value.findClip(clipId) ?: return
+        val curTime = playbackEngine.currentTimeMs.value
+        val curX = KeyframeEvaluator.evaluateProperty(clip, AnimatableProperty.PIVOT_X, curTime)
+        val curY = KeyframeEvaluator.evaluateProperty(clip, AnimatableProperty.PIVOT_Y, curTime)
+        val added = repository.togglePivotKeyframe(clipId, curTime, curX, curY)
+        _undoToastMessage.value = if (added) "Added Pivot keyframe" else "Removed Pivot keyframe"
+        syncCurrentProjectToCloud()
+    }
+
+    fun deletePivotKeyframeAtPlayhead() {
+        val clipId = resolveTargetClipId() ?: return
+        repository.deletePivotKeyframeAtTime(clipId, playbackEngine.currentTimeMs.value)
+        _undoToastMessage.value = "Removed Pivot keyframe"
+        syncCurrentProjectToCloud()
+    }
+
+    fun clearPivotKeyframes() {
+        val clipId = resolveTargetClipId() ?: return
+        repository.clearPivotKeyframes(clipId)
+        _undoToastMessage.value = "Cleared Pivot keyframes"
+        syncCurrentProjectToCloud()
+    }
+
+    fun setPivotPosition(pX: Float, pY: Float) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        repository.setPivotValues(clipId, playbackEngine.currentTimeMs.value, pX, pY)
+    }
+
+    fun updatePivotKeyframeEasing(relTimeMs: Long, easing: EasingType) {
+        val clipId = resolveTargetClipId() ?: return
+        repository.updatePivotKeyframeEasing(clipId, relTimeMs, easing)
+        syncCurrentProjectToCloud()
+    }
+
+    fun updateLightConfig(clipId: String, config: com.example.model.LightConfig) {
+        repository.updateLightConfig(clipId, config)
+        syncCurrentProjectToCloud()
+    }
+
     fun addQuickTextLayer() {
         val created = repository.addQuickTextClip(playheadTimeMs = playbackEngine.currentTimeMs.value)
         _selectedClipId.value = created.id
-        _activeToolTab.value = EditorToolTab.TEXT
+        _activeToolTab.value = EditorToolTab.TIMELINE
         _undoToastMessage.value = "Added Text Layer"
         syncCurrentProjectToCloud()
     }
@@ -686,7 +1100,6 @@ class EditorViewModel(
             speed = preset.defaultSpeed,
             presetId = preset.id,
             customName = preset.name,
-            suite = preset.suite,
             category = preset.category,
             kernel = preset.kernel,
             colorHex = preset.defaultColorHex,
@@ -698,33 +1111,35 @@ class EditorViewModel(
         val clipId = resolveTargetClipId()
         if (clipId != null) {
             _selectedClipId.value = clipId
+            val clipTitle = currentProject.value.findClip(clipId)?.title ?: "Clip"
             repository.updateClip(clipId, "Add ${preset.name}") { clip ->
                 clip.copy(effects = clip.effects + effect)
             }
+            _undoToastMessage.value = "Applied ${preset.name} to '$clipTitle'"
         } else {
             val fxClip = ClipItem(
                 title = preset.name,
                 type = com.example.model.ClipType.ADJUSTMENT,
-                colorHex = preset.suite.accentHex,
+                colorHex = com.example.data.EffectCatalog.accentHexForCategory(preset.category),
                 startTimeMs = playbackEngine.currentTimeMs.value,
                 durationMs = 4000L,
                 effects = listOf(effect)
             )
             addClip(fxClip)
+            _undoToastMessage.value = "Created ${preset.name} clip"
         }
-        _undoToastMessage.value = "Applied ${preset.name}"
         syncCurrentProjectToCloud()
     }
 
     fun updateEffect(effect: VideoEffect) {
-        val clipId = _selectedClipId.value ?: return
+        val clipId = _selectedClipId.value ?: resolveTargetClipId() ?: return
         repository.updateClip(clipId, "Adjust Effect", coalesceIntervalMs = 200L) { clip ->
             clip.copy(effects = clip.effects.map { if (it.id == effect.id) effect else it })
         }
     }
 
     fun deleteEffect(effectId: String) {
-        val clipId = _selectedClipId.value ?: return
+        val clipId = _selectedClipId.value ?: resolveTargetClipId() ?: return
         repository.updateClip(clipId, "Remove Effect") { clip ->
             clip.copy(effects = clip.effects.filter { it.id != effectId })
         }
@@ -818,7 +1233,9 @@ class EditorViewModel(
         }
         when (clip.type) {
             com.example.model.ClipType.MODEL_3D -> _activeToolTab.value = EditorToolTab.MODEL_3D
-            com.example.model.ClipType.TEXT -> _activeToolTab.value = EditorToolTab.TEXT
+            com.example.model.ClipType.NULL_OBJECT,
+            com.example.model.ClipType.CAMERA,
+            com.example.model.ClipType.LIGHT -> _activeToolTab.value = EditorToolTab.TIMELINE
             else -> Unit
         }
         syncCurrentProjectToCloud()
@@ -1244,8 +1661,522 @@ class EditorViewModel(
         _aiSuccessFeedback.value = null
     }
 
+    // --- CLIP-SELECTED DOCK HANDLERS ---
+    fun updateSelectedClipVolume(volume: Float) {
+        val clipId = resolveTargetClipId() ?: return
+        repository.updateClipVolume(clipId, volume)
+        _undoToastMessage.value = "Volume set to ${(volume.coerceIn(0f, 2f) * 100f).toInt()}%"
+        syncCurrentProjectToCloud()
+    }
+
+    fun applySelectedClipAnimation(animId: String, label: String) {
+        val clipId = resolveTargetClipId() ?: return
+        repository.applyClipAnimation(clipId, animId, label)
+        _undoToastMessage.value = "Animation: $label"
+        syncCurrentProjectToCloud()
+    }
+
+    fun addBeatAtPlayheadForSelectedClip() {
+        val clipId = resolveTargetClipId() ?: return
+        repository.addBeatPulseAtTime(clipId, playbackEngine.currentTimeMs.value)
+        _undoToastMessage.value = "Added beat marker at playhead"
+        syncCurrentProjectToCloud()
+    }
+
+    fun autoGenerateBeatsForSelectedClip(bpm: Int) {
+        val clipId = resolveTargetClipId() ?: return
+        repository.applyBeatMarkersToClip(clipId, bpm)
+        _undoToastMessage.value = "Generated $bpm BPM beat markers"
+        syncCurrentProjectToCloud()
+    }
+
+    fun clearBeatsForSelectedClip() {
+        val clipId = resolveTargetClipId() ?: return
+        repository.clearBeatMarkers(clipId)
+        _undoToastMessage.value = "Cleared beat markers"
+        syncCurrentProjectToCloud()
+    }
+
+    fun duplicateSelectedClip() {
+        val clipId = resolveTargetClipId() ?: return
+        val beforeIds = currentProject.value.tracks.flatMap { it.clips }.map { it.id }.toSet()
+        duplicateClip(clipId)
+        val created = currentProject.value.tracks.flatMap { it.clips }.firstOrNull { it.id !in beforeIds }
+        if (created != null) {
+            _selectedClipId.value = created.id
+        }
+        _undoToastMessage.value = "Duplicated clip"
+    }
+
+    fun deleteSelectedClip() {
+        val clipId = _selectedClipId.value ?: resolveTargetClipId() ?: return
+        val title = currentProject.value.findClip(clipId)?.title ?: "Clip"
+        deleteClip(clipId)
+        _undoToastMessage.value = "Deleted '$title'"
+    }
+
+    fun toggleSelectedClipOverlay() {
+        val clipId = resolveTargetClipId() ?: return
+        val newType = repository.toggleClipOverlayTrack(clipId) ?: return
+        _undoToastMessage.value = if (newType == TrackType.OVERLAY) {
+            "Moved to Overlay track"
+        } else {
+            "Moved to Main Video track"
+        }
+        syncCurrentProjectToCloud()
+    }
+
+    fun freezeSelectedClipAtPlayhead() {
+        val clipId = resolveTargetClipId() ?: return
+        val frozen = repository.freezeClipAtPlayhead(clipId, playbackEngine.currentTimeMs.value) ?: return
+        playbackEngine.setDuration(currentProject.value.durationMs)
+        _selectedClipId.value = frozen.id
+        _undoToastMessage.value = "Inserted 2.0s freeze frame"
+        syncCurrentProjectToCloud()
+    }
+
+    fun toggleSelectedClipReverse() {
+        val clipId = resolveTargetClipId() ?: return
+        val clip = currentProject.value.findClip(clipId) ?: return
+        updateClipSpeed(
+            speed = clip.speed,
+            preserveAudioPitch = clip.preserveAudioPitch,
+            isReversed = !clip.isReversed,
+            adjustDuration = false
+        )
+    }
+
+    fun unlinkSelectedClip() {
+        val clipId = resolveTargetClipId() ?: return
+        val msg = repository.unlinkClipAudioOrLock(clipId) ?: return
+        _undoToastMessage.value = msg
+        syncCurrentProjectToCloud()
+    }
+
+    // --- NULL OBJECT, CAMERA & PARENTING RIG ACTIONS ---
+    fun linkClipToParent(childClipId: String, parentClipId: String?) {
+        val ok = repository.linkClipToParent(childClipId, parentClipId)
+        if (!ok) {
+            _undoToastMessage.value = "Cannot create circular parent link"
+            return
+        }
+        val childTitle = currentProject.value.findClip(childClipId)?.title ?: "Clip"
+        val parentTitle = parentClipId?.let { currentProject.value.findClip(it)?.title }
+        _undoToastMessage.value = if (parentTitle != null) {
+            "Linked '$childTitle' to '$parentTitle'"
+        } else {
+            "Unlinked '$childTitle' from parent"
+        }
+        syncCurrentProjectToCloud()
+    }
+
+    fun updateNullConfig(clipId: String, nullConfig: com.example.model.NullConfig) {
+        repository.updateNullConfig(clipId, nullConfig)
+        syncCurrentProjectToCloud()
+    }
+
+    fun updateCameraConfig(clipId: String, cameraConfig: com.example.model.CameraConfig) {
+        repository.updateCameraConfig(clipId, cameraConfig)
+        syncCurrentProjectToCloud()
+    }
+
+    fun resetClipTransform(clipId: String) {
+        repository.resetClipTransform(clipId)
+        _undoToastMessage.value = "Reset clip transform"
+        syncCurrentProjectToCloud()
+    }
+
+    fun createQuickNullClip() {
+        val start = playbackEngine.currentTimeMs.value
+        val nullClip = ClipItem(
+            title = "Null Controller",
+            type = com.example.model.ClipType.NULL_OBJECT,
+            colorHex = 0xFF00E5FF,
+            startTimeMs = start,
+            durationMs = 5000L,
+            nullConfig = com.example.model.NullConfig()
+        )
+        addClip(nullClip)
+        _undoToastMessage.value = "Added Null Controller"
+    }
+
+    fun createQuickCameraClip() {
+        val start = playbackEngine.currentTimeMs.value
+        val camClip = ClipItem(
+            title = "Camera Rig",
+            type = com.example.model.ClipType.CAMERA,
+            colorHex = 0xFF38BDF8,
+            startTimeMs = start,
+            durationMs = 5000L,
+            cameraConfig = com.example.model.CameraConfig()
+        )
+        addClip(camClip)
+        _undoToastMessage.value = "Added Camera Rig"
+    }
+
+    fun createQuickLightClip() {
+        val start = playbackEngine.currentTimeMs.value
+        val lightClip = ClipItem(
+            title = "Light Source",
+            type = com.example.model.ClipType.LIGHT,
+            colorHex = 0xFFFFB020,
+            startTimeMs = start,
+            durationMs = 5000L,
+            lightConfig = com.example.model.LightConfig()
+        )
+        addClip(lightClip)
+        _undoToastMessage.value = "Added Light Source"
+    }
+
+    // --- PRO WORKFLOW FEATURES: MAGNETIC SNAP, RAM CACHE, PROXIES, TRANSITIONS, BLEND, BLUR, SPEED RAMP, AUTO CAPTIONS, BATCH EXPORT ---
+    fun toggleMagneticSnap() {
+        val next = !_isMagneticSnapEnabled.value
+        _isMagneticSnapEnabled.value = next
+        _undoToastMessage.value = if (next) "Magnetic Snapping On" else "Magnetic Snapping Off"
+    }
+
+    fun moveClipWithMagneticSnap(clipId: String, rawStartTimeMs: Long) {
+        val proj = currentProject.value
+        val targetClip = proj.findClip(clipId) ?: return
+        val edges = proj.tracks.flatMap { it.clips }.map { Triple(it.id, it.startTimeMs, it.endTimeMs) }
+        val (snappedStart, _) = computeMagneticSnapTime(
+            rawStartMs = rawStartTimeMs,
+            clipDurationMs = targetClip.durationMs,
+            clipId = clipId,
+            playheadTimeMs = playbackEngine.currentTimeMs.value,
+            projectDurationMs = proj.durationMs,
+            allClipEdges = edges,
+            enabled = _isMagneticSnapEnabled.value
+        )
+        if (snappedStart != targetClip.startTimeMs) {
+            repository.moveClipTime(clipId, snappedStart)
+            playbackEngine.setDuration(currentProject.value.durationMs)
+            syncCurrentProjectToCloud()
+        }
+    }
+
+    fun toggleRamPreview() {
+        val next = !_ramPreviewEnabled.value
+        ramCacheJob?.cancel()
+        _ramPreviewEnabled.value = next
+        if (!next) {
+            cachedRamTransforms.clear()
+            _ramCacheProgress.value = 0f
+            _undoToastMessage.value = "RAM Preview Cache Cleared"
+            return
+        }
+        val proj = currentProject.value
+        val stepMs = 100L
+        val totalDuration = proj.durationMs.coerceAtLeast(1000L)
+        val totalBuckets = max(1, (totalDuration / stepMs).toInt() + 1)
+        cachedRamTransforms.clear()
+        _ramCacheProgress.value = 0f
+        _undoToastMessage.value = "Building RAM Preview Cache..."
+        ramCacheJob = viewModelScope.launch {
+            withContext(Dispatchers.Default) {
+                var done = 0
+                var t = 0L
+                while (t <= totalDuration) {
+                    val frameMap = HashMap<String, TransformState>()
+                    proj.tracks.forEach { track ->
+                        track.clips.forEach { clip ->
+                            if (t in clip.startTimeMs..clip.endTimeMs) {
+                                frameMap[clip.id] = KeyframeEvaluator.evaluateClipWorldTransform(clip, proj, t)
+                            }
+                        }
+                    }
+                    cachedRamTransforms[t] = frameMap
+                    done++
+                    _ramCacheProgress.value = (done.toFloat() / totalBuckets.toFloat()).coerceIn(0f, 1f)
+                    t += stepMs
+                }
+            }
+            _ramCacheProgress.value = 1f
+            _undoToastMessage.value = "RAM Cache Ready (${cachedRamTransforms.size} slices)"
+        }
+    }
+
+    fun getCachedRamTransform(timeMs: Long, clipId: String): TransformState? {
+        if (!_ramPreviewEnabled.value) return null
+        val bucket = (timeMs / 100L) * 100L
+        return cachedRamTransforms[bucket]?.get(clipId)
+    }
+
+    fun toggleUseProxies() {
+        val next = !_useProxies.value
+        _useProxies.value = next
+        _undoToastMessage.value = if (next) "720p Proxy Playback Enabled" else "Full-Res Playback Enabled"
+    }
+
+    fun generateProxyForClip(context: Context, clipId: String) {
+        val clip = currentProject.value.findClip(clipId) ?: return
+        repository.updateClipProxy(clipId, ProxyStatus.GENERATING, clip.proxyUri)
+        viewModelScope.launch {
+            val proxyUri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val proxyDir = File(context.applicationContext.cacheDir, "proxies").apply { mkdirs() }
+                    val outFile = File(proxyDir, "proxy_720_${clip.id}.jpg")
+                    val isVideoHint = clip.type == com.example.model.ClipType.VIDEO_SAMPLE
+                    val sourceBmp: Bitmap? = when {
+                        !clip.mediaUri.isNullOrBlank() -> {
+                            DeviceMediaScanner.loadFullBitmap(context.applicationContext, clip.mediaUri, isVideoHint)
+                        }
+                        clip.assetResId != null -> {
+                            BitmapFactory.decodeResource(context.applicationContext.resources, clip.assetResId)
+                        }
+                        else -> null
+                    }
+                    val bmp = if (sourceBmp != null) {
+                        val maxDim = maxOf(sourceBmp.width, sourceBmp.height)
+                        if (maxDim > 720) {
+                            val scale = 720f / maxDim.toFloat()
+                            val scaled = Bitmap.createScaledBitmap(
+                                sourceBmp,
+                                (sourceBmp.width * scale).roundToInt().coerceAtLeast(1),
+                                (sourceBmp.height * scale).roundToInt().coerceAtLeast(1),
+                                true
+                            )
+                            if (scaled !== sourceBmp) sourceBmp.recycle()
+                            scaled
+                        } else {
+                            sourceBmp
+                        }
+                    } else {
+                        Bitmap.createBitmap(720, 405, Bitmap.Config.ARGB_8888).apply {
+                            val c = Canvas(this)
+                            c.drawColor(clip.colorHex.toInt())
+                        }
+                    }
+                    FileOutputStream(outFile).use { fos ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                    }
+                    bmp.recycle()
+                    Uri.fromFile(outFile).toString()
+                }.getOrNull()
+            }
+            if (proxyUri != null) {
+                repository.updateClipProxy(clipId, ProxyStatus.READY, proxyUri)
+                _useProxies.value = true
+                _undoToastMessage.value = "720p Proxy Ready for '${clip.title}'"
+                syncCurrentProjectToCloud()
+            } else {
+                repository.updateClipProxy(clipId, ProxyStatus.NONE, null)
+                _undoToastMessage.value = "Could not build 720p proxy"
+            }
+        }
+    }
+
+    fun openTransitionEditor(clipId: String) {
+        _selectedClipId.value = clipId
+        _transitionEditingClipId.value = clipId
+    }
+
+    fun dismissTransitionEditor() {
+        _transitionEditingClipId.value = null
+    }
+
+    fun setClipTransition(clipId: String, transition: ClipTransition?) {
+        repository.setClipTransition(clipId, transition)
+        _transitionEditingClipId.value = null
+        _undoToastMessage.value = if (transition != null) {
+            "Applied ${transition.type.label} (${transition.durationMs}ms)"
+        } else {
+            "Removed clip transition"
+        }
+        syncCurrentProjectToCloud()
+    }
+
+    fun updateClipBlendMode(clipId: String, blendMode: ClipBlendMode) {
+        repository.updateClipBlendMode(clipId, blendMode)
+        _undoToastMessage.value = "Blend mode: ${blendMode.label}"
+        syncCurrentProjectToCloud()
+    }
+
+    fun updateClipMotionBlur(clipId: String, motionBlur: MotionBlurConfig) {
+        repository.updateClipMotionBlur(clipId, motionBlur)
+        _undoToastMessage.value = if (motionBlur.enabled) {
+            "Motion Blur (${motionBlur.shutterAngle.roundToInt()}°)"
+        } else {
+            "Motion Blur Off"
+        }
+        syncCurrentProjectToCloud()
+    }
+
+    fun updateClipSpeedRamp(points: List<SpeedRampPoint>) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        repository.updateClipSpeedRamp(clipId, points)
+        _undoToastMessage.value = if (points.isEmpty()) {
+            "Cleared Speed Ramp"
+        } else {
+            "Applied ${points.size}-point Speed Ramp"
+        }
+        syncCurrentProjectToCloud()
+    }
+
+    fun autoCaptionFromAudioTracks(styleTheme: String = "Bold Highlight") {
+        val proj = currentProject.value
+        val audioTracksClips = proj.tracks
+            .filter { it.type == TrackType.AUDIO }
+            .flatMap { it.clips }
+        val audibleVideoClips = proj.tracks
+            .filter { it.type == TrackType.MAIN_VIDEO || it.type == TrackType.OVERLAY }
+            .flatMap { it.clips }
+            .filter { it.volume > 0.05f }
+
+        val combinedAudio = (audioTracksClips + audibleVideoClips)
+            .sortedBy { it.startTimeMs }
+
+        val sceneSummary = if (combinedAudio.isNotEmpty()) {
+            combinedAudio.joinToString("; ") { clip ->
+                val sec = String.format(java.util.Locale.US, "%.1fs", clip.durationMs / 1000f)
+                val peaks = clip.waveformSamples.count { it > 0.6f }
+                "${clip.title} ($sec, $peaks vocal/beat peaks)"
+            }
+        } else {
+            selectedClipId.value?.let { proj.findClip(it)?.title } ?: proj.title
+        }
+        val baseStartMs = combinedAudio.firstOrNull()?.startTimeMs ?: playbackEngine.currentTimeMs.value
+
+        viewModelScope.launch {
+            _isAiProcessing.value = true
+            _aiStatusMessage.value = "Transcribing ${combinedAudio.size.coerceAtLeast(1)} audio track(s)..."
+            try {
+                val captions = aiToolsManager.generateKineticCaptions(
+                    sceneDescription = sceneSummary,
+                    styleTheme = styleTheme
+                )
+                repository.addCaptionsToProject(captions, baseTimeMs = baseStartMs)
+                playbackEngine.setDuration(currentProject.value.durationMs)
+                _aiSuccessFeedback.value = "Auto-captioned ${captions.size} lines from audio tracks"
+                _undoToastMessage.value = "Generated ${captions.size} auto-captions from audio"
+                syncCurrentProjectToCloud()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _aiStatusMessage.value = "Auto-caption error: ${e.message}"
+            } finally {
+                _isAiProcessing.value = false
+            }
+        }
+    }
+
+    fun saveExportPreset(
+        name: String,
+        resolution: ExportResolution,
+        frameRate: FrameRate,
+        bitrateMbps: Float
+    ) {
+        val cleanName = name.trim().ifBlank { "${resolution.label} ${frameRate.fps}fps" }
+        val preset = ExportPreset(
+            name = cleanName,
+            resolution = resolution,
+            frameRate = frameRate,
+            bitrateMbps = bitrateMbps.coerceIn(2f, 60f),
+            isBuiltIn = false
+        )
+        _exportPresets.value = _exportPresets.value + preset
+        _undoToastMessage.value = "Saved preset '$cleanName'"
+    }
+
+    fun addProjectToBatchQueue(
+        project: Project,
+        resolution: ExportResolution,
+        frameRate: FrameRate,
+        bitrateMbps: Float
+    ) {
+        val job = BatchExportJob(
+            projectId = project.id,
+            projectTitle = project.title,
+            resolution = resolution,
+            frameRate = frameRate,
+            bitrateMbps = bitrateMbps.coerceIn(2f, 60f),
+            status = "Queued",
+            progress = 0f
+        )
+        _batchExportQueue.value = _batchExportQueue.value + job
+        _undoToastMessage.value = "Queued '${project.title}' for batch export"
+    }
+
+    fun removeBatchJob(jobId: String) {
+        _batchExportQueue.value = _batchExportQueue.value.filterNot { it.id == jobId }
+    }
+
+    fun runBatchExportQueue(context: Context) {
+        if (_isBatchExporting.value) return
+        val queued = _batchExportQueue.value.filter { it.status == "Queued" || it.status.startsWith("Failed") }
+        if (queued.isEmpty()) return
+        _isBatchExporting.value = true
+        viewModelScope.launch {
+            try {
+                for (job in queued) {
+                    val targetProject = allProjects.value.find { it.id == job.projectId }
+                        ?: currentProject.value.takeIf { it.id == job.projectId }
+                    if (targetProject == null) {
+                        _batchExportQueue.value = _batchExportQueue.value.map {
+                            if (it.id == job.id) it.copy(status = "Failed: Project missing") else it
+                        }
+                        continue
+                    }
+                    _batchExportQueue.value = _batchExportQueue.value.map {
+                        if (it.id == job.id) it.copy(status = "Rendering...", progress = 0.02f) else it
+                    }
+                    try {
+                        val res = VideoExporter.exportProjectToMp4(
+                            context = context,
+                            project = targetProject,
+                            resolution = job.resolution,
+                            frameRate = job.frameRate,
+                            bitrateMbpsOverride = job.bitrateMbps
+                        ) { prog, _, _ ->
+                            _batchExportQueue.value = _batchExportQueue.value.map {
+                                if (it.id == job.id) it.copy(progress = prog.coerceIn(0f, 1f)) else it
+                            }
+                        }
+                        _batchExportQueue.value = _batchExportQueue.value.map {
+                            if (it.id == job.id) {
+                                it.copy(
+                                    status = "Completed",
+                                    progress = 1f,
+                                    outputPath = res.localFile.absolutePath
+                                )
+                            } else it
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        _batchExportQueue.value = _batchExportQueue.value.map {
+                            if (it.id == job.id) it.copy(status = "Failed: ${e.message ?: "Error"}") else it
+                        }
+                    }
+                }
+                _undoToastMessage.value = "Batch export finished"
+            } finally {
+                _isBatchExporting.value = false
+            }
+        }
+    }
+
+    fun toggleHardwareAcceleration() {
+        val next = !renderPipeline.hardwareAccelerationEnabled.value
+        renderPipeline.setHardwareAccelerationEnabled(next)
+        _undoToastMessage.value = if (next) "Hardware GPU Pipeline On" else "CPU Compatibility Mode"
+    }
+
+    fun setPreviewRenderScale(scale: PreviewRenderScale) {
+        renderPipeline.setPreviewRenderScale(scale)
+        _undoToastMessage.value = "Preview Quality: ${scale.label}"
+    }
+
+    fun cyclePreviewRenderScale() {
+        val next = renderPipeline.cyclePreviewRenderScale()
+        _undoToastMessage.value = "Preview Quality: ${next.label}"
+    }
+
     override fun onCleared() {
         super.onCleared()
+        ramCacheJob?.cancel()
+        renderPipeline.release()
         audioSynthesizerEngine.release()
         voiceOverRecorderEngine.release()
     }

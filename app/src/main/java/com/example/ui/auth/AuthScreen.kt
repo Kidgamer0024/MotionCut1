@@ -79,6 +79,7 @@ import com.example.ui.theme.StudioBorder
 import com.example.ui.theme.StudioDarkBg
 import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -271,10 +272,11 @@ fun AuthScreen(
         )
     }
 
+    val palette = studioPalette()
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .testTag("auth_screen"),
         contentAlignment = Alignment.Center
@@ -296,10 +298,10 @@ fun AuthScreen(
                     .clip(RoundedCornerShape(20.dp))
                     .border(
                         1.dp,
-                        Brush.horizontalGradient(listOf(MotionCyan.copy(alpha = 0.6f), KeyframeViolet.copy(alpha = 0.6f))),
+                        Brush.horizontalGradient(listOf(palette.accentPrimary.copy(alpha = 0.5f), palette.border)),
                         RoundedCornerShape(20.dp)
                     ),
-                color = StudioSurface
+                color = palette.surface
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Image(
@@ -314,9 +316,9 @@ fun AuthScreen(
                             .background(
                                 Brush.verticalGradient(
                                     colors = listOf(
-                                        StudioDarkBg.copy(alpha = 0.35f),
-                                        StudioDarkBg.copy(alpha = 0.85f),
-                                        StudioDarkBg
+                                        palette.darkBg.copy(alpha = 0.35f),
+                                        palette.darkBg.copy(alpha = 0.85f),
+                                        palette.darkBg
                                     )
                                 )
                             )
@@ -332,15 +334,15 @@ fun AuthScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = MotionCyan.copy(alpha = 0.2f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, MotionCyan),
+                                color = palette.accentPrimary.copy(alpha = 0.18f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary),
                                 modifier = Modifier.size(42.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.Videocam,
                                         contentDescription = "MotionCut Logo",
-                                        tint = MotionCyan,
+                                        tint = palette.accentPrimary,
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
@@ -356,13 +358,13 @@ fun AuthScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Surface(
                                         shape = RoundedCornerShape(4.dp),
-                                        color = CutRose.copy(alpha = 0.25f),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, CutRose.copy(alpha = 0.6f))
+                                        color = palette.accentContainer,
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.border)
                                     ) {
                                         Text(
                                             text = "CLOUD PRO",
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = CutRose,
+                                            color = palette.onAccentContainer,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 10.sp,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -372,7 +374,7 @@ fun AuthScreen(
                                 Text(
                                     text = "Keyframe, Color & 3D Motion Studio",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.LightGray
+                                    color = palette.textSecondary
                                 )
                             }
                         }
@@ -387,8 +389,8 @@ fun AuthScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(18.dp))
-                    .border(1.dp, StudioBorder, RoundedCornerShape(18.dp)),
-                color = StudioSurface
+                    .border(1.dp, palette.border, RoundedCornerShape(18.dp)),
+                color = palette.surface
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -397,13 +399,13 @@ fun AuthScreen(
                     Text(
                         text = "Sign in to sync your studio",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "Back up your video timelines, keyframe projects, and 3D edits securely to Cloud Firestore under your Google account.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.LightGray
+                        color = palette.textSecondary
                     )
 
                     AuthFeatureRow(
@@ -468,10 +470,10 @@ fun AuthScreen(
                         },
                         enabled = !isBusy,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MotionCyan,
-                            contentColor = Color.Black,
-                            disabledContainerColor = StudioSurfaceVariant,
-                            disabledContentColor = Color.LightGray
+                            containerColor = palette.accentPrimary,
+                            contentColor = palette.onAccentPrimary,
+                            disabledContainerColor = palette.surfaceVariant,
+                            disabledContentColor = palette.textMuted
                         ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -482,7 +484,7 @@ fun AuthScreen(
                         if (isBusy) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
-                                color = MotionCyan,
+                                color = palette.accentPrimary,
                                 strokeWidth = 2.dp
                             )
                             Spacer(modifier = Modifier.width(10.dp))
@@ -507,7 +509,7 @@ fun AuthScreen(
 
                     OutlinedButton(
                         onClick = onContinueWithoutSignIn,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, StudioBorder),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -517,13 +519,13 @@ fun AuthScreen(
                         Icon(
                             imageVector = Icons.Default.PersonOutline,
                             contentDescription = null,
-                            tint = Color.LightGray,
+                            tint = palette.textSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Continue without signing in",
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp
                         )
@@ -536,7 +538,7 @@ fun AuthScreen(
             Text(
                 text = "Your projects stay private and are scoped strictly to your Google account.",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.Gray,
+                color = palette.textMuted,
                 textAlign = TextAlign.Center
             )
         }
@@ -550,6 +552,7 @@ private fun AuthFeatureRow(
     title: String,
     subtitle: String
 ) {
+    val palette = studioPalette()
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -574,13 +577,13 @@ private fun AuthFeatureRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelLarge,
-                color = Color.White,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray,
+                color = palette.textMuted,
                 fontSize = 11.sp
             )
         }

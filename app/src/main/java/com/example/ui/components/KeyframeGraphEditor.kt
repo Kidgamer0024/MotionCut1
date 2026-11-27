@@ -127,11 +127,25 @@ fun KeyframeGraphEditor(
     onClearMoveKeyframes: () -> Unit = { onClearTrack(AnimatableProperty.POSITION_X) },
     onUpdateMoveEasing: (Long, EasingType) -> Unit = { _, _ -> },
     onUpdateMoveValues: (Float, Float) -> Unit = { x, _ -> onUpdateValue(AnimatableProperty.POSITION_X, x) },
+    onTogglePivotKeyframe: () -> Unit = onToggleKeyframe,
+    onDeletePivotKeyframeAtTime: (Long) -> Unit = {},
+    onClearPivotKeyframes: () -> Unit = { onClearTrack(AnimatableProperty.PIVOT_X) },
+    onUpdatePivotEasing: (Long, EasingType) -> Unit = { _, _ -> },
+    onUpdatePivotValues: (Float, Float) -> Unit = { x, _ -> onUpdateValue(AnimatableProperty.PIVOT_X, x) },
     modifier: Modifier = Modifier
 ) {
     val isMoveMode = selectedProperty == AnimatableProperty.POSITION_X || selectedProperty == AnimatableProperty.POSITION_Y
-    val effectiveProperty = if (selectedProperty == AnimatableProperty.POSITION_Y) AnimatableProperty.POSITION_X else selectedProperty
-    val propertyDisplayTitle = if (isMoveMode) "Move" else effectiveProperty.displayName
+    val isPivotMode = selectedProperty == AnimatableProperty.PIVOT_X || selectedProperty == AnimatableProperty.PIVOT_Y
+    val effectiveProperty = when (selectedProperty) {
+        AnimatableProperty.POSITION_Y -> AnimatableProperty.POSITION_X
+        AnimatableProperty.PIVOT_Y -> AnimatableProperty.PIVOT_X
+        else -> selectedProperty
+    }
+    val propertyDisplayTitle = when {
+        isMoveMode -> "Move"
+        isPivotMode -> "Pivot"
+        else -> effectiveProperty.displayName
+    }
 
     val clipDuration = clip.durationMs.coerceAtLeast(1L)
     val relTime = (currentTimeMs - clip.startTimeMs).coerceIn(0L, clipDuration)
@@ -174,16 +188,28 @@ fun KeyframeGraphEditor(
     var draggingBpIndex by remember { mutableIntStateOf(-1) }
 
     val currentValue = KeyframeEvaluator.evaluateProperty(clip, effectiveProperty, currentTimeMs)
-    val currentPosY = if (isMoveMode) KeyframeEvaluator.evaluateProperty(clip, AnimatableProperty.POSITION_Y, currentTimeMs) else 0f
+    val currentPosY = if (isMoveMode) KeyframeEvaluator.evaluateProperty(clip, AnimatableProperty.POSITION_Y, currentTimeMs)
+                      else if (isPivotMode) KeyframeEvaluator.evaluateProperty(clip, AnimatableProperty.PIVOT_Y, currentTimeMs)
+                      else 0f
 
     val formattedValue = when {
-        isMoveMode -> "(${currentValue.toInt()}px, ${currentPosY.toInt()}px)"
+        isMoveMode || isPivotMode -> "(${currentValue.toInt()}px, ${currentPosY.toInt()}px)"
         effectiveProperty == AnimatableProperty.OPACITY -> "${(currentValue * 100f).toInt()}%"
         effectiveProperty == AnimatableProperty.SCALE ||
             effectiveProperty == AnimatableProperty.DEPTH_Z_3D ||
             effectiveProperty == AnimatableProperty.EXTRUSION_3D ->
             String.format(Locale.US, "%.2f%s", currentValue, effectiveProperty.unit)
         else -> String.format(Locale.US, "%.1f%s", currentValue, effectiveProperty.unit)
+    }
+
+    var showVelocityCurve by remember { mutableStateOf(false) }
+
+    val applyEasing: (Long, String, EasingType) -> Unit = { timeMs, kfId, easing ->
+        when {
+            isMoveMode -> onUpdateMoveEasing(timeMs, easing)
+            isPivotMode -> onUpdatePivotEasing(timeMs, easing)
+            else -> onUpdateEasing(effectiveProperty, kfId, easing)
+        }
     }
 
     Column(
@@ -197,10 +223,11 @@ fun KeyframeGraphEditor(
         // 1. Property Selector Chips (Pos X + Pos Y unified under "Move")
         val props = remember(clip.type) {
             if (clip.type == com.example.model.ClipType.MODEL_3D) {
-                AnimatableProperty.entries.filter { it != AnimatableProperty.POSITION_Y }
+                AnimatableProperty.entries.filter { it != AnimatableProperty.POSITION_Y && it != AnimatableProperty.PIVOT_Y }
             } else {
                 listOf(
                     AnimatableProperty.POSITION_X,
+                    AnimatableProperty.PIVOT_X,
                     AnimatableProperty.SCALE,
                     AnimatableProperty.ROTATION,
                     AnimatableProperty.OPACITY
@@ -212,14 +239,27 @@ fun KeyframeGraphEditor(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             items(props) { prop ->
-                val isSelected = if (prop == AnimatableProperty.POSITION_X) isMoveMode else prop == effectiveProperty
-                val hasKeyframes = if (prop == AnimatableProperty.POSITION_X) {
-                    clip.keyframeTracks[AnimatableProperty.POSITION_X]?.keyframes?.isNotEmpty() == true ||
-                        clip.keyframeTracks[AnimatableProperty.POSITION_Y]?.keyframes?.isNotEmpty() == true
-                } else {
-                    clip.keyframeTracks[prop]?.keyframes?.isNotEmpty() == true
+                val isSelected = when (prop) {
+                    AnimatableProperty.POSITION_X -> isMoveMode
+                    AnimatableProperty.PIVOT_X -> isPivotMode
+                    else -> prop == effectiveProperty
                 }
-                val chipLabel = if (prop == AnimatableProperty.POSITION_X) "Move" else prop.displayName
+                val hasKeyframes = when (prop) {
+                    AnimatableProperty.POSITION_X -> {
+                        clip.keyframeTracks[AnimatableProperty.POSITION_X]?.keyframes?.isNotEmpty() == true ||
+                            clip.keyframeTracks[AnimatableProperty.POSITION_Y]?.keyframes?.isNotEmpty() == true
+                    }
+                    AnimatableProperty.PIVOT_X -> {
+                        clip.keyframeTracks[AnimatableProperty.PIVOT_X]?.keyframes?.isNotEmpty() == true ||
+                            clip.keyframeTracks[AnimatableProperty.PIVOT_Y]?.keyframes?.isNotEmpty() == true
+                    }
+                    else -> clip.keyframeTracks[prop]?.keyframes?.isNotEmpty() == true
+                }
+                val chipLabel = when (prop) {
+                    AnimatableProperty.POSITION_X -> "Move"
+                    AnimatableProperty.PIVOT_X -> "Pivot"
+                    else -> prop.displayName
+                }
 
                 Box(
                     modifier = Modifier
@@ -232,7 +272,13 @@ fun KeyframeGraphEditor(
                         )
                         .clickable { onSelectProperty(prop) }
                         .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .testTag(if (prop == AnimatableProperty.POSITION_X) "kf_prop_move" else "kf_prop_${prop.name.lowercase()}")
+                        .testTag(
+                            when (prop) {
+                                AnimatableProperty.POSITION_X -> "kf_prop_move"
+                                AnimatableProperty.PIVOT_X -> "kf_prop_pivot"
+                                else -> "kf_prop_${prop.name.lowercase()}"
+                            }
+                        )
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -315,7 +361,11 @@ fun KeyframeGraphEditor(
                     border = BorderStroke(1.dp, if (hasKeyframeAtPlayhead) Color.White else KeyframeViolet),
                     modifier = Modifier
                         .clickable {
-                            if (isMoveMode) onToggleMoveKeyframe() else onToggleKeyframe()
+                            when {
+                                isMoveMode -> onToggleMoveKeyframe()
+                                isPivotMode -> onTogglePivotKeyframe()
+                                else -> onToggleKeyframe()
+                            }
                         }
                         .testTag("graph_toggle_keyframe_button")
                 ) {
@@ -359,10 +409,10 @@ fun KeyframeGraphEditor(
                 IconButton(
                     onClick = {
                         if (removableKf != null) {
-                            if (isMoveMode) {
-                                onDeleteMoveKeyframeAtTime(clip.startTimeMs + removableKf.timeMs)
-                            } else {
-                                onDeleteKeyframe(effectiveProperty, removableKf.id)
+                            when {
+                                isMoveMode -> onDeleteMoveKeyframeAtTime(clip.startTimeMs + removableKf.timeMs)
+                                isPivotMode -> onDeletePivotKeyframeAtTime(clip.startTimeMs + removableKf.timeMs)
+                                else -> onDeleteKeyframe(effectiveProperty, removableKf.id)
                             }
                             selectedKeyframeId = null
                         }
@@ -382,7 +432,11 @@ fun KeyframeGraphEditor(
 
                 IconButton(
                     onClick = {
-                        if (isMoveMode) onClearMoveKeyframes() else onClearTrack(effectiveProperty)
+                        when {
+                            isMoveMode -> onClearMoveKeyframes()
+                            isPivotMode -> onClearPivotKeyframes()
+                            else -> onClearTrack(effectiveProperty)
+                        }
                         selectedKeyframeId = null
                     },
                     enabled = keyframes.isNotEmpty(),
@@ -400,8 +454,11 @@ fun KeyframeGraphEditor(
 
                 IconButton(
                     onClick = {
-                        if (isMoveMode) onUpdateMoveValues(0f, 0f)
-                        else onUpdateValue(effectiveProperty, effectiveProperty.defaultValue)
+                        when {
+                            isMoveMode -> onUpdateMoveValues(0f, 0f)
+                            isPivotMode -> onUpdatePivotValues(0f, 0f)
+                            else -> onUpdateValue(effectiveProperty, effectiveProperty.defaultValue)
+                        }
                     },
                     modifier = Modifier
                         .size(32.dp)
@@ -561,6 +618,47 @@ fun KeyframeGraphEditor(
                         .testTag("keyframe_move_y_slider")
                 )
             }
+        } else if (isPivotMode) {
+            Row(
+                modifier = Modifier.fillMaxWidth().height(30.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Pivot X", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Slider(
+                    value = currentValue.coerceIn(AnimatableProperty.PIVOT_X.minVal, AnimatableProperty.PIVOT_X.maxVal),
+                    onValueChange = { newX -> onUpdatePivotValues(newX, currentPosY) },
+                    valueRange = AnimatableProperty.PIVOT_X.minVal..AnimatableProperty.PIVOT_X.maxVal,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MotionCyan,
+                        activeTrackColor = MotionCyan,
+                        inactiveTrackColor = StudioBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("keyframe_pivot_x_slider")
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().height(30.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Pivot Y", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Slider(
+                    value = currentPosY.coerceIn(AnimatableProperty.PIVOT_Y.minVal, AnimatableProperty.PIVOT_Y.maxVal),
+                    onValueChange = { newY -> onUpdatePivotValues(currentValue, newY) },
+                    valueRange = AnimatableProperty.PIVOT_Y.minVal..AnimatableProperty.PIVOT_Y.maxVal,
+                    colors = SliderDefaults.colors(
+                        thumbColor = KeyframeViolet,
+                        activeTrackColor = KeyframeViolet,
+                        inactiveTrackColor = StudioBorder
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("keyframe_pivot_y_slider")
+                )
+            }
         } else {
             Slider(
                 value = currentValue.coerceIn(effectiveProperty.minVal, effectiveProperty.maxVal),
@@ -597,8 +695,7 @@ fun KeyframeGraphEditor(
                             useBreakpointMode = false
                             if (segmentKeyframe != null) {
                                 val nextEasing = EasingType.CubicBezier(p1x, p1y, p2x, p2y)
-                                if (isMoveMode) onUpdateMoveEasing(segmentKeyframe.timeMs, nextEasing)
-                                else onUpdateEasing(effectiveProperty, segmentKeyframe.id, nextEasing)
+                                applyEasing(segmentKeyframe.timeMs, segmentKeyframe.id, nextEasing)
                             }
                         }
                         .testTag("easing_mode_bezier")
@@ -624,8 +721,7 @@ fun KeyframeGraphEditor(
                                 val nextPts = breakpoints.ifEmpty { defaultBreakpoints() }
                                 breakpoints = nextPts
                                 val nextEasing = EasingType.MultiPoint(nextPts)
-                                if (isMoveMode) onUpdateMoveEasing(segmentKeyframe.timeMs, nextEasing)
-                                else onUpdateEasing(effectiveProperty, segmentKeyframe.id, nextEasing)
+                                applyEasing(segmentKeyframe.timeMs, segmentKeyframe.id, nextEasing)
                             }
                         }
                         .testTag("easing_mode_breakpoints")
@@ -633,6 +729,24 @@ fun KeyframeGraphEditor(
                     Text(
                         text = "Breakpoints (${breakpoints.size})",
                         color = if (useBreakpointMode) Color.White else Color.LightGray,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+
+                Surface(
+                    color = if (showVelocityCurve) PlayheadAmber.copy(alpha = 0.24f) else StudioSurfaceVariant,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, if (showVelocityCurve) PlayheadAmber else StudioBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showVelocityCurve = !showVelocityCurve }
+                        .testTag("easing_mode_velocity")
+                ) {
+                    Text(
+                        text = "Velocity",
+                        color = if (showVelocityCurve) PlayheadAmber else Color.LightGray,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -656,8 +770,7 @@ fun KeyframeGraphEditor(
                                     selectedBpIndex = updated.indexOfFirst { abs(it.x - newX) < 0.001f }.coerceAtLeast(0)
                                     if (segmentKeyframe != null) {
                                         val nextEasing = EasingType.MultiPoint(updated)
-                                        if (isMoveMode) onUpdateMoveEasing(segmentKeyframe.timeMs, nextEasing)
-                                        else onUpdateEasing(effectiveProperty, segmentKeyframe.id, nextEasing)
+                                        applyEasing(segmentKeyframe.timeMs, segmentKeyframe.id, nextEasing)
                                     }
                                 }
                             }
@@ -686,8 +799,7 @@ fun KeyframeGraphEditor(
                                     selectedBpIndex = (idx - 1).coerceAtLeast(0)
                                     if (segmentKeyframe != null) {
                                         val nextEasing = EasingType.MultiPoint(updated)
-                                        if (isMoveMode) onUpdateMoveEasing(segmentKeyframe.timeMs, nextEasing)
-                                        else onUpdateEasing(effectiveProperty, segmentKeyframe.id, nextEasing)
+                                        applyEasing(segmentKeyframe.timeMs, segmentKeyframe.id, nextEasing)
                                     }
                                 }
                             }
@@ -740,8 +852,7 @@ fun KeyframeGraphEditor(
                                         selectedBpIndex = updated.indexOfFirst { abs(it.x - tx) < 0.001f }.coerceAtLeast(0)
                                         if (segmentKeyframe != null) {
                                             val nextEasing = EasingType.MultiPoint(updated)
-                                            if (isMoveMode) onUpdateMoveEasing(segmentKeyframe.timeMs, nextEasing)
-                                            else onUpdateEasing(effectiveProperty, segmentKeyframe.id, nextEasing)
+                                            applyEasing(segmentKeyframe.timeMs, segmentKeyframe.id, nextEasing)
                                         }
                                     }
                                 }
@@ -789,8 +900,7 @@ fun KeyframeGraphEditor(
                                         selectedBpIndex = draggingBpIndex
                                         if (segmentKeyframe != null) {
                                             val nextEasing = EasingType.MultiPoint(sorted)
-                                            if (isMoveMode) onUpdateMoveEasing(segmentKeyframe.timeMs, nextEasing)
-                                            else onUpdateEasing(effectiveProperty, segmentKeyframe.id, nextEasing)
+                                            applyEasing(segmentKeyframe.timeMs, segmentKeyframe.id, nextEasing)
                                         }
                                     } else if (!useBreakpointMode) {
                                         val touchX = (change.position.x / w).coerceIn(0f, 1f)
@@ -804,8 +914,7 @@ fun KeyframeGraphEditor(
                                         }
                                         if (segmentKeyframe != null) {
                                             val nextEasing = EasingType.CubicBezier(p1x, p1y, p2x, p2y)
-                                            if (isMoveMode) onUpdateMoveEasing(segmentKeyframe.timeMs, nextEasing)
-                                            else onUpdateEasing(effectiveProperty, segmentKeyframe.id, nextEasing)
+                                            applyEasing(segmentKeyframe.timeMs, segmentKeyframe.id, nextEasing)
                                         }
                                     }
                                 }
@@ -825,7 +934,62 @@ fun KeyframeGraphEditor(
                     val p0 = Offset(0f, h)
                     val p3 = Offset(w, 0f)
 
-                    if (useBreakpointMode) {
+                    if (showVelocityCurve) {
+                        val activeEasing: EasingType = if (useBreakpointMode) {
+                            EasingType.MultiPoint(breakpoints)
+                        } else {
+                            EasingType.CubicBezier(p1x, p1y, p2x, p2y)
+                        }
+                        val profile = KeyframeEvaluator.evaluateVelocityProfile(activeEasing, steps = 56)
+                        val maxAbsVel = (profile.maxOfOrNull { abs(it) } ?: 1f).coerceAtLeast(2.0f)
+                        val baselineY = h * 0.85f
+                        val scaleY = h * 0.72f / maxAbsVel
+
+                        // 1.0x constant speed reference line
+                        val unitY = baselineY - 1.0f * scaleY
+                        drawLine(Color(0x44FFFFFF), Offset(0f, baselineY), Offset(w, baselineY), strokeWidth = 1.5f)
+                        drawLine(MotionCyan.copy(alpha = 0.35f), Offset(0f, unitY), Offset(w, unitY), strokeWidth = 1f)
+
+                        val velPath = Path()
+                        val fillPath = Path()
+                        profile.forEachIndexed { idx, v ->
+                            val sx = (idx.toFloat() / (profile.size - 1).coerceAtLeast(1)) * w
+                            val sy = (baselineY - v * scaleY).coerceIn(4f, h - 2f)
+                            if (idx == 0) {
+                                velPath.moveTo(sx, sy)
+                                fillPath.moveTo(sx, baselineY)
+                                fillPath.lineTo(sx, sy)
+                            } else {
+                                velPath.lineTo(sx, sy)
+                                fillPath.lineTo(sx, sy)
+                            }
+                            if (idx == profile.lastIndex) {
+                                fillPath.lineTo(sx, baselineY)
+                                fillPath.close()
+                            }
+                        }
+                        drawPath(fillPath, color = PlayheadAmber.copy(alpha = 0.18f))
+                        drawPath(velPath, color = PlayheadAmber, style = Stroke(width = 3.dp.toPx()))
+
+                        if (!useBreakpointMode) {
+                            // Keep interactive bezier handles visible so users can reshape the velocity curve
+                            val p1 = Offset(p1x * w, h - p1y * h)
+                            val p2 = Offset(p2x * w, h - p2y * h)
+                            drawLine(MotionCyan.copy(alpha = 0.5f), p0, p1, strokeWidth = 1.5.dp.toPx())
+                            drawLine(KeyframeViolet.copy(alpha = 0.5f), p3, p2, strokeWidth = 1.5.dp.toPx())
+                            drawCircle(Color.White, 6.5.dp.toPx(), p1)
+                            drawCircle(MotionCyan, 6.5.dp.toPx(), p1, style = Stroke(2.dp.toPx()))
+                            drawCircle(Color.White, 6.5.dp.toPx(), p2)
+                            drawCircle(KeyframeViolet, 6.5.dp.toPx(), p2, style = Stroke(2.dp.toPx()))
+                        } else {
+                            breakpoints.forEachIndexed { idx, bp ->
+                                val pt = Offset(bp.x * w, h - bp.y * h)
+                                val active = idx == selectedBpIndex
+                                drawCircle(if (active) PlayheadAmber else Color.White, 6.dp.toPx(), pt)
+                                drawCircle(KeyframeViolet, 6.dp.toPx(), pt, style = Stroke(2.dp.toPx()))
+                            }
+                        }
+                    } else if (useBreakpointMode) {
                         val samples = 64
                         val path = Path()
                         for (s in 0..samples) {
@@ -876,14 +1040,24 @@ fun KeyframeGraphEditor(
                     drawCircle(Color.LightGray, 4.dp.toPx(), p3)
                 }
 
+                val peakVelText = remember(showVelocityCurve, useBreakpointMode, p1x, p1y, p2x, p2y, breakpoints) {
+                    if (!showVelocityCurve) ""
+                    else {
+                        val activeEasing: EasingType = if (useBreakpointMode) EasingType.MultiPoint(breakpoints) else EasingType.CubicBezier(p1x, p1y, p2x, p2y)
+                        val peak = KeyframeEvaluator.evaluateVelocityProfile(activeEasing).maxOrNull() ?: 1f
+                        String.format(Locale.US, "Velocity Curve • Peak %.2fx (Drag handles to sculpt speed)", peak)
+                    }
+                }
+
                 Text(
                     text = when {
+                        showVelocityCurve -> peakVelText
                         keyframes.size < 2 -> "Scrub & tap + KF at 2 points to animate curve"
                         useBreakpointMode -> "Tap curve to add breakpoint • Drag dots to shape speed"
                         else -> String.format(Locale.US, "P1: (%.2f, %.2f)  P2: (%.2f, %.2f)", p1x, p1y, p2x, p2y)
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (keyframes.size < 2) PlayheadAmber.copy(alpha = 0.85f) else Color.Gray,
+                    color = if (showVelocityCurve) PlayheadAmber else if (keyframes.size < 2) PlayheadAmber.copy(alpha = 0.85f) else Color.Gray,
                     fontSize = 10.sp,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -912,8 +1086,7 @@ fun KeyframeGraphEditor(
                         p2y = preset.p2y
                         if (segmentKeyframe != null) {
                             val nextEasing = EasingType.CubicBezier(p1x, p1y, p2x, p2y)
-                            if (isMoveMode) onUpdateMoveEasing(segmentKeyframe.timeMs, nextEasing)
-                            else onUpdateEasing(effectiveProperty, segmentKeyframe.id, nextEasing)
+                            applyEasing(segmentKeyframe.timeMs, segmentKeyframe.id, nextEasing)
                         }
                     }
                 ) {

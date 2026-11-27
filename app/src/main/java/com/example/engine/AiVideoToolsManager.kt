@@ -1,5 +1,6 @@
 package com.example.engine
 
+import android.graphics.Bitmap
 import android.util.Log
 import com.example.model.ColorGradingSettings
 import com.example.model.ColorWheelValue
@@ -8,14 +9,15 @@ import com.example.model.LutPreset
 import com.example.model.MaskConfig
 import com.example.model.MaskShapeType
 import com.example.model.MaskVertex
-import com.example.model.TextConfig
 import com.example.model.VideoEffect
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -59,10 +61,35 @@ data class AiUpscaleProfile(
     val clarityNote: String
 )
 
-class AiVideoToolsManager {
+open class AiVideoToolsManager {
 
-    private val textModel by lazy {
-        Firebase.ai.generativeModel(modelName = "gemini-3.8-flash")
+    private val cutoutModel by lazy {
+        val vertexSchema = Schema.obj(
+            properties = mapOf(
+                "x" to Schema.double(description = "Normalized offset X from -220 to 220"),
+                "y" to Schema.double(description = "Normalized offset Y from -220 to 220")
+            )
+        )
+        val cutoutSchema = Schema.obj(
+            properties = mapOf(
+                "subject" to Schema.string(description = "Identified primary subject name"),
+                "confidence" to Schema.double(description = "Segmentation confidence 0.5 to 1.0"),
+                "featherPx" to Schema.double(description = "Mask edge feathering in px 2.0 to 30.0"),
+                "expansion" to Schema.double(description = "Mask expansion in px -20.0 to 30.0"),
+                "auraColorHex" to Schema.string(description = "ARGB hex string e.g. 0xFF00E5FF"),
+                "vertices" to Schema.array(
+                    items = vertexSchema,
+                    description = "5 to 8 polygon vertices outlining the subject"
+                )
+            )
+        )
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = cutoutSchema
+            }
+        )
     }
 
     private val colorGradeModel by lazy {
@@ -101,7 +128,7 @@ class AiVideoToolsManager {
                             "text" to Schema.string(description = "Short punchy caption (1-4 words)"),
                             "startMs" to Schema.integer(description = "Start offset in ms"),
                             "durationMs" to Schema.integer(description = "Duration in ms"),
-                            "isEmphasis" to Schema.boolean(description = "Whether to emphasize with neon accent")
+                            "isEmphasis" to Schema.boolean(description = "Whether to emphasize with accent color")
                         )
                     )
                 )
@@ -117,82 +144,98 @@ class AiVideoToolsManager {
         )
     }
 
+    private val depthModel by lazy {
+        val depthSchema = Schema.obj(
+            properties = mapOf(
+                "depthFocusScale" to Schema.double(description = "Focus mask scale 0.40 to 0.95"),
+                "featherPx" to Schema.double(description = "Bokeh edge feather px 8.0 to 45.0"),
+                "parallaxScale" to Schema.double(description = "Parallax zoom multiplier 1.02 to 1.18"),
+                "hazeIntensity" to Schema.double(description = "Atmospheric glow intensity 0.15 to 0.85"),
+                "summary" to Schema.string(description = "Concise depth separation summary")
+            )
+        )
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = depthSchema
+            }
+        )
+    }
+
+    private val upscaleModel by lazy {
+        val upscaleSchema = Schema.obj(
+            properties = mapOf(
+                "contrastBoost" to Schema.double(description = "Micro-contrast multiplier 1.0 to 1.35"),
+                "saturationBoost" to Schema.double(description = "Vibrance/saturation multiplier 1.0 to 1.25"),
+                "clarityNote" to Schema.string(description = "Concise detail enhancement summary")
+            )
+        )
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = upscaleSchema
+            }
+        )
+    }
+
     /**
      * AI Background Removal & Subject Segmentation:
-     * Analyzes video scene semantics and generates an AI polygon mask with soft edge feathering.
+     * Analyzes video scene semantics (and optional video/image frame bitmap) via Gemini API
+     * and generates an AI polygon mask with soft edge feathering.
      */
-    suspend fun removeBackgroundAndGenerateMask(
+    open suspend fun removeBackgroundAndGenerateMask(
         clipTitle: String,
         targetSubject: String,
-        cutoutMode: String
+        cutoutMode: String,
+        frameBitmap: Bitmap? = null
     ): AiCutoutResult = withContext(Dispatchers.IO) {
         val prompt = """
             You are an advanced mobile video compositor AI for video subject isolation and background removal.
             Video Clip: "$clipTitle"
             Target Subject: "$targetSubject"
             Cutout Mode: "$cutoutMode"
-
-            Analyze the primary subject in this video composition.
-            Return a JSON object with:
-            {
-              "subject": "Identified Subject Name",
-              "confidence": 0.95,
-              "featherPx": 12.0,
-              "expansion": 5.0,
-              "auraColorHex": "0xFF00E5FF",
-              "vertices": [
-                {"x": -110, "y": -140},
-                {"x": 110, "y": -140},
-                {"x": 140, "y": 120},
-                {"x": 0, "y": 180},
-                {"x": -140, "y": 120}
-              ]
-            }
+            ${if (frameBitmap != null) "Analyze the attached frame image and outline the main foreground subject." else "Analyze the primary subject implied by this clip and outline it."}
         """.trimIndent()
 
         try {
-            val response = withTimeout(45_000L) {
-                textModel.generateContent(prompt)
+            val response = withTimeout(60_000L) {
+                cutoutModel.generateContent(
+                    content {
+                        if (frameBitmap != null) image(frameBitmap)
+                        text(prompt)
+                    }
+                )
             }
-            val text = response.text ?: "{}"
-            val cleaned = text.trim().removeSurrounding("```json", "```").trim()
-            val json = JSONObject(cleaned)
+            val jsonString = response.text
+                ?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Gemini returned an empty response for subject cutout.")
+            val json = JSONObject(jsonString)
 
-            val subject = json.optString("subject", targetSubject)
-            val conf = json.optDouble("confidence", 0.92).toFloat()
-            val feather = json.optDouble("featherPx", 10.0).toFloat()
-            val expansion = json.optDouble("expansion", 0.0).toFloat()
+            val subject = json.optString("subject", targetSubject).ifBlank { targetSubject }
+            val conf = json.optDouble("confidence", 0.92).toFloat().coerceIn(0.4f, 1.0f)
+            val feather = json.optDouble("featherPx", 10.0).toFloat().coerceIn(0f, 40f)
+            val expansion = json.optDouble("expansion", 0.0).toFloat().coerceIn(-30f, 40f)
 
             val auraHexStr = json.optString("auraColorHex", "0xFF00E5FF")
-            val auraColorHex = try {
-                java.lang.Long.decode(auraHexStr)
-            } catch (e: Exception) {
-                0xFF00E5FF
-            }
+            val auraColorHex = runCatching { java.lang.Long.decode(auraHexStr) }.getOrDefault(0xFF00E5FFL)
 
             val vertices = mutableListOf<MaskVertex>()
             val verticesArr = json.optJSONArray("vertices")
-            if (verticesArr != null && verticesArr.length() > 0) {
+            if (verticesArr != null) {
                 for (i in 0 until verticesArr.length()) {
-                    val vObj = verticesArr.getJSONObject(i)
+                    val vObj = verticesArr.optJSONObject(i) ?: continue
                     vertices.add(
                         MaskVertex(
-                            x = vObj.optDouble("x", 0.0).toFloat(),
-                            y = vObj.optDouble("y", 0.0).toFloat()
+                            x = vObj.optDouble("x", 0.0).toFloat().coerceIn(-240f, 240f),
+                            y = vObj.optDouble("y", 0.0).toFloat().coerceIn(-240f, 240f)
                         )
                     )
                 }
-            } else {
-                // Default organic subject silhouette
-                vertices.addAll(
-                    listOf(
-                        MaskVertex(x = -110f, y = -140f),
-                        MaskVertex(x = 110f, y = -140f),
-                        MaskVertex(x = 140f, y = 120f),
-                        MaskVertex(x = 0f, y = 170f),
-                        MaskVertex(x = -140f, y = 120f)
-                    )
-                )
+            }
+            if (vertices.size < 3) {
+                throw IllegalStateException("Gemini returned insufficient polygon vertices (${vertices.size}).")
             }
 
             val generatedMask = MaskConfig(
@@ -211,47 +254,46 @@ class AiVideoToolsManager {
                 auraColorHex = auraColorHex,
                 confidence = conf
             )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini AI cutout timed out", e)
+            throw IllegalStateException("Gemini AI cutout timed out after 60s. Please retry.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "AI Background removal fallback", e)
-            // Intelligent fallback
-            val fallbackMask = MaskConfig(
-                name = "AI Cutout ($targetSubject)",
-                shapeType = MaskShapeType.FREEFORM_POLYGON,
-                featherPx = 12f,
-                vertices = listOf(
-                    MaskVertex(x = -110f, y = -130f),
-                    MaskVertex(x = 110f, y = -130f),
-                    MaskVertex(x = 130f, y = 110f),
-                    MaskVertex(x = 0f, y = 160f),
-                    MaskVertex(x = -130f, y = 110f)
-                )
-            )
-            AiCutoutResult(
-                mask = fallbackMask,
-                subjectLabel = targetSubject,
-                auraColorHex = 0xFF00E5FF,
-                confidence = 0.88f
-            )
+            Log.e(TAG, "Gemini AI background removal failed", e)
+            throw e
         }
     }
 
     /**
      * AI Colorist & Look Matcher:
-     * Generates professional 3-Way color wheels, contrast, temperature, and LUT curves using Gemini AI.
+     * Generates 3-Way color wheels, contrast, temperature, and LUT curves using Gemini AI.
      */
-    suspend fun generateAiColorGrade(
+    open suspend fun generateAiColorGrade(
         clipTitle: String,
-        desiredMood: String
+        desiredMood: String,
+        frameBitmap: Bitmap? = null
     ): ColorGradingSettings = withContext(Dispatchers.IO) {
-        val prompt = "You are a professional Hollywood colorist. Create an advanced color grade for the clip '$clipTitle' achieving the aesthetic look: '$desiredMood'."
+        val prompt = buildString {
+            append("You are a professional Hollywood colorist. ")
+            append("Create an advanced color grade for the clip '$clipTitle' achieving the aesthetic look: '$desiredMood'.")
+            if (frameBitmap != null) {
+                append(" Calibrate exposure, temperature, and color wheels based on the attached reference frame.")
+            }
+        }
 
         try {
-            val response = withTimeout(45_000L) {
-                colorGradeModel.generateContent(prompt)
+            val response = withTimeout(60_000L) {
+                colorGradeModel.generateContent(
+                    content {
+                        if (frameBitmap != null) image(frameBitmap)
+                        text(prompt)
+                    }
+                )
             }
-            val jsonString = response.text ?: throw IllegalStateException("Empty AI response")
+            val jsonString = response.text
+                ?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Gemini returned an empty response for color grading.")
             val json = JSONObject(jsonString)
 
             val exp = json.optDouble("exposure", 0.0).toFloat().coerceIn(-1.5f, 1.5f)
@@ -267,7 +309,7 @@ class AiVideoToolsManager {
             val gainSat = json.optDouble("gainSat", 0.0).toFloat().coerceIn(0f, 0.8f)
 
             val lutName = json.optString("recommendedLut", "TEAL_AND_ORANGE").uppercase()
-            val matchedLut = LutPreset.values().find { it.name == lutName } ?: LutPreset.TEAL_AND_ORANGE
+            val matchedLut = LutPreset.entries.find { it.name == lutName } ?: LutPreset.TEAL_AND_ORANGE
 
             ColorGradingSettings(
                 exposure = exp,
@@ -281,37 +323,45 @@ class AiVideoToolsManager {
                 lutPreset = matchedLut,
                 lutIntensity = 0.9f
             )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini AI color grading timed out", e)
+            throw IllegalStateException("Gemini AI color grading timed out after 60s. Please retry.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "AI Color grading failed or timed out", e)
-            // Fallback cinematic grade
-            ColorGradingSettings(
-                exposure = 0.2f,
-                contrast = 1.25f,
-                temperature = 15f,
-                saturation = 1.2f,
-                lutPreset = LutPreset.TEAL_AND_ORANGE,
-                lutIntensity = 0.85f
-            )
+            Log.e(TAG, "Gemini AI color grading failed", e)
+            throw e
         }
     }
 
     /**
      * AI Kinetic Captions & Viral Subtitle Generator:
-     * Generates timed viral-style text phrases with emphasis highlights.
+     * Generates timed text phrases with emphasis highlights via Gemini AI.
      */
-    suspend fun generateKineticCaptions(
+    open suspend fun generateKineticCaptions(
         sceneDescription: String,
-        styleTheme: String
+        styleTheme: String,
+        frameBitmap: Bitmap? = null
     ): List<AiCaptionItem> = withContext(Dispatchers.IO) {
-        val prompt = "Generate viral mobile video captions (1-4 words each) timed for a 10-second clip about: '$sceneDescription', in the style: '$styleTheme'."
+        val prompt = buildString {
+            append("Generate punchy mobile video captions (1-4 words each) timed for a clip about: '$sceneDescription', in the style: '$styleTheme'.")
+            if (frameBitmap != null) {
+                append(" Reference the visual scene in the attached frame.")
+            }
+        }
 
         try {
-            val response = withTimeout(45_000L) {
-                captionModel.generateContent(prompt)
+            val response = withTimeout(60_000L) {
+                captionModel.generateContent(
+                    content {
+                        if (frameBitmap != null) image(frameBitmap)
+                        text(prompt)
+                    }
+                )
             }
-            val jsonString = response.text ?: throw IllegalStateException("Empty text response")
+            val jsonString = response.text
+                ?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Gemini returned an empty response for captions.")
             val json = JSONObject(jsonString)
             val captionsArr = json.getJSONArray("captions")
             val result = mutableListOf<AiCaptionItem>()
@@ -319,8 +369,9 @@ class AiVideoToolsManager {
             for (i in 0 until captionsArr.length()) {
                 val item = captionsArr.getJSONObject(i)
                 val text = item.getString("text")
-                val start = item.optLong("startMs", i * 1500L)
-                val dur = item.optLong("durationMs", 1200L)
+                if (text.isBlank()) continue
+                val start = item.optLong("startMs", i * 1500L).coerceAtLeast(0L)
+                val dur = item.optLong("durationMs", 1200L).coerceAtLeast(350L)
                 val isEmp = item.optBoolean("isEmphasis", i % 2 == 0)
 
                 val color = if (isEmp) 0xFF00E5FF else 0xFFFFFFFF
@@ -334,17 +385,18 @@ class AiVideoToolsManager {
                     )
                 )
             }
+            if (result.isEmpty()) {
+                throw IllegalStateException("Gemini generated zero caption items.")
+            }
             result
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini AI caption generation timed out", e)
+            throw IllegalStateException("Gemini AI caption generation timed out after 60s. Please retry.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "AI Caption generation failed", e)
-            listOf(
-                AiCaptionItem("NEXT LEVEL", 500L, 1400L, 0xFF00E5FF, true),
-                AiCaptionItem("CINEMATIC FLOW", 2200L, 1500L, 0xFFFFFFFF, false),
-                AiCaptionItem("SPEED RAMP", 4000L, 1200L, 0xFFFFB020, true),
-                AiCaptionItem("MOTION CUT", 5600L, 2000L, 0xFFA855F7, true)
-            )
+            Log.e(TAG, "Gemini AI caption generation failed", e)
+            throw e
         }
     }
 
@@ -352,36 +404,38 @@ class AiVideoToolsManager {
      * Cloud Depth Map & 3D Parallax Synthesis:
      * Uses Gemini AI to estimate foreground/background depth planes and generate a soft oval depth mask + bokeh diffusion pass.
      */
-    suspend fun generateCloudDepthPass(
+    open suspend fun generateCloudDepthPass(
         clipTitle: String,
-        focusSubject: String = "Foreground Subject"
+        focusSubject: String = "Foreground Subject",
+        frameBitmap: Bitmap? = null
     ): AiDepthCloudResult = withContext(Dispatchers.IO) {
         val prompt = """
             You are a cloud computer-vision depth estimation engine for mobile video editing.
             Clip: "$clipTitle"
             Focus Plane: "$focusSubject"
-            Return a JSON object with:
-            {
-              "depthFocusScale": 0.72,
-              "featherPx": 26.0,
-              "parallaxScale": 1.06,
-              "hazeIntensity": 0.42,
-              "summary": "2-plane foreground subject separation with atmospheric bokeh"
-            }
+            ${if (frameBitmap != null) "Estimate foreground/background depth separation from the attached frame." else "Estimate optimal foreground/background depth separation parameters."}
         """.trimIndent()
 
         try {
-            val response = withTimeout(35_000L) {
-                textModel.generateContent(prompt)
+            val response = withTimeout(60_000L) {
+                depthModel.generateContent(
+                    content {
+                        if (frameBitmap != null) image(frameBitmap)
+                        text(prompt)
+                    }
+                )
             }
-            val cleaned = (response.text ?: "{}").trim().removeSurrounding("```json", "```").trim()
-            val json = JSONObject(cleaned)
+            val jsonString = response.text
+                ?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Gemini returned an empty response for depth pass.")
+            val json = JSONObject(jsonString)
 
             val focusScale = json.optDouble("depthFocusScale", 0.72).toFloat().coerceIn(0.4f, 0.95f)
             val feather = json.optDouble("featherPx", 26.0).toFloat().coerceIn(8f, 45f)
             val parallax = json.optDouble("parallaxScale", 1.06).toFloat().coerceIn(1.02f, 1.18f)
             val haze = json.optDouble("hazeIntensity", 0.42).toFloat().coerceIn(0.15f, 0.85f)
             val summary = json.optString("summary", "Cloud Depth Map applied (2-plane parallax & bokeh)")
+                .ifBlank { "Cloud Depth Map applied (2-plane parallax & bokeh)" }
 
             AiDepthCloudResult(
                 depthMask = MaskConfig(
@@ -402,71 +456,60 @@ class AiVideoToolsManager {
                 parallaxScale = parallax,
                 summary = summary
             )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini cloud depth estimation timed out", e)
+            throw IllegalStateException("Gemini depth estimation timed out after 60s. Please retry.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Cloud depth estimation fallback", e)
-            AiDepthCloudResult(
-                depthMask = MaskConfig(
-                    name = "Cloud Depth Focus",
-                    shapeType = MaskShapeType.ELLIPSE,
-                    isEnabled = true,
-                    featherPx = 26f,
-                    scaleX = 0.75f,
-                    scaleY = 0.75f
-                ),
-                depthEffect = VideoEffect(
-                    type = EffectType.GLOW,
-                    isEnabled = true,
-                    intensity = 0.42f,
-                    speed = 0.8f
-                ),
-                parallaxScale = 1.06f,
-                summary = "Cloud Depth Map applied (Foreground Parallax)"
-            )
+            Log.e(TAG, "Gemini cloud depth estimation failed", e)
+            throw e
         }
     }
 
     /**
      * AI Super-Resolution Detail Enhancement:
-     * Computes micro-contrast and vibrance tuning paired with timeline output resolution upscale.
+     * Computes micro-contrast and vibrance tuning paired with timeline output resolution upscale via Gemini AI.
      */
-    suspend fun generateHdUpscaleProfile(
+    open suspend fun generateHdUpscaleProfile(
         clipTitle: String,
-        targetResolutionLabel: String
+        targetResolutionLabel: String,
+        frameBitmap: Bitmap? = null
     ): AiUpscaleProfile = withContext(Dispatchers.IO) {
         val prompt = """
             You are an AI video super-resolution & remastering engine.
             Clip: "$clipTitle"
             Target Output: "$targetResolutionLabel"
-            Return JSON:
-            {
-              "contrastBoost": 1.12,
-              "saturationBoost": 1.08,
-              "clarityNote": "AI detail reconstruction & micro-contrast tuned for $targetResolutionLabel"
-            }
+            ${if (frameBitmap != null) "Inspect the attached frame sharpness and color dynamic range to recommend micro-contrast and vibrance boost values." else "Recommend micro-contrast and vibrance boost values calibrated for the target output."}
         """.trimIndent()
 
         try {
-            val response = withTimeout(30_000L) {
-                textModel.generateContent(prompt)
+            val response = withTimeout(60_000L) {
+                upscaleModel.generateContent(
+                    content {
+                        if (frameBitmap != null) image(frameBitmap)
+                        text(prompt)
+                    }
+                )
             }
-            val cleaned = (response.text ?: "{}").trim().removeSurrounding("```json", "```").trim()
-            val json = JSONObject(cleaned)
+            val jsonString = response.text
+                ?.takeIf { it.isNotBlank() }
+                ?: throw IllegalStateException("Gemini returned an empty response for HD upscale.")
+            val json = JSONObject(jsonString)
             AiUpscaleProfile(
                 contrastBoost = json.optDouble("contrastBoost", 1.12).toFloat().coerceIn(1.0f, 1.35f),
                 saturationBoost = json.optDouble("saturationBoost", 1.08).toFloat().coerceIn(1.0f, 1.25f),
                 clarityNote = json.optString("clarityNote", "Remastered in $targetResolutionLabel")
+                    .ifBlank { "Remastered in $targetResolutionLabel" }
             )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Gemini AI HD upscale profile timed out", e)
+            throw IllegalStateException("Gemini HD upscale timed out after 60s. Please retry.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "AI HD upscale profile fallback", e)
-            AiUpscaleProfile(
-                contrastBoost = 1.12f,
-                saturationBoost = 1.08f,
-                clarityNote = "AI detail enhancement calibrated for $targetResolutionLabel"
-            )
+            Log.e(TAG, "Gemini AI HD upscale profile failed", e)
+            throw e
         }
     }
 }

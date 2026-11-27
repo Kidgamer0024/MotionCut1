@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,12 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -56,14 +51,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.StudioDivider
+import com.example.ui.theme.studioPalette
 
-private val DockBackground = Color(0xFF0E121B)
-private val DockIconSlate = Color(0xFF9AA6B8)
-private val DockAddGreen = Color(0xFF10E878)
-
-enum class EditorDockOption(val tag: String) {
+enum class EditorDockOption(val tag: String, val clipSelectedOnly: Boolean = false) {
+    // Default dock (when no clip is selected)
     ADD("add"),
     LINK("link"),
     LAYOUT("layout"),
@@ -71,29 +62,61 @@ enum class EditorDockOption(val tag: String) {
     SPLIT_PARTS("split_parts"),
     UPSCALE("upscale"),
     COLORIZE("colorize"),
-    DEPTH_CLOUD("depth_cloud")
+    DEPTH_CLOUD("depth_cloud"),
+    EDIT("edit"),
+    EFFECTS("effects"),
+    CAPTIONS("captions"),
+    FILTERS("filters"),
+    ADJUST("adjust"),
+
+    // Clip-selected dock (when a clip is selected on the timeline)
+    CLIP_SPLIT("clip_split", clipSelectedOnly = true),
+    CLIP_VOLUME("clip_volume", clipSelectedOnly = true),
+    CLIP_ANIMATIONS("clip_animations", clipSelectedOnly = true),
+    CLIP_EFFECTS("clip_effects", clipSelectedOnly = true),
+    CLIP_DELETE("clip_delete", clipSelectedOnly = true),
+    CLIP_SPEED("clip_speed", clipSelectedOnly = true),
+    CLIP_BEATS("clip_beats", clipSelectedOnly = true),
+    CLIP_CROP("clip_crop", clipSelectedOnly = true),
+    CLIP_DUPLICATE("clip_duplicate", clipSelectedOnly = true),
+    CLIP_REPLACE("clip_replace", clipSelectedOnly = true),
+    CLIP_FREEZE("clip_freeze", clipSelectedOnly = true),
+    CLIP_REVERSE("clip_reverse", clipSelectedOnly = true),
+    CLIP_UNLINK("clip_unlink", clipSelectedOnly = true);
+
+    companion object {
+        fun forSelectionState(hasSelectedClip: Boolean): List<EditorDockOption> {
+            return entries.filter { it.clipSelectedOnly == hasSelectedClip }
+        }
+    }
 }
 
 @Composable
 fun EditorBottomBar(
+    hasSelectedClip: Boolean = false,
     isSelectedClipLinked: Boolean,
+    isSelectedClipReversed: Boolean = false,
     is4kUpscaled: Boolean,
     isAiProcessing: Boolean,
     onOptionClick: (EditorDockOption) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val options = EditorDockOption.values().toList()
+    val options = EditorDockOption.forSelectionState(hasSelectedClip)
+    val palette = studioPalette()
+    val dockBackground = palette.dockBg
+    val dockIconSlate = palette.dockForeground.copy(alpha = 0.78f)
+    val dockAccent = palette.accentPrimary
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        color = DockBackground
+        color = dockBackground
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
         ) {
-            HorizontalDivider(color = StudioDivider, thickness = 1.dp)
+            HorizontalDivider(color = palette.divider, thickness = 1.dp)
 
             LazyRow(
                 modifier = Modifier
@@ -113,7 +136,7 @@ fun EditorBottomBar(
                         }
                         EditorDockOption.LINK -> {
                             val linkTint by animateColorAsState(
-                                targetValue = if (isSelectedClipLinked) MotionCyan else DockIconSlate,
+                                targetValue = if (isSelectedClipLinked) dockAccent else dockIconSlate,
                                 label = "LinkTint"
                             )
                             StandardDockItem(
@@ -131,7 +154,7 @@ fun EditorBottomBar(
                             CustomGlyphDockItem(
                                 tag = option.tag,
                                 label = stringResource(R.string.dock_layout),
-                                tint = DockIconSlate,
+                                tint = dockIconSlate,
                                 onClick = { onOptionClick(option) }
                             ) { glyphColor ->
                                 LayoutMosaicGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
@@ -142,7 +165,7 @@ fun EditorBottomBar(
                                 tag = option.tag,
                                 label = stringResource(R.string.dock_remove_bg),
                                 icon = Icons.Default.AutoFixHigh,
-                                tint = DockIconSlate,
+                                tint = dockIconSlate,
                                 showBusySpinner = isAiProcessing,
                                 onClick = { onOptionClick(option) }
                             )
@@ -151,7 +174,7 @@ fun EditorBottomBar(
                             CustomGlyphDockItem(
                                 tag = option.tag,
                                 label = stringResource(R.string.dock_split_parts),
-                                tint = DockIconSlate,
+                                tint = dockIconSlate,
                                 onClick = { onOptionClick(option) }
                             ) { glyphColor ->
                                 SplitPartsGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
@@ -159,7 +182,7 @@ fun EditorBottomBar(
                         }
                         EditorDockOption.UPSCALE -> {
                             val upscaleTint by animateColorAsState(
-                                targetValue = if (is4kUpscaled) MotionCyan else DockIconSlate,
+                                targetValue = if (is4kUpscaled) dockAccent else dockIconSlate,
                                 label = "UpscaleTint"
                             )
                             StandardDockItem(
@@ -176,7 +199,7 @@ fun EditorBottomBar(
                                 tag = option.tag,
                                 label = stringResource(R.string.dock_colorize),
                                 icon = Icons.Default.Palette,
-                                tint = DockIconSlate,
+                                tint = dockIconSlate,
                                 onClick = { onOptionClick(option) }
                             )
                         }
@@ -184,10 +207,195 @@ fun EditorBottomBar(
                             CustomGlyphDockItem(
                                 tag = option.tag,
                                 label = stringResource(R.string.dock_depth_cloud),
-                                tint = if (isAiProcessing) MotionCyan else DockIconSlate,
+                                tint = if (isAiProcessing) dockAccent else dockIconSlate,
                                 onClick = { onOptionClick(option) }
                             ) { glyphColor ->
                                 DepthMountainsGlyph(color = glyphColor, modifier = Modifier.size(24.dp))
+                            }
+                        }
+                        EditorDockOption.EDIT -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_edit),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                EditScissorsGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.EFFECTS -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_effects),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                EffectsStarWandGlyph(color = glyphColor, modifier = Modifier.size(23.dp))
+                            }
+                        }
+                        EditorDockOption.CAPTIONS -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_captions),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                CaptionsBoxGlyph(color = glyphColor, modifier = Modifier.size(23.dp))
+                            }
+                        }
+                        EditorDockOption.FILTERS -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_filters),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                FiltersVennGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.ADJUST -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_adjust),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                AdjustSlidersGlyph(color = glyphColor, modifier = Modifier.size(23.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_SPLIT -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_split),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipSplitGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_VOLUME -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_volume),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipVolumeGlyph(color = glyphColor, modifier = Modifier.size(23.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_ANIMATIONS -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_animations),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipAnimationsGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_EFFECTS -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_effects),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                EffectsStarWandGlyph(color = glyphColor, modifier = Modifier.size(23.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_DELETE -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_delete),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipDeleteGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_SPEED -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_speed),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipSpeedGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_BEATS -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_beats),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipBeatsGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_CROP -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_crop),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipCropGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_DUPLICATE -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_duplicate),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipDuplicateGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_REPLACE -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_replace),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipReplaceGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_FREEZE -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_freeze),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipFreezeGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_REVERSE -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_reverse),
+                                tint = dockIconSlate,
+                                isActive = isSelectedClipReversed,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipReverseGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_UNLINK -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_unlink),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipUnlinkGlyph(
+                                    color = glyphColor,
+                                    backgroundColor = dockBackground,
+                                    modifier = Modifier.size(23.dp)
+                                )
                             }
                         }
                     }
@@ -202,6 +410,7 @@ private fun AddDockItem(
     label: String,
     onClick: () -> Unit
 ) {
+    val palette = studioPalette()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -222,7 +431,7 @@ private fun AddDockItem(
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                DockAddGreen.copy(alpha = 0.42f),
+                                palette.accentPrimary.copy(alpha = 0.28f),
                                 Color.Transparent
                             )
                         ),
@@ -230,12 +439,12 @@ private fun AddDockItem(
                     )
                 }
                 .clip(RoundedCornerShape(12.dp))
-                .background(DockAddGreen)
+                .background(palette.accentPrimary)
         ) {
             Icon(
                 imageVector = Icons.Default.Add,
                 contentDescription = null,
-                tint = Color(0xFF06150D),
+                tint = palette.onAccentPrimary,
                 modifier = Modifier.size(24.dp)
             )
         }
@@ -243,7 +452,7 @@ private fun AddDockItem(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = DockAddGreen,
+            color = palette.accentPrimary,
             fontWeight = FontWeight.SemiBold,
             fontSize = 11.sp,
             maxLines = 1
@@ -261,6 +470,7 @@ private fun StandardDockItem(
     showBusySpinner: Boolean = false,
     onClick: () -> Unit
 ) {
+    val palette = studioPalette()
     CustomGlyphDockItem(
         tag = tag,
         label = label,
@@ -272,7 +482,7 @@ private fun StandardDockItem(
             CircularProgressIndicator(
                 modifier = Modifier.size(20.dp),
                 strokeWidth = 2.dp,
-                color = MotionCyan
+                color = palette.accentPrimary
             )
         } else {
             Icon(
@@ -294,7 +504,9 @@ private fun CustomGlyphDockItem(
     onClick: () -> Unit,
     glyph: @Composable (Color) -> Unit
 ) {
-    val labelColor = if (isActive) MotionCyan else DockIconSlate
+    val palette = studioPalette()
+    val labelColor = if (isActive) palette.accentPrimary else palette.dockForeground.copy(alpha = 0.78f)
+    val effectiveTint = if (isActive) palette.accentPrimary else tint
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -308,15 +520,15 @@ private fun CustomGlyphDockItem(
             .testTag("bottom_bar_$tag")
     ) {
         Surface(
-            color = if (isActive) MotionCyan.copy(alpha = 0.14f) else Color.Transparent,
+            color = if (isActive) palette.accentPrimary.copy(alpha = 0.14f) else Color.Transparent,
             shape = RoundedCornerShape(10.dp),
-            border = if (isActive) BorderStroke(1.dp, MotionCyan.copy(alpha = 0.45f)) else null
+            border = if (isActive) BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.45f)) else null
         ) {
             Box(
                 modifier = Modifier.size(34.dp),
                 contentAlignment = Alignment.Center
             ) {
-                glyph(tint)
+                glyph(effectiveTint)
             }
         }
         Spacer(modifier = Modifier.height(4.dp))
@@ -329,118 +541,5 @@ private fun CustomGlyphDockItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-@Composable
-private fun LayoutMosaicGlyph(
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val gap = w * 0.10f
-        val leftW = (w - gap) * 0.48f
-        val rightX = leftW + gap
-        val rightW = w - rightX
-        val r = CornerRadius(w * 0.08f, w * 0.08f)
-
-        // Left column: taller top block, shorter bottom block
-        val leftTopH = h * 0.56f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset.Zero,
-            size = Size(leftW, leftTopH),
-            cornerRadius = r
-        )
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(0f, leftTopH + gap),
-            size = Size(leftW, h - leftTopH - gap),
-            cornerRadius = r
-        )
-
-        // Right column: shorter top block, taller bottom block
-        val rightTopH = h * 0.34f
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(rightX, 0f),
-            size = Size(rightW, rightTopH),
-            cornerRadius = r
-        )
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(rightX, rightTopH + gap),
-            size = Size(rightW, h - rightTopH - gap),
-            cornerRadius = r
-        )
-    }
-}
-
-@Composable
-private fun SplitPartsGlyph(
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val gap = w * 0.09f
-        val halfW = (w - gap) / 2f
-        val halfH = (h - gap) / 2f
-        val r = CornerRadius(w * 0.14f, w * 0.14f)
-
-        // Left full pane
-        drawRoundRect(
-            color = color,
-            topLeft = Offset.Zero,
-            size = Size(halfW, h),
-            cornerRadius = r
-        )
-        // Top right pane
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(halfW + gap, 0f),
-            size = Size(halfW, halfH),
-            cornerRadius = r
-        )
-        // Bottom right pane
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(halfW + gap, halfH + gap),
-            size = Size(halfW, halfH),
-            cornerRadius = r
-        )
-    }
-}
-
-@Composable
-private fun DepthMountainsGlyph(
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val baseLine = h * 0.86f
-
-        // Left foreground peak
-        val leftPeak = Path().apply {
-            moveTo(w * 0.06f, baseLine)
-            lineTo(w * 0.34f, h * 0.38f)
-            lineTo(w * 0.62f, baseLine)
-            close()
-        }
-        drawPath(leftPeak, color = color)
-
-        // Right taller mountain peak overlapping
-        val rightPeak = Path().apply {
-            moveTo(w * 0.34f, baseLine)
-            lineTo(w * 0.64f, h * 0.16f)
-            lineTo(w * 0.94f, baseLine)
-            close()
-        }
-        drawPath(rightPeak, color = color.copy(alpha = 0.85f))
     }
 }

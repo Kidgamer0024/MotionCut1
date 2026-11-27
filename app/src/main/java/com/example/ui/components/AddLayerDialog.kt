@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ControlCamera
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Layers
@@ -60,6 +61,7 @@ import androidx.compose.material.icons.filled.PermMedia
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -110,14 +112,21 @@ import com.example.data.DeviceMediaItem
 import com.example.data.DeviceMediaScanner
 import com.example.engine.AudioSynthesizerEngine
 import com.example.model.AnimatableProperty
+import com.example.model.CameraConfig
+import com.example.model.CameraMotionPreset
 import com.example.model.ClipItem
 import com.example.model.ClipType
 import com.example.model.EasingType
+import com.example.model.EffectKernel
 import com.example.model.EffectType
 import com.example.model.Keyframe
 import com.example.model.KeyframeTrack
+import com.example.model.LightConfig
+import com.example.model.NullConfig
 import com.example.model.ShapeConfig
 import com.example.model.ShapeType
+import com.example.model.StickerConfig
+import com.example.model.StickerType
 import com.example.model.TextAnimationType
 import com.example.model.TextConfig
 import com.example.model.TextFontChoice
@@ -126,20 +135,22 @@ import com.example.model.VideoEffect
 import com.example.ui.theme.KeyframeViolet
 import com.example.ui.theme.MotionCyan
 import com.example.ui.theme.PlayheadAmber
+import com.example.ui.theme.studioPalette
 import kotlinx.coroutines.launch
 
-private val AddPanelBg = Color(0xFF0D1D1E)
-private val AddRailBg = Color(0xFF0A1718)
-private val AddCardTileBg = Color(0xFF19262C)
-private val AddDividerColor = Color(0xFF1B3032)
-private val AddEmerald = Color(0xFF10E878)
+private val AddPanelBg = Color(0xFF0A0A0A)
+private val AddRailBg = Color(0xFF121212)
+private val AddCardTileBg = Color(0xFF1C1C1C)
+private val AddDividerColor = Color(0xFF2B2B2B)
+private val AddEmerald = Color(0xFFFFFFFF)
 private val AddCoralRed = Color(0xFFFF4D3D)
-private val AddSlateText = Color(0xFFA0B0BA)
+private val AddSlateText = Color(0xFFB5B5B5)
 
-private enum class AddCategoryTab(val label: String, val icon: ImageVector) {
+enum class AddLayerTab(val label: String, val icon: ImageVector) {
     MEDIA("Media", Icons.Default.PermMedia),
     AUDIO("Audio", Icons.Default.MusicNote),
     SHAPE("Shape", Icons.Default.Category),
+    STICKERS("Stickers", Icons.Default.EmojiEmotions),
     ELEMENT("Element", Icons.Default.FilterVintage),
     TEMPLATES("Templates", Icons.Default.AutoAwesome)
 }
@@ -163,7 +174,11 @@ private data class MotionTemplatePreset(
     val categoryTag: String,
     val description: String,
     val isAdjustment: Boolean = false,
+    val isCamera: Boolean = false,
+    val isAnimatedBg: Boolean = false,
     val effectType: EffectType? = null,
+    val effectKernel: EffectKernel? = null,
+    val cameraPreset: CameraMotionPreset? = null,
     val textColor: Long = 0xFFFFFFFF,
     val glowStrokeColor: Long = 0xFF00E5FF
 )
@@ -173,16 +188,18 @@ fun AddLayerDialog(
     currentTimeMs: Long,
     onAddClip: (ClipItem) -> Unit,
     onDismiss: () -> Unit,
+    initialTab: AddLayerTab = AddLayerTab.MEDIA,
     audioSynthesizerEngine: AudioSynthesizerEngine? = null,
     isPlayingPreview: Boolean = false,
     currentPreviewTrackId: String? = null,
     onOpenFullMusicLibrary: () -> Unit = {},
-    onOpenVoiceRecorder: () -> Unit = {}
+    onOpenVoiceRecorder: () -> Unit = {},
+    onAutoCaptionAudio: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var activeTab by remember { mutableStateOf(AddCategoryTab.MEDIA) }
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var inlineTool by remember { mutableStateOf(InlineRightTool.NONE) }
     var mediaFilter by remember { mutableStateOf(MediaFilterMode.ALL) }
 
@@ -278,18 +295,19 @@ fun AddLayerDialog(
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
-                        // Top 5 Category Tabs (Media, Audio, Shape, Element, Templates)
+                        // Top Category Tabs (Media, Audio, Shape, Stickers, Element, Templates)
+                        val palette = studioPalette()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(AddRailBg)
-                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                                .background(palette.surface)
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AddCategoryTab.values().forEach { tab ->
+                            AddLayerTab.values().forEach { tab ->
                                 val isSel = inlineTool == InlineRightTool.NONE && activeTab == tab
-                                val tint = if (isSel) AddEmerald else AddSlateText
+                                val tint = if (isSel) palette.accentPrimary else palette.textMuted
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
@@ -308,13 +326,13 @@ fun AddLayerDialog(
                                         imageVector = tab.icon,
                                         contentDescription = tab.label,
                                         tint = tint,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(modifier = Modifier.height(3.dp))
                                     Text(
                                         text = tab.label,
                                         color = tint,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -353,7 +371,7 @@ fun AddLayerDialog(
                                 }
                                 InlineRightTool.NONE -> {
                                     when (activeTab) {
-                                        AddCategoryTab.MEDIA -> {
+                                        AddLayerTab.MEDIA -> {
                                             MediaCategoryContent(
                                                 mediaItems = deviceMedia,
                                                 audioItems = deviceAudio,
@@ -404,7 +422,7 @@ fun AddLayerDialog(
                                             )
                                         }
 
-                                        AddCategoryTab.AUDIO -> {
+                                        AddLayerTab.AUDIO -> {
                                             AudioCategoryContent(
                                                 audioItems = deviceAudio,
                                                 searchQuery = audioSearchQuery,
@@ -430,8 +448,13 @@ fun AddLayerDialog(
                                                 onBrowseDeviceAudio = {
                                                     audioPickerLauncher.launch(arrayOf("audio/*"))
                                                 },
-                                                onBrowseAudioFolder = {
+                                                 onBrowseAudioFolder = {
                                                     folderTreeLauncher.launch(null)
+                                                },
+                                                onAutoCaptionAudio = {
+                                                    audioSynthesizerEngine?.stop()
+                                                    onDismiss()
+                                                    onAutoCaptionAudio()
                                                 },
                                                 onImportAudio = { item ->
                                                     audioSynthesizerEngine?.stop()
@@ -451,7 +474,7 @@ fun AddLayerDialog(
                                             )
                                         }
 
-                                        AddCategoryTab.SHAPE -> {
+                                        AddLayerTab.SHAPE -> {
                                             ShapeCategoryContent(
                                                 onSelectShape = { shapeType ->
                                                     onAddClip(
@@ -473,7 +496,24 @@ fun AddLayerDialog(
                                             )
                                         }
 
-                                        AddCategoryTab.ELEMENT -> {
+                                        AddLayerTab.STICKERS -> {
+                                            StickersCategoryContent(
+                                                onSelectSticker = { stickerConfig ->
+                                                    onAddClip(
+                                                        ClipItem(
+                                                            title = "${stickerConfig.type.label} Sticker",
+                                                            type = ClipType.STICKER,
+                                                            startTimeMs = currentTimeMs,
+                                                            durationMs = 4500L,
+                                                            stickerConfig = stickerConfig
+                                                        )
+                                                    )
+                                                    onDismiss()
+                                                }
+                                            )
+                                        }
+
+                                        AddLayerTab.ELEMENT -> {
                                             ElementCategoryContent(
                                                 onSelectElement = { elementTitle, clip ->
                                                     onAddClip(clip.copy(title = elementTitle, startTimeMs = currentTimeMs))
@@ -482,7 +522,7 @@ fun AddLayerDialog(
                                             )
                                         }
 
-                                        AddCategoryTab.TEMPLATES -> {
+                                        AddLayerTab.TEMPLATES -> {
                                             TemplatesCategoryContent(
                                                 onSelectTemplate = { preset ->
                                                     val clip = buildClipFromTemplate(preset, currentTimeMs)
@@ -554,9 +594,10 @@ fun AddLayerDialog(
                                     ClipItem(
                                         title = "Null Transform",
                                         type = ClipType.NULL_OBJECT,
-                                        colorHex = 0xFF00E5FF,
+                                        colorHex = 0xFFFFFFFF,
                                         startTimeMs = currentTimeMs,
-                                        durationMs = 5000L
+                                        durationMs = 5000L,
+                                        nullConfig = NullConfig()
                                     )
                                 )
                                 onDismiss()
@@ -1096,6 +1137,7 @@ private fun AudioCategoryContent(
     onOpenVoiceRecord: () -> Unit,
     onBrowseDeviceAudio: () -> Unit,
     onBrowseAudioFolder: () -> Unit,
+    onAutoCaptionAudio: () -> Unit = {},
     onImportAudio: (DeviceAudioItem) -> Unit
 ) {
     val filtered = remember(audioItems, searchQuery) {
@@ -1229,6 +1271,29 @@ private fun AudioCategoryContent(
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text("Audios Dir", color = AddEmerald, fontSize = 11.sp)
+                        }
+                    }
+
+                    item {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable(onClick = onAutoCaptionAudio)
+                                .testTag("audio_auto_captions_button")
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = KeyframeViolet.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, KeyframeViolet.copy(alpha = 0.65f)),
+                                modifier = Modifier.size(56.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Subtitles, contentDescription = "Auto Captions", tint = MotionCyan, modifier = Modifier.size(24.dp))
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text("Auto Cap", color = MotionCyan, fontSize = 11.sp)
                         }
                     }
                 }
@@ -1432,6 +1497,149 @@ private fun ShapeCategoryContent(
 }
 
 @Composable
+private fun StickersCategoryContent(
+    onSelectSticker: (StickerConfig) -> Unit
+) {
+    val palette = studioPalette()
+    val stickerCats = remember {
+        listOf("All", "Reactions", "Awards", "Badges", "Callouts", "HUD", "Audio", "Motion")
+    }
+    var selectedCat by remember { mutableStateOf("All") }
+    var customBadgeText by remember { mutableStateOf("") }
+    var outlineEnabled by remember { mutableStateOf(true) }
+
+    val filtered = remember(selectedCat) {
+        if (selectedCat == "All") StickerType.entries
+        else StickerType.entries.filter { it.category == selectedCat }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(10.dp)
+            .testTag("add_stickers_panel"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(stickerCats) { cat ->
+                val sel = cat == selectedCat
+                Surface(
+                    color = if (sel) palette.accentPrimary else palette.cardBg,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, if (sel) palette.accentPrimary else palette.border),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { selectedCat = cat }
+                ) {
+                    Text(
+                        text = cat,
+                        color = if (sel) palette.onAccentPrimary else palette.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = customBadgeText,
+                onValueChange = { customBadgeText = it.take(10) },
+                placeholder = { Text("Badge text (e.g. LIVE, WOW!)", fontSize = 11.sp, color = palette.textMuted) },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.accentPrimary,
+                    unfocusedBorderColor = palette.border,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary
+                ),
+                modifier = Modifier.weight(1f)
+            )
+            Surface(
+                color = if (outlineEnabled) palette.accentPrimary.copy(alpha = 0.2f) else palette.cardBg,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, if (outlineEnabled) palette.accentPrimary else palette.border),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { outlineEnabled = !outlineEnabled }
+            ) {
+                Text(
+                    text = if (outlineEnabled) "Outline On" else "Outline Off",
+                    color = palette.textPrimary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                )
+            }
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("add_stickers_grid"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(filtered, key = { it.name }) { stickerType ->
+                val cfg = StickerConfig(
+                    type = stickerType,
+                    primaryColorHex = stickerType.defaultPrimaryHex,
+                    accentColorHex = stickerType.defaultAccentHex,
+                    badgeText = customBadgeText.ifBlank { stickerType.defaultBadge },
+                    showOutline = outlineEnabled
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = palette.cardBg,
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.95f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelectSticker(cfg) }
+                        .testTag("sticker_tile_${stickerType.name.lowercase()}")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Canvas(modifier = Modifier.size(44.dp)) {
+                            StickerRenderer.run {
+                                drawStickerGraphic(
+                                    config = cfg,
+                                    sizePx = size.minDimension * 0.86f,
+                                    alpha = 1f,
+                                    center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stickerType.label,
+                            color = palette.textSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ElementCategoryContent(
     onSelectElement: (String, ClipItem) -> Unit
 ) {
@@ -1456,14 +1664,14 @@ private fun ElementCategoryContent(
                     label = "Light",
                     onClick = {
                         onSelectElement(
-                            "Studio Light Leak",
+                            "Light Source",
                             ClipItem(
-                                title = "Studio Light Leak",
-                                type = ClipType.ADJUSTMENT,
+                                title = "Light Source",
+                                type = ClipType.LIGHT,
                                 colorHex = 0xFFFFB020,
                                 startTimeMs = 0L,
                                 durationMs = 5000L,
-                                effects = listOf(VideoEffect(type = EffectType.GLOW, intensity = 0.85f))
+                                lightConfig = LightConfig()
                             )
                         )
                     }
@@ -1479,17 +1687,66 @@ private fun ElementCategoryContent(
                             "Motion Camera Rig",
                             ClipItem(
                                 title = "Motion Camera Rig",
-                                type = ClipType.NULL_OBJECT,
-                                colorHex = 0xFF00E5FF,
+                                type = ClipType.CAMERA,
+                                colorHex = 0xFFFFFFFF,
                                 startTimeMs = 0L,
                                 durationMs = 6000L,
-                                keyframeTracks = mapOf(
-                                    AnimatableProperty.SCALE to KeyframeTrack(
-                                        property = AnimatableProperty.SCALE,
-                                        keyframes = listOf(
-                                            Keyframe(timeMs = 0L, value = 1.0f, easing = EasingType.EaseOut),
-                                            Keyframe(timeMs = 3000L, value = 1.15f)
-                                        )
+                                cameraConfig = CameraConfig(
+                                    zoom = 1.0f,
+                                    fovDegrees = 50f,
+                                    vignette = 0.15f,
+                                    isActive = true,
+                                    motionPreset = CameraMotionPreset.PUSH_IN
+                                )
+                            )
+                        )
+                    }
+                )
+            }
+            item {
+                ElementTileCard(
+                    tag = "element_null",
+                    icon = Icons.Default.ControlCamera,
+                    label = "Null Object",
+                    onClick = {
+                        onSelectElement(
+                            "Null Control Rig",
+                            ClipItem(
+                                title = "Null Control Rig",
+                                type = ClipType.NULL_OBJECT,
+                                colorHex = 0xFFFFFFFF,
+                                startTimeMs = 0L,
+                                durationMs = 6000L,
+                                nullConfig = NullConfig()
+                            )
+                        )
+                    }
+                )
+            }
+            item {
+                ElementTileCard(
+                    tag = "element_anim_bg",
+                    icon = Icons.Default.AutoAwesome,
+                    label = "Animated BG",
+                    onClick = {
+                        onSelectElement(
+                            "Plasma Animated BG",
+                            ClipItem(
+                                title = "Plasma Animated BG",
+                                type = ClipType.COLOR_BG,
+                                colorHex = 0xFF0A0E17,
+                                startTimeMs = 0L,
+                                durationMs = 6000L,
+                                effects = listOf(
+                                    VideoEffect(
+                                        type = EffectType.GLOW,
+                                        customName = "Plasma Flow Stage",
+                                        category = "Animated Backgrounds",
+                                        kernel = EffectKernel.PLASMA_WAVE,
+                                        intensity = 0.80f,
+                                        colorHex = 0xFF38BDF8,
+                                        paramALabel = "Wave Scale",
+                                        paramBLabel = "Flow Shift"
                                     )
                                 )
                             )
@@ -1508,12 +1765,14 @@ private fun ElementTileCard(
     label: String,
     onClick: () -> Unit
 ) {
+    val palette = studioPalette()
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = AddCardTileBg,
+        color = palette.cardBg,
+        border = BorderStroke(1.dp, palette.border),
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1.0f)
+            .aspectRatio(1.1f)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag(tag)
@@ -1523,9 +1782,9 @@ private fun ElementTileCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(32.dp))
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(label, color = AddSlateText, fontSize = 12.sp)
+            Icon(icon, contentDescription = label, tint = palette.textPrimary, modifier = Modifier.size(30.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(label, color = palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -1627,6 +1886,104 @@ private fun TemplatesCategoryContent(
                 "Adjustment layer: the scene comes in blurred and snaps into focus.",
                 isAdjustment = true,
                 effectType = EffectType.MOTION_BLUR
+            ),
+            MotionTemplatePreset(
+                "tpl_cinema_credits",
+                "Cinema opener",
+                "Intro",
+                "Wide-spaced silver serif title with soft drop shadow for films and travel reels.",
+                textColor = 0xFFF8FAFC
+            ),
+            MotionTemplatePreset(
+                "tpl_chapter_card",
+                "Chapter marker",
+                "Lower third",
+                "Clean left-aligned chapter header pill for tutorials, essays and devlogs.",
+                textColor = 0xFFFFFFFF
+            ),
+            MotionTemplatePreset(
+                "tpl_beat_headline",
+                "Beat drop headline",
+                "Title",
+                "High-contrast bold headline scaled sharply for rhythm edits.",
+                effectType = EffectType.CHROMATIC_ABERRATION,
+                textColor = 0xFFFF3366
+            ),
+            MotionTemplatePreset(
+                "tpl_camera_push",
+                "Slow push-in cam",
+                "Camera",
+                "Active camera rig that glides inward smoothly across your scene.",
+                isCamera = true,
+                cameraPreset = CameraMotionPreset.PUSH_IN
+            ),
+            MotionTemplatePreset(
+                "tpl_camera_handheld",
+                "Handheld documentary cam",
+                "Camera",
+                "Organic breathing camera motion with subtle frame vignette.",
+                isCamera = true,
+                cameraPreset = CameraMotionPreset.HANDHELD_BREATHE
+            ),
+            MotionTemplatePreset(
+                "tpl_camera_orbit",
+                "Orbit sway cam",
+                "Camera",
+                "Floating parallax sway and gentle roll for music visualizers.",
+                isCamera = true,
+                cameraPreset = CameraMotionPreset.ORBIT_SWAY
+            ),
+            MotionTemplatePreset(
+                "tpl_bg_aurora",
+                "Aurora backdrop",
+                "Background",
+                "Flowing northern-light animated background layer for lyrics and quotes.",
+                isAnimatedBg = true,
+                effectKernel = EffectKernel.AURORA_RIBBONS,
+                glowStrokeColor = 0xFF10B981
+            ),
+            MotionTemplatePreset(
+                "tpl_bg_starfield",
+                "Starfield warp stage",
+                "Background",
+                "Deep-space animated starfield backdrop ready for center titles.",
+                isAnimatedBg = true,
+                effectKernel = EffectKernel.STARFIELD_WARP,
+                glowStrokeColor = 0xFFFFFFFF
+            ),
+            MotionTemplatePreset(
+                "tpl_bg_liquid",
+                "Liquid mesh canvas",
+                "Background",
+                "Soft orbiting gradient blobs behind stickers and social callouts.",
+                isAnimatedBg = true,
+                effectKernel = EffectKernel.LIQUID_MESH,
+                glowStrokeColor = 0xFFFF3366
+            ),
+            MotionTemplatePreset(
+                "tpl_end_thanks",
+                "Thanks for watching",
+                "End Screen",
+                "Clean monochrome outro headline with subscribe cue.",
+                textColor = 0xFFFFFFFF
+            ),
+            MotionTemplatePreset(
+                "tpl_cinema_bars",
+                "Letterbox framing",
+                "Framing",
+                "2.39:1 widescreen matte bars adjustment layer.",
+                isAdjustment = true,
+                effectKernel = EffectKernel.CINEMA_BARS,
+                effectType = EffectType.SCANLINES
+            ),
+            MotionTemplatePreset(
+                "tpl_hud_rec",
+                "Viewfinder frame",
+                "Framing",
+                "Camera viewfinder brackets & REC tally light overlay.",
+                isAdjustment = true,
+                effectKernel = EffectKernel.VIEWFINDER_HUD,
+                effectType = EffectType.SCANLINES
             )
         )
     }
@@ -1864,14 +2221,49 @@ private fun InlineDrawCreatorPane(
 }
 
 private fun buildClipFromTemplate(preset: MotionTemplatePreset, currentTimeMs: Long): ClipItem {
-    val fx = preset.effectType?.let { listOf(VideoEffect(type = it, intensity = 0.7f)) } ?: emptyList()
-    return if (preset.isAdjustment) {
-        ClipItem(
+    val kernel = preset.effectKernel
+    val fx = when {
+        kernel != null -> listOf(
+            VideoEffect(
+                type = kernel.toLegacyEffectType(),
+                customName = preset.title,
+                category = preset.categoryTag,
+                kernel = kernel,
+                intensity = 0.78f,
+                colorHex = preset.glowStrokeColor
+            )
+        )
+        preset.effectType != null -> listOf(VideoEffect(type = preset.effectType, intensity = 0.7f))
+        else -> emptyList()
+    }
+    return when {
+        preset.isCamera -> ClipItem(
+            title = preset.title,
+            type = ClipType.CAMERA,
+            colorHex = 0xFFFFFFFF,
+            startTimeMs = currentTimeMs,
+            durationMs = 5000L,
+            cameraConfig = CameraConfig(
+                zoom = 1.0f,
+                vignette = 0.18f,
+                isActive = true,
+                motionPreset = preset.cameraPreset ?: CameraMotionPreset.PUSH_IN
+            )
+        )
+        preset.isAnimatedBg -> ClipItem(
+            title = preset.title,
+            type = ClipType.COLOR_BG,
+            colorHex = 0xFF0A0D14,
+            startTimeMs = currentTimeMs,
+            durationMs = 5000L,
+            effects = fx
+        )
+        preset.isAdjustment -> ClipItem(
             title = preset.title,
             type = ClipType.ADJUSTMENT,
             colorHex = 0xFF10E878,
             startTimeMs = currentTimeMs,
-            durationMs = if (preset.id == "tpl_flash") 1200L else 2500L,
+            durationMs = if (preset.id == "tpl_flash") 1200L else 3000L,
             effects = fx,
             keyframeTracks = mapOf(
                 AnimatableProperty.SCALE to KeyframeTrack(
@@ -1884,8 +2276,7 @@ private fun buildClipFromTemplate(preset: MotionTemplatePreset, currentTimeMs: L
                 )
             )
         )
-    } else {
-        ClipItem(
+        else -> ClipItem(
             title = preset.title,
             type = ClipType.TEXT,
             startTimeMs = currentTimeMs,
@@ -1901,9 +2292,9 @@ private fun buildClipFromTemplate(preset: MotionTemplatePreset, currentTimeMs: L
                 strokeColor = 0xFF000000,
                 strokeWidth = 3f,
                 fontChoice = when (preset.id) {
-                    "tpl_word_quote" -> TextFontChoice.PLAYFAIR_DISPLAY
+                    "tpl_word_quote", "tpl_cinema_credits" -> TextFontChoice.PLAYFAIR_DISPLAY
                     "tpl_typewriter" -> TextFontChoice.JETBRAINS_MONO
-                    "tpl_lower_third" -> TextFontChoice.OSWALD
+                    "tpl_lower_third", "tpl_chapter_card" -> TextFontChoice.OSWALD
                     "tpl_glitch_intro" -> TextFontChoice.SPACE_GROTESK
                     "tpl_glow_sign" -> TextFontChoice.RIGHTEOUS
                     else -> TextFontChoice.BEBAS_NEUE
@@ -1912,10 +2303,10 @@ private fun buildClipFromTemplate(preset: MotionTemplatePreset, currentTimeMs: L
                     "tpl_bouncy" -> TextAnimationType.BOUNCE_IN
                     "tpl_word_quote" -> TextAnimationType.SLIDE_UP
                     "tpl_typewriter" -> TextAnimationType.TYPEWRITER
-                    "tpl_lower_third" -> TextAnimationType.SLIDE_UP
+                    "tpl_lower_third", "tpl_chapter_card" -> TextAnimationType.SLIDE_UP
                     "tpl_glitch_intro" -> TextAnimationType.GLITCH_FLICKER
-                    "tpl_glow_sign" -> TextAnimationType.FADE_POP
-                    "tpl_light_sweep" -> TextAnimationType.TRACKING_REVEAL
+                    "tpl_glow_sign", "tpl_end_thanks" -> TextAnimationType.FADE_POP
+                    "tpl_light_sweep", "tpl_cinema_credits" -> TextAnimationType.TRACKING_REVEAL
                     else -> TextAnimationType.ZOOM_BURST
                 },
                 hasBackgroundPill = preset.categoryTag == "Lower third"

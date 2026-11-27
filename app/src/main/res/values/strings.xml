@@ -9,4 +9,25 @@
     <string name="dock_upscale">Upscale</string>
     <string name="dock_colorize">Colorize</string>
     <string name="dock_depth_cloud">Depth (cloud)</string>
+    <string name="dock_edit">Edit</string>
+    <string name="dock_audio">Audio</string>
+    <string name="dock_text">Text</string>
+    <string name="dock_effects">Effects</string>
+    <string name="dock_captions">Captions</string>
+    <string name="dock_filters">Filters</string>
+    <string name="dock_adjust">Adjust</string>
+    <string name="dock_stickers">Stickers</string>
+    <string name="dock_clip_split">Split</string>
+    <string name="dock_clip_volume">Volume</string>
+    <string name="dock_clip_animations">Animations</string>
+    <string name="dock_clip_effects">Effects</string>
+    <string name="dock_clip_delete">Delete</string>
+    <string name="dock_clip_speed">Speed</string>
+    <string name="dock_clip_beats">Beats</string>
+    <string name="dock_clip_crop">Crop</string>
+    <string name="dock_clip_duplicate">Duplicate</string>
+    <string name="dock_clip_replace">Replace</string>
+    <string name="dock_clip_freeze">Freeze</string>
+    <string name="dock_clip_reverse">Reverse</string>
+    <string name="dock_clip_unlink">Unlink</string>
 </resources>

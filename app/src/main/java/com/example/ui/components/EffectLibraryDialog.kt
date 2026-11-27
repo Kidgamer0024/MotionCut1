@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -28,6 +27,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,7 +59,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.EffectCatalog
 import com.example.model.EffectPreset
-import com.example.model.EffectSuite
+import com.example.model.VideoEffect
+import com.example.ui.theme.KeyframeViolet
 import com.example.ui.theme.MotionCyan
 import com.example.ui.theme.PlayheadAmber
 import com.example.ui.theme.StudioBorder
@@ -68,24 +69,34 @@ import com.example.ui.theme.StudioDarkBg
 import com.example.ui.theme.StudioSurface
 import com.example.ui.theme.StudioSurfaceVariant
 
+import com.example.ui.theme.studioPalette
+
 @Composable
 fun EffectLibraryDialog(
     favoriteIds: Set<String>,
     onToggleFavorite: (String) -> Unit,
     onSelectEffect: (EffectPreset) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialCategory: String = "All",
+    activeEffects: List<VideoEffect> = emptyList(),
+    onUpdateEffect: (VideoEffect) -> Unit = {},
+    onDeleteEffect: (String) -> Unit = {},
+    selectedClipTitle: String? = null
 ) {
-    var selectedSuite by remember { mutableStateOf(EffectSuite.ALL) }
-    var selectedCategory by remember { mutableStateOf("All") }
+    val palette = studioPalette()
+    val categories = EffectCatalog.categories
+    val resolvedInitialCat = if (categories.contains(initialCategory)) initialCategory else "All"
+    var selectedCategory by remember(resolvedInitialCat) { mutableStateOf(resolvedInitialCat) }
     var favoritesOnly by remember { mutableStateOf(false) }
+    var showAppliedOnly by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     val totalCount = remember { EffectCatalog.allPresets.size }
+    val activeAccent = Color(EffectCatalog.accentHexForCategory(selectedCategory))
 
-    val filteredPresets by remember(selectedSuite, selectedCategory, favoritesOnly, searchQuery, favoriteIds) {
+    val filteredPresets by remember(selectedCategory, favoritesOnly, searchQuery, favoriteIds) {
         derivedStateOf {
             EffectCatalog.filterPresets(
-                suite = selectedSuite,
                 category = selectedCategory,
                 query = searchQuery,
                 favoritesOnly = favoritesOnly,
@@ -104,16 +115,16 @@ fun EffectLibraryDialog(
                 .fillMaxHeight(0.88f)
                 .clip(RoundedCornerShape(18.dp))
                 .testTag("effect_library_dialog"),
-            color = StudioDarkBg,
+            color = palette.darkBg,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, StudioBorder)
+            border = BorderStroke(1.dp, palette.border)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(StudioSurface)
+                        .background(palette.surface)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -125,21 +136,28 @@ fun EffectLibraryDialog(
                         Icon(
                             imageVector = Icons.Default.AutoAwesome,
                             contentDescription = null,
-                            tint = Color(selectedSuite.accentHex),
+                            tint = palette.accentPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                         Column {
                             Text(
                                 text = "Effects Library",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontWeight = FontWeight.Bold
                             )
+                            val targetNote = selectedClipTitle?.let { " • Clip: $it" } ?: ""
                             Text(
-                                text = "$totalCount curated effects • ${filteredPresets.size} shown",
+                                text = if (showAppliedOnly) {
+                                    "${activeEffects.size} applied$targetNote"
+                                } else {
+                                    "$totalCount effects • ${filteredPresets.size} shown$targetNote"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MotionCyan,
-                                fontSize = 11.sp
+                                color = palette.accentPrimary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -153,7 +171,7 @@ fun EffectLibraryDialog(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close Effects Library",
-                            tint = Color.LightGray
+                            tint = palette.textSecondary
                         )
                     }
                 }
@@ -161,32 +179,35 @@ fun EffectLibraryDialog(
                 // Search Bar
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    onValueChange = {
+                        searchQuery = it
+                        if (showAppliedOnly && it.isNotBlank()) showAppliedOnly = false
+                    },
                     placeholder = {
                         Text(
-                            text = "Search practical VFX (Bloom, Gaussian Blur, Shake, Chromatic, LUT...)",
+                            text = "Search VFX (Bloom, Plasma, VHS, Light Leak, Glitch, Blur...)",
                             fontSize = 12.sp,
-                            color = Color.Gray
+                            color = palette.textMuted
                         )
                     },
                     leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Search, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(18.dp))
                     },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Color.LightGray, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Close, contentDescription = "Clear search", tint = palette.textSecondary, modifier = Modifier.size(16.dp))
                             }
                         }
                     },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MotionCyan,
-                        unfocusedBorderColor = StudioBorder,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedContainerColor = StudioSurfaceVariant,
-                        unfocusedContainerColor = StudioSurfaceVariant
+                        focusedBorderColor = palette.accentPrimary,
+                        unfocusedBorderColor = palette.border,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedContainerColor = palette.surfaceVariant,
+                        unfocusedContainerColor = palette.surfaceVariant
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -195,49 +216,52 @@ fun EffectLibraryDialog(
                         .testTag("fx_library_search_input")
                 )
 
-                // Suite Tabs (All, Alight Motion, Gold Motion, Ultra Motion, Node Video, CapCut)
-                val suites = EffectSuite.entries
+                // Functional Category Tabs
+                val selectedCatIndex = categories.indexOf(selectedCategory).coerceAtLeast(0)
                 ScrollableTabRow(
-                    selectedTabIndex = suites.indexOf(selectedSuite),
-                    containerColor = StudioSurface,
-                    contentColor = Color(selectedSuite.accentHex),
+                    selectedTabIndex = selectedCatIndex,
+                    containerColor = palette.surface,
+                    contentColor = activeAccent,
                     edgePadding = 10.dp,
                     indicator = { positions ->
-                        val idx = suites.indexOf(selectedSuite)
                         TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(positions[idx]),
-                            color = Color(selectedSuite.accentHex),
+                            modifier = Modifier.tabIndicatorOffset(positions[selectedCatIndex]),
+                            color = activeAccent,
                             height = 2.5.dp
                         )
                     },
                     divider = {}
                 ) {
-                    suites.forEach { suite ->
-                        val count = remember(suite) { EffectCatalog.countForSuite(suite) }
-                        val isSelected = suite == selectedSuite
-                        val accent = Color(suite.accentHex)
+                    categories.forEach { cat ->
+                        val count = remember(cat) { EffectCatalog.countForCategory(cat) }
+                        val isSelected = !showAppliedOnly && cat == selectedCategory
+                        val catAccent = Color(EffectCatalog.accentHexForCategory(cat))
                         Tab(
                             selected = isSelected,
-                            onClick = { selectedSuite = suite },
-                            modifier = Modifier.testTag("fx_suite_${suite.name.lowercase()}"),
+                            onClick = {
+                                showAppliedOnly = false
+                                favoritesOnly = false
+                                selectedCategory = cat
+                            },
+                            modifier = Modifier.testTag("fx_cat_${cat.lowercase().replace(" ", "_").replace("&", "and")}"),
                             text = {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Text(
-                                        text = suite.displayName,
-                                        color = if (isSelected) accent else Color.LightGray,
+                                        text = cat,
+                                        color = if (isSelected) catAccent else palette.textSecondary,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                         fontSize = 12.sp
                                     )
                                     Surface(
-                                        color = accent.copy(alpha = if (isSelected) 0.25f else 0.10f),
+                                        color = catAccent.copy(alpha = if (isSelected) 0.25f else 0.12f),
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Text(
                                             text = "$count",
-                                            color = accent,
+                                            color = catAccent,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
@@ -249,22 +273,25 @@ fun EffectLibraryDialog(
                     }
                 }
 
-                // Category Chips + Favorites Toggle
+                // Utility Filter Row: Favorites + Applied Clip FX
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     item {
                         Surface(
-                            color = if (favoritesOnly) PlayheadAmber.copy(alpha = 0.22f) else StudioSurfaceVariant,
+                            color = if (favoritesOnly && !showAppliedOnly) PlayheadAmber.copy(alpha = 0.22f) else palette.surfaceVariant,
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, if (favoritesOnly) PlayheadAmber else StudioBorder),
+                            border = BorderStroke(1.dp, if (favoritesOnly && !showAppliedOnly) PlayheadAmber else palette.border),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable { favoritesOnly = !favoritesOnly }
+                                .clickable {
+                                    showAppliedOnly = false
+                                    favoritesOnly = !favoritesOnly
+                                }
                                 .testTag("fx_favorites_filter")
                         ) {
                             Row(
@@ -280,7 +307,7 @@ fun EffectLibraryDialog(
                                 )
                                 Text(
                                     text = "Favorites (${favoriteIds.size})",
-                                    color = if (favoritesOnly) PlayheadAmber else Color.LightGray,
+                                    color = if (favoritesOnly && !showAppliedOnly) PlayheadAmber else palette.textSecondary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -288,34 +315,87 @@ fun EffectLibraryDialog(
                         }
                     }
 
-                    items(EffectCatalog.categories) { cat ->
-                        val isSelected = !favoritesOnly && cat == selectedCategory
-                        val accent = Color(selectedSuite.accentHex)
+                    item {
                         Surface(
-                            color = if (isSelected) accent.copy(alpha = 0.22f) else StudioSurfaceVariant,
+                            color = if (showAppliedOnly) palette.accentContainer else palette.surfaceVariant,
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, if (isSelected) accent else StudioBorder),
+                            border = BorderStroke(1.dp, if (showAppliedOnly) palette.accentPrimary else palette.border),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable {
-                                    favoritesOnly = false
-                                    selectedCategory = cat
-                                }
-                                .testTag("fx_cat_${cat.lowercase().replace(" ", "_")}")
+                                .clickable { showAppliedOnly = !showAppliedOnly }
+                                .testTag("fx_applied_filter")
                         ) {
-                            Text(
-                                text = cat,
-                                color = if (isSelected) Color.White else Color.LightGray,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = null,
+                                    tint = palette.accentPrimary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "Options (${activeEffects.size})",
+                                    color = if (showAppliedOnly) palette.onAccentContainer else palette.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }
 
-                // Effect Cards Grid
-                if (filteredPresets.isEmpty()) {
+                // Body: Either Applied Clip Effects Controls or Preset Browser Grid
+                if (showAppliedOnly) {
+                    if (activeEffects.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = null,
+                                    tint = Color.Gray,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "No effects applied to this clip yet",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "Pick any category tab above to add an effect",
+                                    color = Color.Gray,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .testTag("fx_applied_list"),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(activeEffects, key = { it.id }) { fx ->
+                                EffectCard(
+                                    effect = fx,
+                                    onUpdate = onUpdateEffect,
+                                    onDelete = { onDeleteEffect(fx.id) }
+                                )
+                            }
+                        }
+                    }
+                } else if (filteredPresets.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -337,7 +417,7 @@ fun EffectLibraryDialog(
                                 fontSize = 14.sp
                             )
                             Text(
-                                text = "Try clearing the search term or switching suites",
+                                text = "Try clearing the search term or switching categories",
                                 color = Color.Gray,
                                 fontSize = 11.sp
                             )
@@ -359,7 +439,10 @@ fun EffectLibraryDialog(
                                 preset = preset,
                                 isFavorite = favoriteIds.contains(preset.id),
                                 onToggleFavorite = { onToggleFavorite(preset.id) },
-                                onClick = { onSelectEffect(preset) }
+                                onClick = {
+                                    onSelectEffect(preset)
+                                    showAppliedOnly = true
+                                }
                             )
                         }
                     }
@@ -376,16 +459,17 @@ private fun EffectPresetCard(
     onToggleFavorite: () -> Unit,
     onClick: () -> Unit
 ) {
-    val suiteColor = Color(preset.suite.accentHex)
+    val palette = studioPalette()
+    val categoryColor = Color(EffectCatalog.accentHexForCategory(preset.category))
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag("fx_preset_${preset.id}"),
-        color = StudioCardBg,
+        color = palette.cardBg,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, suiteColor.copy(alpha = 0.28f))
+        border = BorderStroke(1.dp, categoryColor.copy(alpha = 0.32f))
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Row(
@@ -394,14 +478,16 @@ private fun EffectPresetCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = suiteColor.copy(alpha = 0.18f),
+                    color = categoryColor.copy(alpha = 0.18f),
                     shape = RoundedCornerShape(6.dp)
                 ) {
                     Text(
-                        text = preset.suite.shortName.uppercase(),
-                        color = suiteColor,
+                        text = preset.category.uppercase(),
+                        color = categoryColor,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -426,12 +512,23 @@ private fun EffectPresetCard(
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 lineHeight = 15.sp
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(3.dp))
+
+            Text(
+                text = preset.description,
+                color = Color.LightGray,
+                fontSize = 10.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 13.sp
+            )
+
+            Spacer(modifier = Modifier.height(5.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -439,15 +536,15 @@ private fun EffectPresetCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = preset.category,
-                    color = Color.LightGray,
-                    fontSize = 10.sp,
+                    text = preset.paramALabel,
+                    color = Color.Gray,
+                    fontSize = 9.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${(preset.defaultIntensity * 100).toInt()}%",
-                    color = suiteColor,
+                    color = categoryColor,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold
                 )

@@ -155,7 +155,7 @@ fun LibraryHubDialog(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // 2,200+ Multi-Suite Effects Library card
+                // Curated Effects Library card
                 Surface(
                     color = StudioSurfaceVariant,
                     shape = RoundedCornerShape(12.dp),
@@ -176,8 +176,8 @@ fun LibraryHubDialog(
                     ) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MotionCyan)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Effects Library (2,200+ FX)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text("Alight Motion, Gold Motion, Ultra Motion, Node Video & CapCut", color = Color.LightGray, fontSize = 11.sp)
+                            Text("Effects Library (${com.example.data.EffectCatalog.allPresets.size} FX)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Filters, blur, lighting, glitch, retro, motion & framing", color = Color.LightGray, fontSize = 11.sp)
                         }
                     }
                 }

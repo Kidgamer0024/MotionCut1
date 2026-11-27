@@ -2,9 +2,13 @@ package com.example.data.local
 
 import com.example.model.AnimatableProperty
 import com.example.model.AspectRatio
+import com.example.model.CameraConfig
+import com.example.model.CameraMotionPreset
 import com.example.model.CameraTrackPoint
 import com.example.model.ChannelCurve
+import com.example.model.ClipBlendMode
 import com.example.model.ClipItem
+import com.example.model.ClipTransition
 import com.example.model.ClipType
 import com.example.model.ColorGradingSettings
 import com.example.model.ColorWheelValue
@@ -12,7 +16,6 @@ import com.example.model.CurveBreakpoint
 import com.example.model.CurvePoint
 import com.example.model.EasingType
 import com.example.model.EffectKernel
-import com.example.model.EffectSuite
 import com.example.model.EffectType
 import com.example.model.ExportResolution
 import com.example.model.FrameRate
@@ -21,6 +24,8 @@ import com.example.model.HslBand
 import com.example.model.Keyframe
 import com.example.model.KeyframeTrack
 import com.example.model.Library3DModel
+import com.example.model.LightConfig
+import com.example.model.LightType
 import com.example.model.LutPreset
 import com.example.model.MaskConfig
 import com.example.model.MaskKeyframe
@@ -28,17 +33,25 @@ import com.example.model.MaskShapeType
 import com.example.model.MaskVertex
 import com.example.model.Model3DConfig
 import com.example.model.Model3DSource
+import com.example.model.MotionBlurConfig
+import com.example.model.NullConfig
+import com.example.model.NullMarkerStyle
 import com.example.model.Primitive3DShape
 import com.example.model.Project
+import com.example.model.ProxyStatus
 import com.example.model.RenderMode3D
 import com.example.model.ShapeConfig
 import com.example.model.ShapeType
+import com.example.model.SpeedRampPoint
+import com.example.model.StickerConfig
+import com.example.model.StickerType
 import com.example.model.TextAnimationType
 import com.example.model.TextConfig
 import com.example.model.TextFontChoice
 import com.example.model.Track
 import com.example.model.TrackType
 import com.example.model.TransformState
+import com.example.model.TransitionType
 import com.example.model.VideoEffect
 import org.json.JSONArray
 import org.json.JSONObject
@@ -189,6 +202,7 @@ object ProjectJsonCodec {
         obj.put("isReversed", clip.isReversed)
         obj.put("volume", clip.volume.toDouble())
         obj.put("isLocked", clip.isLocked)
+        if (clip.parentClipId != null) obj.put("parentClipId", clip.parentClipId)
 
         obj.put("baseTransform", JSONObject().apply {
             put("positionX", clip.baseTransform.positionX.toDouble())
@@ -197,6 +211,8 @@ object ProjectJsonCodec {
             put("scaleY", clip.baseTransform.scaleY.toDouble())
             put("rotation", clip.baseTransform.rotation.toDouble())
             put("opacity", clip.baseTransform.opacity.toDouble())
+            put("pivotX", clip.baseTransform.pivotX.toDouble())
+            put("pivotY", clip.baseTransform.pivotY.toDouble())
         })
 
         val kfTracksObj = JSONObject()
@@ -226,7 +242,6 @@ object ProjectJsonCodec {
                 put("speed", eff.speed.toDouble())
                 if (eff.presetId != null) put("presetId", eff.presetId)
                 if (eff.customName != null) put("customName", eff.customName)
-                if (eff.suite != null) put("suite", eff.suite.name)
                 if (eff.category != null) put("category", eff.category)
                 if (eff.kernel != null) put("kernel", eff.kernel.name)
                 put("paramA", eff.paramA.toDouble())
@@ -234,6 +249,12 @@ object ProjectJsonCodec {
                 put("colorHex", eff.colorHex)
                 put("paramALabel", eff.paramALabel)
                 put("paramBLabel", eff.paramBLabel)
+                put("paramC", eff.paramC.toDouble())
+                put("paramCLabel", eff.paramCLabel)
+                put("secondaryColorHex", eff.secondaryColorHex)
+                put("supportsSecondaryColor", eff.supportsSecondaryColor)
+                put("variantEnabled", eff.variantEnabled)
+                put("variantLabel", eff.variantLabel)
             })
         }
         obj.put("effects", effectsArr)
@@ -272,6 +293,46 @@ object ProjectJsonCodec {
             })
         }
 
+        clip.stickerConfig?.let { st ->
+            obj.put("stickerConfig", JSONObject().apply {
+                put("type", st.type.name)
+                put("primaryColorHex", st.primaryColorHex)
+                put("accentColorHex", st.accentColorHex)
+                put("badgeText", st.badgeText)
+                put("showOutline", st.showOutline)
+            })
+        }
+
+        clip.nullConfig?.let { nc ->
+            obj.put("nullConfig", JSONObject().apply {
+                put("markerStyle", nc.markerStyle.name)
+                put("markerColorHex", nc.markerColorHex)
+                put("showGuide", nc.showGuide)
+                put("showLinkLines", nc.showLinkLines)
+                put("anchorOffsetX", nc.anchorOffsetX.toDouble())
+                put("anchorOffsetY", nc.anchorOffsetY.toDouble())
+                put("inheritPosition", nc.inheritPosition)
+                put("inheritScale", nc.inheritScale)
+                put("inheritRotation", nc.inheritRotation)
+                put("influence", nc.influence.toDouble())
+            })
+        }
+
+        clip.cameraConfig?.let { cc ->
+            obj.put("cameraConfig", JSONObject().apply {
+                put("zoom", cc.zoom.toDouble())
+                put("panX", cc.panX.toDouble())
+                put("panY", cc.panY.toDouble())
+                put("rollDegrees", cc.rollDegrees.toDouble())
+                put("fovDegrees", cc.fovDegrees.toDouble())
+                put("depthBlur", cc.depthBlur.toDouble())
+                put("handheldShake", cc.handheldShake.toDouble())
+                put("vignette", cc.vignette.toDouble())
+                put("isActive", cc.isActive)
+                put("motionPreset", cc.motionPreset.name)
+            })
+        }
+
         clip.model3dConfig?.let { m3 ->
             obj.put("model3dConfig", JSONObject().apply {
                 put("source", m3.source.name)
@@ -298,6 +359,46 @@ object ProjectJsonCodec {
             })
         }
 
+        clip.lightConfig?.let { lc ->
+            obj.put("lightConfig", JSONObject().apply {
+                put("type", lc.type.name)
+                put("colorHex", lc.colorHex)
+                put("intensity", lc.intensity.toDouble())
+                put("radius", lc.radius.toDouble())
+                put("angleDegrees", lc.angleDegrees.toDouble())
+                put("coneSpreadDegrees", lc.coneSpreadDegrees.toDouble())
+                put("feather", lc.feather.toDouble())
+                put("pulsing", lc.pulsing)
+                put("pulseSpeed", lc.pulseSpeed.toDouble())
+                put("blendAdd", lc.blendAdd)
+            })
+        }
+
+        obj.put("blendMode", clip.blendMode.name)
+        clip.inTransition?.let { tr ->
+            obj.put("inTransition", JSONObject().apply {
+                put("type", tr.type.name)
+                put("durationMs", tr.durationMs)
+            })
+        }
+        if (clip.speedRampPoints.isNotEmpty()) {
+            val srArr = JSONArray()
+            clip.speedRampPoints.forEach { pt ->
+                srArr.put(JSONObject().apply {
+                    put("positionFraction", pt.positionFraction.toDouble())
+                    put("speed", pt.speed.toDouble())
+                })
+            }
+            obj.put("speedRampPoints", srArr)
+        }
+        obj.put("motionBlur", JSONObject().apply {
+            put("enabled", clip.motionBlur.enabled)
+            put("intensity", clip.motionBlur.intensity.toDouble())
+            put("shutterAngle", clip.motionBlur.shutterAngle.toDouble())
+        })
+        obj.put("proxyStatus", clip.proxyStatus.name)
+        if (clip.proxyUri != null) obj.put("proxyUri", clip.proxyUri)
+
         if (clip.waveformSamples.isNotEmpty()) {
             val wf = JSONArray()
             clip.waveformSamples.take(96).forEach { wf.put(it.toDouble()) }
@@ -319,6 +420,12 @@ object ProjectJsonCodec {
             obj.put("cameraTrackPoints", ct)
         }
 
+        if (clip.beatMarkersMs.isNotEmpty()) {
+            val bm = JSONArray()
+            clip.beatMarkersMs.forEach { bm.put(it) }
+            obj.put("beatMarkersMs", bm)
+        }
+
         return obj
     }
 
@@ -331,7 +438,9 @@ object ProjectJsonCodec {
                 scaleX = btObj.optDouble("scaleX", 1.0).toFloat(),
                 scaleY = btObj.optDouble("scaleY", 1.0).toFloat(),
                 rotation = btObj.optDouble("rotation", 0.0).toFloat(),
-                opacity = btObj.optDouble("opacity", 1.0).toFloat()
+                opacity = btObj.optDouble("opacity", 1.0).toFloat(),
+                pivotX = btObj.optDouble("pivotX", 0.0).toFloat(),
+                pivotY = btObj.optDouble("pivotY", 0.0).toFloat()
             )
         } else TransformState()
 
@@ -373,8 +482,6 @@ object ProjectJsonCodec {
                     speed = eObj.optDouble("speed", 1.0).toFloat(),
                     presetId = eObj.optString("presetId").ifBlank { null },
                     customName = eObj.optString("customName").ifBlank { null },
-                    suite = eObj.optString("suite").takeIf { it.isNotBlank() }
-                        ?.let { runCatching { EffectSuite.valueOf(it) }.getOrNull() },
                     category = eObj.optString("category").ifBlank { null },
                     kernel = eObj.optString("kernel").takeIf { it.isNotBlank() }
                         ?.let { runCatching { EffectKernel.valueOf(it) }.getOrNull() },
@@ -382,7 +489,13 @@ object ProjectJsonCodec {
                     paramB = eObj.optDouble("paramB", 0.5).toFloat(),
                     colorHex = eObj.optLong("colorHex", 0xFF00E5FF),
                     paramALabel = eObj.optString("paramALabel", "Detail"),
-                    paramBLabel = eObj.optString("paramBLabel", "Phase")
+                    paramBLabel = eObj.optString("paramBLabel", "Phase"),
+                    paramC = eObj.optDouble("paramC", 0.5).toFloat(),
+                    paramCLabel = eObj.optString("paramCLabel", "Softness"),
+                    secondaryColorHex = eObj.optLong("secondaryColorHex", 0xFFFFFFFFL),
+                    supportsSecondaryColor = eObj.optBoolean("supportsSecondaryColor", false),
+                    variantEnabled = eObj.optBoolean("variantEnabled", false),
+                    variantLabel = eObj.optString("variantLabel", "Alt Mode")
                 )
             }
         }
@@ -426,6 +539,47 @@ object ProjectJsonCodec {
             )
         }
 
+        val stickerConfig = obj.optJSONObject("stickerConfig")?.let { st ->
+            val stType = safeEnum(st.optString("type"), StickerType.FLAME)
+            StickerConfig(
+                type = stType,
+                primaryColorHex = st.optLong("primaryColorHex", stType.defaultPrimaryHex),
+                accentColorHex = st.optLong("accentColorHex", stType.defaultAccentHex),
+                badgeText = st.optString("badgeText", stType.defaultBadge),
+                showOutline = st.optBoolean("showOutline", true)
+            )
+        }
+
+        val nullConfig = obj.optJSONObject("nullConfig")?.let { nc ->
+            NullConfig(
+                markerStyle = safeEnum(nc.optString("markerStyle"), NullMarkerStyle.CROSSHAIR),
+                markerColorHex = nc.optLong("markerColorHex", 0xFFFFFFFF),
+                showGuide = nc.optBoolean("showGuide", true),
+                showLinkLines = nc.optBoolean("showLinkLines", true),
+                anchorOffsetX = nc.optDouble("anchorOffsetX", 0.0).toFloat(),
+                anchorOffsetY = nc.optDouble("anchorOffsetY", 0.0).toFloat(),
+                inheritPosition = nc.optBoolean("inheritPosition", true),
+                inheritScale = nc.optBoolean("inheritScale", true),
+                inheritRotation = nc.optBoolean("inheritRotation", true),
+                influence = nc.optDouble("influence", 1.0).toFloat()
+            )
+        }
+
+        val cameraConfig = obj.optJSONObject("cameraConfig")?.let { cc ->
+            CameraConfig(
+                zoom = cc.optDouble("zoom", 1.0).toFloat(),
+                panX = cc.optDouble("panX", 0.0).toFloat(),
+                panY = cc.optDouble("panY", 0.0).toFloat(),
+                rollDegrees = cc.optDouble("rollDegrees", 0.0).toFloat(),
+                fovDegrees = cc.optDouble("fovDegrees", 50.0).toFloat(),
+                depthBlur = cc.optDouble("depthBlur", 0.0).toFloat(),
+                handheldShake = cc.optDouble("handheldShake", 0.0).toFloat(),
+                vignette = cc.optDouble("vignette", 0.15).toFloat(),
+                isActive = cc.optBoolean("isActive", true),
+                motionPreset = safeEnum(cc.optString("motionPreset"), CameraMotionPreset.PUSH_IN)
+            )
+        }
+
         val model3dConfig = obj.optJSONObject("model3dConfig")?.let { m3 ->
             Model3DConfig(
                 source = safeEnum(m3.optString("source"), Model3DSource.PRIMITIVE),
@@ -452,6 +606,21 @@ object ProjectJsonCodec {
             )
         }
 
+        val lightConfig = obj.optJSONObject("lightConfig")?.let { lc ->
+            LightConfig(
+                type = safeEnum(lc.optString("type"), LightType.POINT),
+                colorHex = lc.optLong("colorHex", 0xFFFFB020),
+                intensity = lc.optDouble("intensity", 1.0).toFloat(),
+                radius = lc.optDouble("radius", 220.0).toFloat(),
+                angleDegrees = lc.optDouble("angleDegrees", 45.0).toFloat(),
+                coneSpreadDegrees = lc.optDouble("coneSpreadDegrees", 60.0).toFloat(),
+                feather = lc.optDouble("feather", 0.65).toFloat(),
+                pulsing = lc.optBoolean("pulsing", false),
+                pulseSpeed = lc.optDouble("pulseSpeed", 1.0).toFloat(),
+                blendAdd = lc.optBoolean("blendAdd", true)
+            )
+        }
+
         val waveform = mutableListOf<Float>()
         val wfArr = obj.optJSONArray("waveformSamples")
         if (wfArr != null) {
@@ -474,6 +643,42 @@ object ProjectJsonCodec {
             }
         }
 
+        val blendMode = safeEnum(obj.optString("blendMode"), ClipBlendMode.NORMAL)
+        val inTransition = obj.optJSONObject("inTransition")?.let { tr ->
+            ClipTransition(
+                type = safeEnum(tr.optString("type"), TransitionType.CROSS_FADE),
+                durationMs = tr.optLong("durationMs", 500L).coerceIn(100L, 3000L)
+            )
+        }
+        val speedRampPoints = mutableListOf<SpeedRampPoint>()
+        val srArr = obj.optJSONArray("speedRampPoints")
+        if (srArr != null) {
+            for (i in 0 until srArr.length()) {
+                val pObj = srArr.optJSONObject(i) ?: continue
+                speedRampPoints += SpeedRampPoint(
+                    positionFraction = pObj.optDouble("positionFraction", 0.0).toFloat().coerceIn(0f, 1f),
+                    speed = pObj.optDouble("speed", 1.0).toFloat().coerceIn(0.1f, 8.0f)
+                )
+            }
+        }
+        val motionBlur = obj.optJSONObject("motionBlur")?.let { mb ->
+            MotionBlurConfig(
+                enabled = mb.optBoolean("enabled", false),
+                intensity = mb.optDouble("intensity", 0.55).toFloat().coerceIn(0f, 1f),
+                shutterAngle = mb.optDouble("shutterAngle", 180.0).toFloat().coerceIn(45f, 360f)
+            )
+        } ?: MotionBlurConfig()
+        val proxyStatus = safeEnum(obj.optString("proxyStatus"), ProxyStatus.NONE)
+        val proxyUri = obj.optString("proxyUri").ifBlank { null }
+
+        val beatMarkers = mutableListOf<Long>()
+        val bmArr = obj.optJSONArray("beatMarkersMs")
+        if (bmArr != null) {
+            for (i in 0 until bmArr.length()) {
+                beatMarkers += bmArr.optLong(i, 0L).coerceAtLeast(0L)
+            }
+        }
+
         return ClipItem(
             id = obj.optString("id"),
             trackId = obj.optString("trackId"),
@@ -489,6 +694,7 @@ object ProjectJsonCodec {
             isReversed = obj.optBoolean("isReversed", false),
             volume = obj.optDouble("volume", 1.0).toFloat(),
             isLocked = obj.optBoolean("isLocked", false),
+            parentClipId = obj.optString("parentClipId").ifBlank { null },
             baseTransform = baseTransform,
             keyframeTracks = kfMap,
             colorGrading = obj.optJSONObject("colorGrading")?.let { decodeColorGrading(it) }
@@ -497,9 +703,20 @@ object ProjectJsonCodec {
             masks = masks,
             textConfig = textConfig,
             shapeConfig = shapeConfig,
+            stickerConfig = stickerConfig,
+            nullConfig = nullConfig,
+            cameraConfig = cameraConfig,
             model3dConfig = model3dConfig,
+            lightConfig = lightConfig,
+            blendMode = blendMode,
+            inTransition = inTransition,
+            speedRampPoints = speedRampPoints,
+            motionBlur = motionBlur,
+            proxyStatus = proxyStatus,
+            proxyUri = proxyUri,
             waveformSamples = waveform,
-            cameraTrackPoints = trackPts
+            cameraTrackPoints = trackPts,
+            beatMarkersMs = beatMarkers.distinct().sorted()
         )
     }
 
