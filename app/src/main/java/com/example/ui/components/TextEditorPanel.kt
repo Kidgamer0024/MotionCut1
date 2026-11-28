@@ -55,13 +55,7 @@ import com.example.model.ClipType
 import com.example.model.TextAnimationType
 import com.example.model.TextConfig
 import com.example.model.TextFontChoice
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -72,11 +66,12 @@ fun TextEditorPanel(
     onOpenAddTextModal: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     if (selectedClip == null || selectedClip.type != ClipType.TEXT || selectedClip.textConfig == null) {
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(StudioDarkBg)
+                .background(palette.darkBg)
                 .padding(16.dp)
                 .testTag("text_studio_empty_state"),
             contentAlignment = Alignment.Center
@@ -88,20 +83,20 @@ fun TextEditorPanel(
                 Icon(
                     imageVector = Icons.Default.TextFields,
                     contentDescription = "Text Studio",
-                    tint = PlayheadAmber,
+                    tint = palette.accentPrimary,
                     modifier = Modifier.size(34.dp)
                 )
                 Text(
                     text = "Select a Text layer or add an animated title template",
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp
                 )
                 Button(
                     onClick = onOpenAddTextModal,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = PlayheadAmber,
-                        contentColor = Color.Black
+                        containerColor = palette.accentPrimary,
+                        contentColor = palette.onAccentPrimary
                     ),
                     modifier = Modifier
                         .height(48.dp)
@@ -125,7 +120,7 @@ fun TextEditorPanel(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
             .padding(10.dp)
             .testTag("text_editor_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -140,10 +135,10 @@ fun TextEditorPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Default.TextFields, contentDescription = null, tint = PlayheadAmber, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.TextFields, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(16.dp))
                 Text(
                     text = "Text Studio • ${selectedClip.title}",
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                     maxLines = 1,
@@ -151,9 +146,9 @@ fun TextEditorPanel(
                 )
             }
             Surface(
-                color = PlayheadAmber.copy(alpha = 0.2f),
+                color = palette.accentContainer,
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, PlayheadAmber),
+                border = BorderStroke(1.dp, palette.accentPrimary),
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .clickable { onOpenAddTextModal() }
@@ -164,8 +159,8 @@ fun TextEditorPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "New Text Layer", tint = PlayheadAmber, modifier = Modifier.size(13.dp))
-                    Text("New Text", color = PlayheadAmber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.Add, contentDescription = "New Text Layer", tint = palette.onAccentContainer, modifier = Modifier.size(13.dp))
+                    Text("New Text", color = palette.onAccentContainer, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -178,12 +173,12 @@ fun TextEditorPanel(
             singleLine = false,
             maxLines = 4,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = PlayheadAmber,
-                unfocusedBorderColor = StudioBorder,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedLabelColor = PlayheadAmber,
-                unfocusedLabelColor = Color.LightGray
+                focusedBorderColor = palette.accentPrimary,
+                unfocusedBorderColor = palette.border,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary,
+                focusedLabelColor = palette.accentPrimary,
+                unfocusedLabelColor = palette.textSecondary
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -195,16 +190,16 @@ fun TextEditorPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = PlayheadAmber, modifier = Modifier.size(14.dp))
-            Text("Templates", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(14.dp))
+            Text("Templates", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(TextStyleRegistry.templates, key = { it.id }) { tpl ->
                 val active = cfg.templateId == tpl.id
                 Surface(
-                    color = if (active) PlayheadAmber.copy(alpha = 0.22f) else StudioCardBg,
+                    color = if (active) palette.accentContainer else palette.cardBg,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, if (active) PlayheadAmber else StudioBorder),
+                    border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                     modifier = Modifier
                         .width(126.dp)
                         .clip(RoundedCornerShape(10.dp))
@@ -225,20 +220,20 @@ fun TextEditorPanel(
                         ) {
                             Text(
                                 text = tpl.badge,
-                                color = Color(tpl.config.textColor),
+                                color = if (active) palette.onAccentContainer else palette.accentPrimary,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 fontFamily = TextStyleRegistry.composeFontFamily(tpl.config.fontChoice)
                             )
                             Text(
                                 text = tpl.category,
-                                color = Color.Gray,
+                                color = palette.textMuted,
                                 fontSize = 9.sp
                             )
                         }
                         Text(
                             text = tpl.name,
-                            color = if (active) Color.White else Color.LightGray,
+                            color = if (active) palette.onAccentContainer else palette.textSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -246,7 +241,7 @@ fun TextEditorPanel(
                         )
                         Text(
                             text = tpl.config.animationType.label,
-                            color = MotionCyan,
+                            color = if (active) palette.onAccentContainer else palette.accentSecondary,
                             fontSize = 9.sp
                         )
                     }
@@ -255,14 +250,14 @@ fun TextEditorPanel(
         }
 
         // Bundled Google Fonts Selector
-        Text("Typography (${TextFontChoice.entries.size} Fonts)", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text("Typography (${TextFontChoice.entries.size} Fonts)", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(TextFontChoice.entries, key = { it.name }) { font ->
                 val active = cfg.fontChoice == font
                 Surface(
-                    color = if (active) MotionCyan.copy(alpha = 0.2f) else StudioSurfaceVariant,
+                    color = if (active) palette.accentContainer else palette.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (active) MotionCyan else StudioBorder),
+                    border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                     modifier = Modifier
                         .height(40.dp)
                         .clip(RoundedCornerShape(8.dp))
@@ -275,7 +270,7 @@ fun TextEditorPanel(
                     ) {
                         Text(
                             text = font.displayName,
-                            color = if (active) Color.White else Color.LightGray,
+                            color = if (active) palette.onAccentContainer else palette.textSecondary,
                             fontSize = 12.sp,
                             fontFamily = TextStyleRegistry.composeFontFamily(font),
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
@@ -290,16 +285,16 @@ fun TextEditorPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Icon(Icons.Default.Animation, contentDescription = null, tint = KeyframeViolet, modifier = Modifier.size(14.dp))
-            Text("Animation", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Icon(Icons.Default.Animation, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(14.dp))
+            Text("Animation", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             items(TextAnimationType.entries, key = { it.name }) { anim ->
                 val active = cfg.animationType == anim
                 Surface(
-                    color = if (active) KeyframeViolet.copy(alpha = 0.24f) else StudioSurfaceVariant,
+                    color = if (active) palette.accentContainer else palette.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (active) KeyframeViolet else StudioBorder),
+                    border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                     modifier = Modifier
                         .height(36.dp)
                         .clip(RoundedCornerShape(8.dp))
@@ -312,7 +307,7 @@ fun TextEditorPanel(
                     ) {
                         Text(
                             text = anim.label,
-                            color = if (active) Color.White else Color.LightGray,
+                            color = if (active) palette.onAccentContainer else palette.textSecondary,
                             fontSize = 11.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                         )
@@ -328,7 +323,7 @@ fun TextEditorPanel(
                 value = cfg.animationSpeed,
                 range = 0.3f..2.5f,
                 displayValue = String.format(Locale.US, "%.1fx", cfg.animationSpeed),
-                accentColor = KeyframeViolet,
+                accentColor = palette.accentPrimary,
                 onValueChange = { onUpdateTextConfig(cfg.copy(animationSpeed = it)) }
             )
         }
@@ -337,7 +332,7 @@ fun TextEditorPanel(
             value = cfg.fontSizeSp,
             range = 14f..72f,
             displayValue = "${cfg.fontSizeSp.toInt()}sp",
-            accentColor = PlayheadAmber,
+            accentColor = palette.accentPrimary,
             onValueChange = { onUpdateTextConfig(cfg.copy(fontSizeSp = it)) }
         )
         TextSliderRow(
@@ -345,7 +340,7 @@ fun TextEditorPanel(
             value = cfg.letterSpacing,
             range = 0f..14f,
             displayValue = String.format(Locale.US, "%.1f", cfg.letterSpacing),
-            accentColor = MotionCyan,
+            accentColor = palette.accentPrimary,
             onValueChange = { onUpdateTextConfig(cfg.copy(letterSpacing = it)) }
         )
         TextSliderRow(
@@ -353,7 +348,7 @@ fun TextEditorPanel(
             value = cfg.strokeWidth,
             range = 0f..10f,
             displayValue = String.format(Locale.US, "%.1fpx", cfg.strokeWidth),
-            accentColor = MotionCyan,
+            accentColor = palette.accentPrimary,
             onValueChange = { onUpdateTextConfig(cfg.copy(strokeWidth = it)) }
         )
 
@@ -367,15 +362,20 @@ fun TextEditorPanel(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(StudioSurfaceVariant)
+                    .background(palette.surfaceVariant)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                Icon(Icons.Default.FormatBold, contentDescription = null, tint = Color.LightGray, modifier = Modifier.size(14.dp))
-                Text("Bold", color = Color.White, fontSize = 11.sp)
+                Icon(Icons.Default.FormatBold, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(14.dp))
+                Text("Bold", color = palette.textPrimary, fontSize = 11.sp)
                 Switch(
                     checked = cfg.isBold,
                     onCheckedChange = { onUpdateTextConfig(cfg.copy(isBold = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = PlayheadAmber),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccentPrimary,
+                        checkedTrackColor = palette.accentPrimary,
+                        uncheckedThumbColor = palette.textMuted,
+                        uncheckedTrackColor = palette.surface
+                    ),
                     modifier = Modifier.testTag("text_bold_toggle")
                 )
             }
@@ -384,14 +384,19 @@ fun TextEditorPanel(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(StudioSurfaceVariant)
+                    .background(palette.surfaceVariant)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                Text("Drop Shadow", color = Color.White, fontSize = 11.sp)
+                Text("Drop Shadow", color = palette.textPrimary, fontSize = 11.sp)
                 Switch(
                     checked = cfg.shadowEnabled,
                     onCheckedChange = { onUpdateTextConfig(cfg.copy(shadowEnabled = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = MotionCyan),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccentPrimary,
+                        checkedTrackColor = palette.accentPrimary,
+                        uncheckedThumbColor = palette.textMuted,
+                        uncheckedTrackColor = palette.surface
+                    ),
                     modifier = Modifier.testTag("text_shadow_toggle")
                 )
             }
@@ -400,14 +405,19 @@ fun TextEditorPanel(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(StudioSurfaceVariant)
+                    .background(palette.surfaceVariant)
                     .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
-                Text("Backdrop Pill", color = Color.White, fontSize = 11.sp)
+                Text("Backdrop Pill", color = palette.textPrimary, fontSize = 11.sp)
                 Switch(
                     checked = cfg.hasBackgroundPill,
                     onCheckedChange = { onUpdateTextConfig(cfg.copy(hasBackgroundPill = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = KeyframeViolet),
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccentPrimary,
+                        checkedTrackColor = palette.accentPrimary,
+                        uncheckedThumbColor = palette.textMuted,
+                        uncheckedTrackColor = palette.surface
+                    ),
                     modifier = Modifier.testTag("text_pill_toggle")
                 )
             }
@@ -446,6 +456,7 @@ private fun TextSliderRow(
     accentColor: Color,
     onValueChange: (Float) -> Unit
 ) {
+    val palette = studioPalette()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -455,7 +466,7 @@ private fun TextSliderRow(
     ) {
         Text(
             text = label,
-            color = Color.LightGray,
+            color = palette.textSecondary,
             fontSize = 11.sp,
             modifier = Modifier.width(66.dp)
         )
@@ -466,7 +477,7 @@ private fun TextSliderRow(
             colors = SliderDefaults.colors(
                 thumbColor = accentColor,
                 activeTrackColor = accentColor,
-                inactiveTrackColor = StudioBorder
+                inactiveTrackColor = palette.border
             ),
             modifier = Modifier.weight(1f)
         )
@@ -487,6 +498,7 @@ private fun SwatchRow(
     selectedHex: Long,
     onSelect: (Long) -> Unit
 ) {
+    val palette = studioPalette()
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -494,7 +506,7 @@ private fun SwatchRow(
     ) {
         Text(
             text = label,
-            color = Color.LightGray,
+            color = palette.textSecondary,
             fontSize = 11.sp,
             modifier = Modifier.width(68.dp)
         )
@@ -507,7 +519,7 @@ private fun SwatchRow(
                     .background(Color(hex))
                     .border(
                         width = if (selected) 2.dp else 1.dp,
-                        color = if (selected) Color.White else StudioBorder,
+                        color = if (selected) palette.accentPrimary else palette.border,
                         shape = CircleShape
                     )
                     .clickable { onSelect(hex) }

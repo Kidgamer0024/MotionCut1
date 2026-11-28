@@ -73,15 +73,7 @@ import com.example.engine.RecordedVoiceOver
 import com.example.engine.VoiceOverRecorderEngine
 import com.example.util.MediaRecordingFeature
 import com.example.util.rememberMediaPermissionState
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurface
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 
 @Composable
 fun VoiceOverRecordSheet(
@@ -93,6 +85,7 @@ fun VoiceOverRecordSheet(
     audioSynthesizerEngine: AudioSynthesizerEngine? = null
 ) {
     val context = LocalContext.current
+    val palette = studioPalette()
     val micPermissionState = rememberMediaPermissionState(
         feature = MediaRecordingFeature.MICROPHONE_ONLY
     ) { granted, _ ->
@@ -134,15 +127,15 @@ fun VoiceOverRecordSheet(
                         1.5.dp,
                         Brush.linearGradient(
                             listOf(
-                                CutRose.copy(alpha = 0.8f),
-                                KeyframeViolet.copy(alpha = 0.8f)
+                                palette.danger.copy(alpha = 0.8f),
+                                palette.accentPrimary.copy(alpha = 0.8f)
                             )
                         )
                     ),
                     RoundedCornerShape(24.dp)
                 )
                 .testTag("voiceover_record_dialog"),
-            color = StudioDarkBg
+            color = palette.darkBg
         ) {
             Column(
                 modifier = Modifier
@@ -162,14 +155,14 @@ fun VoiceOverRecordSheet(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = CutRose.copy(alpha = 0.2f),
-                            border = BorderStroke(1.dp, CutRose)
+                            color = palette.danger.copy(alpha = 0.2f),
+                            border = BorderStroke(1.dp, palette.danger)
                         ) {
                             Box(modifier = Modifier.padding(6.dp)) {
                                 Icon(
                                     imageVector = Icons.Default.Mic,
                                     contentDescription = null,
-                                    tint = CutRose,
+                                    tint = palette.danger,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -178,14 +171,14 @@ fun VoiceOverRecordSheet(
                             Text(
                                 text = "Voice-over Studio",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 17.sp
                             )
                             Text(
                                 text = "Record audio track directly at playhead",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray,
+                                color = palette.textMuted,
                                 fontSize = 11.sp
                             )
                         }
@@ -203,7 +196,7 @@ fun VoiceOverRecordSheet(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
-                            tint = Color.LightGray,
+                            tint = palette.textSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -214,8 +207,8 @@ fun VoiceOverRecordSheet(
                 // Timecode & Track Info Bar
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = StudioSurfaceVariant,
-                    border = BorderStroke(1.dp, StudioBorder),
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -230,13 +223,13 @@ fun VoiceOverRecordSheet(
                             Text(
                                 text = "Insertion Playhead:",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray,
+                                color = palette.textMuted,
                                 fontSize = 11.sp
                             )
                             Text(
                                 text = formatTimecode(playheadTimeMs),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MotionCyan,
+                                color = palette.accentPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.sp
@@ -246,12 +239,12 @@ fun VoiceOverRecordSheet(
                         // Target Track Badge
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = KeyframeViolet.copy(alpha = 0.25f),
-                            border = BorderStroke(1.dp, KeyframeViolet.copy(alpha = 0.5f))
+                            color = palette.accentContainer,
+                            border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.5f))
                         ) {
                             Text(
-                                text = "Audio Track 🎙️",
-                                color = KeyframeViolet,
+                                text = "Audio Track",
+                                color = palette.onAccentContainer,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -266,8 +259,8 @@ fun VoiceOverRecordSheet(
                 if (!hasRecordPermission) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = StudioCardBg),
-                        border = BorderStroke(1.dp, PlayheadAmber.copy(alpha = 0.5f)),
+                        colors = CardDefaults.cardColors(containerColor = palette.cardBg),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.5f)),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Column(
@@ -277,14 +270,14 @@ fun VoiceOverRecordSheet(
                             Icon(
                                 imageVector = Icons.Default.MicOff,
                                 contentDescription = null,
-                                tint = PlayheadAmber,
+                                tint = palette.accentPrimary,
                                 modifier = Modifier.size(36.dp)
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = "Microphone Access Required",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(4.dp))
@@ -295,7 +288,7 @@ fun VoiceOverRecordSheet(
                                     "To record live voice-over commentary directly synchronized with your video, please grant microphone permissions."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.LightGray,
+                                color = palette.textSecondary,
                                 fontSize = 11.sp,
                                 lineHeight = 16.sp
                             )
@@ -304,8 +297,8 @@ fun VoiceOverRecordSheet(
                                 Button(
                                     onClick = { micPermissionState.openAppSettings() },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = PlayheadAmber,
-                                        contentColor = Color.Black
+                                        containerColor = palette.accentPrimary,
+                                        contentColor = palette.onAccentPrimary
                                     ),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth().testTag("open_mic_settings_button")
@@ -318,8 +311,8 @@ fun VoiceOverRecordSheet(
                                         micPermissionState.launchRequest(MediaRecordingFeature.MICROPHONE_ONLY)
                                     },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = PlayheadAmber,
-                                        contentColor = Color.Black
+                                        containerColor = palette.accentPrimary,
+                                        contentColor = palette.onAccentPrimary
                                     ),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier.fillMaxWidth().testTag("grant_mic_permission_button")
@@ -335,8 +328,8 @@ fun VoiceOverRecordSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(140.dp),
-                        colors = CardDefaults.cardColors(containerColor = StudioSurface),
-                        border = BorderStroke(1.dp, if (isRecording) CutRose.copy(alpha = 0.6f) else StudioBorder),
+                        colors = CardDefaults.cardColors(containerColor = palette.surface),
+                        border = BorderStroke(1.dp, if (isRecording) palette.danger.copy(alpha = 0.6f) else palette.border),
                         shape = RoundedCornerShape(16.dp)
                     ) {
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -363,7 +356,7 @@ fun VoiceOverRecordSheet(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
-                                            .background(if (isRecording) CutRose else Color.Gray)
+                                            .background(if (isRecording) palette.danger else palette.textMuted)
                                     )
                                     Text(
                                         text = if (isRecording) {
@@ -373,7 +366,7 @@ fun VoiceOverRecordSheet(
                                                 else -> "MIC FALLBACK"
                                             }
                                         } else "STANDBY",
-                                        color = if (isRecording) CutRose else Color.Gray,
+                                        color = if (isRecording) palette.danger else palette.textMuted,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -381,7 +374,7 @@ fun VoiceOverRecordSheet(
 
                                 Text(
                                     text = "${currentDecibels.toInt()} dB",
-                                    color = if (currentDecibels > -10f) CutRose else MotionCyan,
+                                    color = if (currentDecibels > -10f) palette.danger else palette.accentPrimary,
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
                                     fontWeight = FontWeight.SemiBold
@@ -395,7 +388,7 @@ fun VoiceOverRecordSheet(
                     // Timer Counter Display
                     Text(
                         text = formatTimer(recordingDurationMs),
-                        color = if (isRecording) Color.White else Color.LightGray,
+                        color = if (isRecording) palette.textPrimary else palette.textSecondary,
                         fontSize = 32.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
@@ -419,13 +412,13 @@ fun VoiceOverRecordSheet(
                                     },
                                     modifier = Modifier
                                         .size(46.dp)
-                                        .border(BorderStroke(1.dp, StudioBorder), CircleShape)
+                                        .border(BorderStroke(1.dp, palette.border), CircleShape)
                                         .testTag("pause_resume_recording_button")
                                 ) {
                                     Icon(
                                         imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
                                         contentDescription = if (isPaused) "Resume" else "Pause",
-                                        tint = PlayheadAmber,
+                                        tint = palette.accentPrimary,
                                         modifier = Modifier.size(24.dp)
                                     )
                                 }
@@ -449,13 +442,13 @@ fun VoiceOverRecordSheet(
                                     onClick = { recorderEngine.cancelRecording() },
                                     modifier = Modifier
                                         .size(46.dp)
-                                        .border(BorderStroke(1.dp, StudioBorder), CircleShape)
+                                        .border(BorderStroke(1.dp, palette.border), CircleShape)
                                         .testTag("cancel_recording_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "Cancel Recording",
-                                        tint = Color.Gray,
+                                        tint = palette.textMuted,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -467,10 +460,10 @@ fun VoiceOverRecordSheet(
                             text = recorderError ?: if (isRecording) {
                                 "Tap square to stop & review"
                             } else {
-                                "Tap red button to start voice-over"
+                                "Tap button to start voice-over"
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (recorderError != null) PlayheadAmber else Color.Gray,
+                            color = if (recorderError != null) palette.accentTertiary else palette.textMuted,
                             fontSize = 11.sp
                         )
                     } else {
@@ -479,8 +472,8 @@ fun VoiceOverRecordSheet(
                         val isPreviewingThis = isPreviewPlaying && currentPreviewId == recorded.id
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            colors = CardDefaults.cardColors(containerColor = StudioSurfaceVariant),
-                            border = BorderStroke(1.dp, MotionCyan.copy(alpha = 0.5f)),
+                            colors = CardDefaults.cardColors(containerColor = palette.surfaceVariant),
+                            border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.5f)),
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
@@ -496,20 +489,20 @@ fun VoiceOverRecordSheet(
                                         Icon(
                                             imageVector = Icons.Default.Check,
                                             contentDescription = null,
-                                            tint = MotionCyan,
+                                            tint = palette.accentPrimary,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Text(
                                             text = recorded.title,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = Color.White,
+                                            color = palette.textPrimary,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
                                     Text(
                                         text = "${(recorded.durationMs / 1000f * 10).toInt() / 10f}s" +
                                             if (recorded.fileUri != null) " • WAV" else "",
-                                        color = MotionCyan,
+                                        color = palette.accentPrimary,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 11.sp
                                     )
@@ -519,7 +512,7 @@ fun VoiceOverRecordSheet(
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = recorderError ?: "No microphone audio samples were captured.",
-                                        color = PlayheadAmber,
+                                        color = palette.accentTertiary,
                                         fontSize = 11.sp,
                                         lineHeight = 14.sp
                                     )
@@ -547,22 +540,22 @@ fun VoiceOverRecordSheet(
                                             },
                                             modifier = Modifier.height(44.dp).testTag("preview_voiceover_button"),
                                             shape = RoundedCornerShape(8.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                                             border = BorderStroke(
                                                 1.dp,
-                                                if (isPreviewingThis) MotionCyan else StudioBorder
+                                                if (isPreviewingThis) palette.accentPrimary else palette.border
                                             )
                                         ) {
                                             Icon(
                                                 imageVector = if (isPreviewingThis) Icons.Default.Stop else Icons.Default.PlayArrow,
                                                 contentDescription = if (isPreviewingThis) "Stop preview" else "Play preview",
-                                                tint = MotionCyan,
+                                                tint = palette.accentPrimary,
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = if (isPreviewingThis) "Stop" else "Play",
-                                                fontSize = 11.sp,
-                                                color = Color.White
+                                                fontSize = 11.sp
                                             )
                                         }
                                     }
@@ -576,11 +569,12 @@ fun VoiceOverRecordSheet(
                                         },
                                         modifier = Modifier.weight(1f).height(44.dp).testTag("retake_voiceover_button"),
                                         shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, StudioBorder)
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
+                                        border = BorderStroke(1.dp, palette.border)
                                     ) {
                                         Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Retake", fontSize = 11.sp, color = Color.White)
+                                        Text("Retake", fontSize = 11.sp)
                                     }
 
                                     // Insert & Save Button
@@ -592,8 +586,8 @@ fun VoiceOverRecordSheet(
                                         modifier = Modifier.weight(1.4f).height(44.dp).testTag("insert_voiceover_button"),
                                         shape = RoundedCornerShape(8.dp),
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = MotionCyan,
-                                            contentColor = Color.Black
+                                            containerColor = palette.accentPrimary,
+                                            contentColor = palette.onAccentPrimary
                                         )
                                     ) {
                                         Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -616,6 +610,7 @@ private fun WaveformVisualizerCanvas(
     isRecording: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     Canvas(modifier = modifier) {
         val width = size.width
         val height = size.height
@@ -623,7 +618,7 @@ private fun WaveformVisualizerCanvas(
 
         // Center baseline
         drawLine(
-            color = Color.White.copy(alpha = 0.12f),
+            color = palette.textPrimary.copy(alpha = 0.14f),
             start = Offset(0f, centerY),
             end = Offset(width, centerY),
             strokeWidth = 1f
@@ -641,13 +636,13 @@ private fun WaveformVisualizerCanvas(
             val top = centerY - barHeight / 2f
 
             val barColor = if (!isRecording) {
-                Color.Gray.copy(alpha = 0.4f)
+                palette.textMuted.copy(alpha = 0.4f)
             } else if (amp > 0.82f) {
-                CutRose
+                palette.danger
             } else if (amp > 0.55f) {
-                PlayheadAmber
+                palette.accentTertiary
             } else {
-                MotionCyan
+                palette.accentPrimary
             }
 
             drawRoundRect(
@@ -665,6 +660,7 @@ private fun RecordTriggerButton(
     isRecording: Boolean,
     onClick: () -> Unit
 ) {
+    val palette = studioPalette()
     val infiniteTransition = rememberInfiniteTransition(label = "pulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 1.0f,
@@ -686,13 +682,13 @@ private fun RecordTriggerButton(
                 modifier = Modifier
                     .size(76.dp * pulseScale)
                     .clip(CircleShape)
-                    .background(CutRose.copy(alpha = 0.25f))
+                    .background(palette.danger.copy(alpha = 0.25f))
             )
         }
 
         Surface(
             shape = CircleShape,
-            color = CutRose,
+            color = palette.danger,
             shadowElevation = 8.dp,
             modifier = Modifier
                 .size(62.dp)

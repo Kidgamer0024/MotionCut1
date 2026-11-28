@@ -75,8 +75,6 @@ import com.example.model.NullConfig
 import com.example.model.NullMarkerStyle
 import com.example.model.Project
 import com.example.model.ProxyStatus
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.SuccessEmerald
 import com.example.ui.theme.studioPalette
 import java.util.Locale
 
@@ -190,7 +188,7 @@ fun RigOptionsPanel(
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(
                     1.dp,
-                    if (hardwareAccelerationEnabled) MotionCyan.copy(alpha = 0.45f) else palette.border
+                    if (hardwareAccelerationEnabled) palette.accentPrimary.copy(alpha = 0.45f) else palette.border
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -210,7 +208,7 @@ fun RigOptionsPanel(
                             Icon(
                                 imageVector = Icons.Default.Memory,
                                 contentDescription = null,
-                                tint = if (hardwareAccelerationEnabled) MotionCyan else palette.textMuted,
+                                tint = if (hardwareAccelerationEnabled) palette.accentPrimary else palette.textMuted,
                                 modifier = Modifier.size(16.dp)
                             )
                             Column {
@@ -222,7 +220,7 @@ fun RigOptionsPanel(
                                 )
                                 Text(
                                     text = "${pipelineTelemetry.backend.label} • ${String.format(Locale.US, "%.0f", pipelineTelemetry.estimatedFps)} FPS",
-                                    color = if (hardwareAccelerationEnabled) SuccessEmerald else palette.textMuted,
+                                    color = if (hardwareAccelerationEnabled) palette.success else palette.textMuted,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -234,7 +232,9 @@ fun RigOptionsPanel(
                             onCheckedChange = { onToggleHardwareAcceleration() },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = palette.onAccentPrimary,
-                                checkedTrackColor = MotionCyan
+                                checkedTrackColor = palette.accentPrimary,
+                                uncheckedThumbColor = palette.textMuted,
+                                uncheckedTrackColor = palette.darkBg
                             ),
                             modifier = Modifier.testTag("hw_pipeline_toggle_switch")
                         )
@@ -263,11 +263,11 @@ fun RigOptionsPanel(
                             PreviewRenderScale.entries.forEach { scale ->
                                 val selected = scale == previewRenderScale
                                 Surface(
-                                    color = if (selected) MotionCyan else palette.cardBg,
+                                    color = if (selected) palette.accentPrimary else palette.cardBg,
                                     shape = RoundedCornerShape(8.dp),
                                     border = BorderStroke(
                                         1.dp,
-                                        if (selected) MotionCyan else palette.border
+                                        if (selected) palette.accentPrimary else palette.border
                                     ),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
@@ -276,7 +276,7 @@ fun RigOptionsPanel(
                                 ) {
                                     Text(
                                         text = scale.label,
-                                        color = if (selected) Color.Black else palette.textSecondary,
+                                        color = if (selected) palette.onAccentPrimary else palette.textSecondary,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -426,7 +426,9 @@ fun RigOptionsPanel(
                             },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = palette.onAccentPrimary,
-                                checkedTrackColor = palette.accentPrimary
+                                checkedTrackColor = palette.accentPrimary,
+                                uncheckedThumbColor = palette.textMuted,
+                                uncheckedTrackColor = palette.darkBg
                             ),
                             modifier = Modifier.testTag("motion_blur_switch")
                         )
@@ -494,7 +496,7 @@ fun RigOptionsPanel(
                                 Text("720p Editing Proxy", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     text = "${selectedClip.proxyStatus.label} • ${if (useProxies) "Proxy Mode ON" else "Full Res"}",
-                                    color = if (selectedClip.proxyStatus == ProxyStatus.READY) Color(0xFF10B981) else palette.textMuted,
+                                    color = if (selectedClip.proxyStatus == ProxyStatus.READY) palette.success else palette.textMuted,
                                     fontSize = 10.sp
                                 )
                             }
@@ -527,7 +529,9 @@ fun RigOptionsPanel(
                                     onCheckedChange = { onToggleUseProxies() },
                                     colors = SwitchDefaults.colors(
                                         checkedThumbColor = palette.onAccentPrimary,
-                                        checkedTrackColor = palette.accentPrimary
+                                        checkedTrackColor = palette.accentPrimary,
+                                        uncheckedThumbColor = palette.textMuted,
+                                        uncheckedTrackColor = palette.darkBg
                                     ),
                                     modifier = Modifier.testTag("use_proxies_switch")
                                 )

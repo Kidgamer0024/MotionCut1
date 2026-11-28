@@ -33,10 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.HslAdjustment
 import com.example.model.HslBand
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioDarkBg
+import com.example.ui.theme.studioPalette
 
 @Composable
 fun HslSecondaryEditor(
@@ -44,13 +41,14 @@ fun HslSecondaryEditor(
     onUpdateAdjustment: (HslBand, HslAdjustment) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     var selectedBand by remember { mutableStateOf(HslBand.RED) }
     val currentAdj = adjustments[selectedBand] ?: HslAdjustment()
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
             .padding(10.dp)
     ) {
         // Color Band Swatches
@@ -67,7 +65,7 @@ fun HslSecondaryEditor(
                         .background(Color(band.baseColorHex))
                         .border(
                             width = if (isSelected) 3.dp else 1.dp,
-                            color = if (isSelected) Color.White else StudioBorder,
+                            color = if (isSelected) palette.textPrimary else palette.border,
                             shape = CircleShape
                         )
                         .clickable { selectedBand = band },
@@ -101,7 +99,7 @@ fun HslSecondaryEditor(
             value = currentAdj.hueShift,
             valueRange = -180f..180f,
             unit = "°",
-            activeColor = MotionCyan,
+            activeColor = palette.accentPrimary,
             onValueChange = { onUpdateAdjustment(selectedBand, currentAdj.copy(hueShift = it)) }
         )
 
@@ -111,7 +109,7 @@ fun HslSecondaryEditor(
             value = currentAdj.saturation,
             valueRange = -100f..100f,
             unit = "%",
-            activeColor = PlayheadAmber,
+            activeColor = palette.accentSecondary,
             onValueChange = { onUpdateAdjustment(selectedBand, currentAdj.copy(saturation = it)) }
         )
 
@@ -121,7 +119,7 @@ fun HslSecondaryEditor(
             value = currentAdj.luminance,
             valueRange = -100f..100f,
             unit = "%",
-            activeColor = Color.White,
+            activeColor = palette.textPrimary,
             onValueChange = { onUpdateAdjustment(selectedBand, currentAdj.copy(luminance = it)) }
         )
     }
@@ -136,6 +134,7 @@ private fun HslSliderRow(
     activeColor: Color,
     onValueChange: (Float) -> Unit
 ) {
+    val palette = studioPalette()
     Row(
         modifier = Modifier.fillMaxWidth().height(36.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -144,7 +143,7 @@ private fun HslSliderRow(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.LightGray,
+            color = palette.textSecondary,
             modifier = Modifier.size(width = 70.dp, height = 18.dp),
             fontSize = 11.sp
         )
@@ -156,7 +155,7 @@ private fun HslSliderRow(
             colors = SliderDefaults.colors(
                 thumbColor = activeColor,
                 activeTrackColor = activeColor,
-                inactiveTrackColor = StudioBorder
+                inactiveTrackColor = palette.border
             ),
             modifier = Modifier.weight(1f)
         )

@@ -56,15 +56,7 @@ import androidx.compose.ui.unit.sp
 import com.example.model.ClipItem
 import com.example.model.ClipType
 import com.example.model.Project
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurface
-import com.example.ui.theme.StudioSurfaceVariant
-import com.example.ui.theme.SuccessEmerald
+import com.example.ui.theme.studioPalette
 import kotlin.math.roundToInt
 
 @Composable
@@ -84,6 +76,7 @@ fun CameraTrackerPanel(
     ) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     val allClips = remember(project) { project.tracks.flatMap { it.clips } }
     val videoClips = remember(allClips) {
         allClips.filter { it.type == ClipType.VIDEO_SAMPLE && it.mediaUri != null }
@@ -126,7 +119,7 @@ fun CameraTrackerPanel(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
             .padding(10.dp)
             .testTag("camera_tracker_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -141,10 +134,10 @@ fun CameraTrackerPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Default.TrackChanges, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.TrackChanges, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(16.dp))
                 Text(
                     text = "2D Optical Camera Tracker",
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )
@@ -154,13 +147,13 @@ fun CameraTrackerPanel(
                 val avgConf = resolvedTarget?.cameraTrackPoints
                     ?.map { it.confidence }?.average()?.let { (it * 100).roundToInt() } ?: 100
                 Surface(
-                    color = SuccessEmerald.copy(alpha = 0.2f),
+                    color = palette.accentContainer,
                     shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, SuccessEmerald)
+                    border = BorderStroke(1.dp, palette.success)
                 ) {
                     Text(
                         text = "$pointCount pts • $avgConf% conf",
-                        color = SuccessEmerald,
+                        color = palette.success,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
@@ -170,17 +163,17 @@ fun CameraTrackerPanel(
         }
 
         // Source Video Picker
-        Text("Source Video Clip", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text("Source Video Clip", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         if (videoClips.isEmpty()) {
             Surface(
-                color = StudioCardBg,
+                color = palette.cardBg,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, PlayheadAmber.copy(alpha = 0.5f)),
+                border = BorderStroke(1.dp, palette.accentTertiary.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = "Add a device video clip to track real camera motion across frames.",
-                    color = PlayheadAmber,
+                    color = palette.accentTertiary,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(10.dp)
                 )
@@ -190,9 +183,9 @@ fun CameraTrackerPanel(
                 items(videoClips, key = { it.id }) { clip ->
                     val active = clip.id == resolvedSource?.id
                     Surface(
-                        color = if (active) MotionCyan.copy(alpha = 0.22f) else StudioSurfaceVariant,
+                        color = if (active) palette.accentContainer else palette.surfaceVariant,
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, if (active) MotionCyan else StudioBorder),
+                        border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                         modifier = Modifier
                             .height(34.dp)
                             .clip(RoundedCornerShape(8.dp))
@@ -201,7 +194,7 @@ fun CameraTrackerPanel(
                         Box(modifier = Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                             Text(
                                 text = clip.title,
-                                color = if (active) MotionCyan else Color.White,
+                                color = if (active) palette.onAccentContainer else palette.textPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                                 maxLines = 1,
@@ -219,10 +212,10 @@ fun CameraTrackerPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Track Target Region (Tap or Drag)", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("Track Target Region (Tap or Drag)", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             Text(
                 text = "X ${(roiX * 100).roundToInt()}% • Y ${(roiY * 100).roundToInt()}%",
-                color = PlayheadAmber,
+                color = palette.accentPrimary,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -232,8 +225,8 @@ fun CameraTrackerPanel(
                 .fillMaxWidth()
                 .height(112.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(StudioSurface)
-                .border(1.dp, StudioBorder, RoundedCornerShape(10.dp))
+                .background(palette.surface)
+                .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                 .testTag("tracker_roi_pad")
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
@@ -254,13 +247,13 @@ fun CameraTrackerPanel(
                 val stepY = size.height / 4f
                 for (i in 1..3) {
                     drawLine(
-                        color = StudioBorder.copy(alpha = 0.55f),
+                        color = palette.border.copy(alpha = 0.55f),
                         start = Offset(stepX * i, 0f),
                         end = Offset(stepX * i, size.height),
                         strokeWidth = 1f
                     )
                     drawLine(
-                        color = StudioBorder.copy(alpha = 0.55f),
+                        color = palette.border.copy(alpha = 0.55f),
                         start = Offset(0f, stepY * i),
                         end = Offset(size.width, stepY * i),
                         strokeWidth = 1f
@@ -269,25 +262,25 @@ fun CameraTrackerPanel(
                 val cx = roiX * size.width
                 val cy = roiY * size.height
                 drawLine(
-                    color = MotionCyan.copy(alpha = 0.7f),
+                    color = palette.accentPrimary.copy(alpha = 0.7f),
                     start = Offset(cx, 0f),
                     end = Offset(cx, size.height),
                     strokeWidth = 1.5f
                 )
                 drawLine(
-                    color = MotionCyan.copy(alpha = 0.7f),
+                    color = palette.accentPrimary.copy(alpha = 0.7f),
                     start = Offset(0f, cy),
                     end = Offset(size.width, cy),
                     strokeWidth = 1.5f
                 )
                 drawRect(
-                    color = PlayheadAmber,
+                    color = palette.accentTertiary,
                     topLeft = Offset(cx - 18f, cy - 18f),
                     size = Size(36f, 36f),
                     style = Stroke(width = 2.5f)
                 )
                 drawCircle(
-                    color = PlayheadAmber,
+                    color = palette.accentTertiary,
                     radius = 4f,
                     center = Offset(cx, cy)
                 )
@@ -300,9 +293,9 @@ fun CameraTrackerPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                color = if (!stabilizeMode) MotionCyan.copy(alpha = 0.22f) else StudioSurfaceVariant,
+                color = if (!stabilizeMode) palette.accentContainer else palette.surfaceVariant,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, if (!stabilizeMode) MotionCyan else StudioBorder),
+                border = BorderStroke(1.dp, if (!stabilizeMode) palette.accentPrimary else palette.border),
                 modifier = Modifier
                     .weight(1f)
                     .height(38.dp)
@@ -313,16 +306,16 @@ fun CameraTrackerPanel(
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = "Follow Motion",
-                        color = if (!stabilizeMode) MotionCyan else Color.LightGray,
+                        color = if (!stabilizeMode) palette.onAccentContainer else palette.textSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
             Surface(
-                color = if (stabilizeMode) KeyframeViolet.copy(alpha = 0.25f) else StudioSurfaceVariant,
+                color = if (stabilizeMode) palette.accentContainer else palette.surfaceVariant,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, if (stabilizeMode) KeyframeViolet else StudioBorder),
+                border = BorderStroke(1.dp, if (stabilizeMode) palette.accentPrimary else palette.border),
                 modifier = Modifier
                     .weight(1f)
                     .height(38.dp)
@@ -333,7 +326,7 @@ fun CameraTrackerPanel(
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = "Stabilize Camera",
-                        color = if (stabilizeMode) Color.White else Color.LightGray,
+                        color = if (stabilizeMode) palette.onAccentContainer else palette.textSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -343,14 +336,14 @@ fun CameraTrackerPanel(
 
         // Target Layer to Receive Keyframes
         if (allClips.isNotEmpty()) {
-            Text("Apply Keyframes To Layer", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text("Apply Keyframes To Layer", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(allClips.filter { it.type != ClipType.AUDIO }, key = { "tgt_${it.id}" }) { clip ->
                     val active = clip.id == resolvedTarget?.id
                     Surface(
-                        color = if (active) KeyframeViolet.copy(alpha = 0.24f) else StudioSurfaceVariant,
+                        color = if (active) palette.accentContainer else palette.surfaceVariant,
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, if (active) KeyframeViolet else StudioBorder),
+                        border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                         modifier = Modifier
                             .height(34.dp)
                             .clip(RoundedCornerShape(8.dp))
@@ -359,7 +352,7 @@ fun CameraTrackerPanel(
                         Box(modifier = Modifier.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                             Text(
                                 text = if (clip.id == resolvedSource?.id) "${clip.title} (Self)" else clip.title,
-                                color = if (active) Color.White else Color.LightGray,
+                                color = if (active) palette.onAccentContainer else palette.textSecondary,
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -376,9 +369,9 @@ fun CameraTrackerPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                color = StudioSurfaceVariant,
+                color = palette.surfaceVariant,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioBorder),
+                border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier.weight(1f)
             ) {
                 Row(
@@ -386,19 +379,24 @@ fun CameraTrackerPanel(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Position X/Y", color = Color.White, fontSize = 11.sp)
+                    Text("Position X/Y", color = palette.textPrimary, fontSize = 11.sp)
                     Switch(
                         checked = applyTranslation,
                         onCheckedChange = { applyTranslation = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = MotionCyan),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = palette.onAccentPrimary,
+                            checkedTrackColor = palette.accentPrimary,
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.surface
+                        ),
                         modifier = Modifier.testTag("track_translation_switch")
                     )
                 }
             }
             Surface(
-                color = StudioSurfaceVariant,
+                color = palette.surfaceVariant,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioBorder),
+                border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier.weight(1f)
             ) {
                 Row(
@@ -406,11 +404,16 @@ fun CameraTrackerPanel(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Scale / Zoom", color = Color.White, fontSize = 11.sp)
+                    Text("Scale / Zoom", color = palette.textPrimary, fontSize = 11.sp)
                     Switch(
                         checked = applyScale,
                         onCheckedChange = { applyScale = it },
-                        colors = SwitchDefaults.colors(checkedThumbColor = PlayheadAmber),
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = palette.onAccentPrimary,
+                            checkedTrackColor = palette.accentPrimary,
+                            uncheckedThumbColor = palette.textMuted,
+                            uncheckedTrackColor = palette.surface
+                        ),
                         modifier = Modifier.testTag("track_scale_switch")
                     )
                 }
@@ -419,14 +422,14 @@ fun CameraTrackerPanel(
 
         if (!statusMessage.isNullOrBlank()) {
             Surface(
-                color = StudioCardBg,
+                color = palette.cardBg,
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, StudioBorder),
+                border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = statusMessage,
-                    color = MotionCyan,
+                    color = palette.accentPrimary,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(10.dp)
                 )
@@ -441,10 +444,10 @@ fun CameraTrackerPanel(
             },
             enabled = !isTracking && resolvedSource != null && resolvedSource.type == ClipType.VIDEO_SAMPLE && resolvedSource.mediaUri != null,
             colors = ButtonDefaults.buttonColors(
-                containerColor = MotionCyan,
-                contentColor = Color.Black,
-                disabledContainerColor = StudioSurfaceVariant,
-                disabledContentColor = Color.Gray
+                containerColor = palette.accentPrimary,
+                contentColor = palette.onAccentPrimary,
+                disabledContainerColor = palette.surfaceVariant,
+                disabledContentColor = palette.textMuted
             ),
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
@@ -454,7 +457,7 @@ fun CameraTrackerPanel(
         ) {
             if (isTracking) {
                 CircularProgressIndicator(
-                    color = MotionCyan,
+                    color = palette.accentPrimary,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(16.dp)
                 )

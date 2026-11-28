@@ -73,15 +73,7 @@ import com.example.model.ExportPreset
 import com.example.model.ExportResolution
 import com.example.model.FrameRate
 import com.example.model.Project
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
-import com.example.ui.theme.SuccessEmerald
+import com.example.ui.theme.studioPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -105,6 +97,7 @@ fun ExportRenderDialog(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val palette = studioPalette()
     var selectedRes by remember(project.id) { mutableStateOf(project.resolution) }
     var selectedFps by remember(project.id) { mutableStateOf(project.frameRate) }
     var selectedBitrateMbps by remember(project.id) { mutableFloatStateOf(project.resolution.bitrateMbps) }
@@ -168,9 +161,9 @@ fun ExportRenderDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, StudioBorder, RoundedCornerShape(16.dp))
+                .border(1.dp, palette.border, RoundedCornerShape(16.dp))
                 .testTag("export_render_dialog"),
-            color = StudioDarkBg
+            color = palette.darkBg
         ) {
             Column(
                 modifier = Modifier
@@ -190,7 +183,7 @@ fun ExportRenderDialog(
                         Icon(
                             imageVector = if (batchTabActive) Icons.Default.Queue else Icons.Default.Movie,
                             contentDescription = null,
-                            tint = MotionCyan,
+                            tint = palette.accentPrimary,
                             modifier = Modifier.size(22.dp)
                         )
                         Text(
@@ -201,7 +194,7 @@ fun ExportRenderDialog(
                                 else -> "Export Master Video"
                             },
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -220,7 +213,7 @@ fun ExportRenderDialog(
                         Icon(
                             Icons.Default.Close,
                             contentDescription = if (isRendering) "Cancel export" else "Close",
-                            tint = Color.Gray
+                            tint = palette.textMuted
                         )
                     }
                 }
@@ -236,9 +229,9 @@ fun ExportRenderDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
-                            color = if (!batchTabActive) MotionCyan.copy(alpha = 0.20f) else StudioSurfaceVariant,
+                            color = if (!batchTabActive) palette.accentContainer else palette.surfaceVariant,
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (!batchTabActive) MotionCyan else StudioBorder),
+                            border = BorderStroke(1.dp, if (!batchTabActive) palette.accentPrimary else palette.border),
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable(enabled = !isBatchExporting) { batchTabActive = false }
@@ -246,7 +239,7 @@ fun ExportRenderDialog(
                         ) {
                             Text(
                                 text = "Single Export",
-                                color = if (!batchTabActive) MotionCyan else Color.LightGray,
+                                color = if (!batchTabActive) palette.onAccentContainer else palette.textSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
@@ -254,9 +247,9 @@ fun ExportRenderDialog(
                             )
                         }
                         Surface(
-                            color = if (batchTabActive) KeyframeViolet.copy(alpha = 0.22f) else StudioSurfaceVariant,
+                            color = if (batchTabActive) palette.accentContainer else palette.surfaceVariant,
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, if (batchTabActive) KeyframeViolet else StudioBorder),
+                            border = BorderStroke(1.dp, if (batchTabActive) palette.accentPrimary else palette.border),
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { batchTabActive = true }
@@ -264,7 +257,7 @@ fun ExportRenderDialog(
                         ) {
                             Text(
                                 text = "Batch Queue (${batchQueue.size})",
-                                color = if (batchTabActive) KeyframeViolet else Color.LightGray,
+                                color = if (batchTabActive) palette.onAccentContainer else palette.textSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
@@ -290,8 +283,8 @@ fun ExportRenderDialog(
                                     },
                                     enabled = !isBatchExporting,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = MotionCyan.copy(alpha = 0.18f),
-                                        contentColor = MotionCyan
+                                        containerColor = palette.accentContainer,
+                                        contentColor = palette.onAccentContainer
                                     ),
                                     shape = RoundedCornerShape(8.dp),
                                     modifier = Modifier
@@ -308,7 +301,7 @@ fun ExportRenderDialog(
                             if (otherProjects.isNotEmpty()) {
                                 Text(
                                     text = "Add Other Projects",
-                                    color = Color.Gray,
+                                    color = palette.textMuted,
                                     fontSize = 10.sp
                                 )
                                 Row(
@@ -319,16 +312,16 @@ fun ExportRenderDialog(
                                 ) {
                                     otherProjects.forEach { proj ->
                                         Surface(
-                                            color = StudioCardBg,
+                                            color = palette.cardBg,
                                             shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(1.dp, StudioBorder),
+                                            border = BorderStroke(1.dp, palette.border),
                                             modifier = Modifier.clickable(enabled = !isBatchExporting) {
                                                 onAddBatchJob(proj, proj.resolution, proj.frameRate, proj.resolution.bitrateMbps)
                                             }
                                         ) {
                                             Text(
                                                 text = "+ ${proj.title}",
-                                                color = Color.LightGray,
+                                                color = palette.textSecondary,
                                                 fontSize = 10.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
@@ -341,14 +334,14 @@ fun ExportRenderDialog(
 
                             if (batchQueue.isEmpty()) {
                                 Surface(
-                                    color = StudioSurfaceVariant,
+                                    color = palette.surfaceVariant,
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, StudioBorder),
+                                    border = BorderStroke(1.dp, palette.border),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
                                         text = "Queue is empty. Add current or saved projects to batch render sequentially.",
-                                        color = Color.Gray,
+                                        color = palette.textMuted,
                                         fontSize = 11.sp,
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier.padding(16.dp)
@@ -357,9 +350,9 @@ fun ExportRenderDialog(
                             } else {
                                 batchQueue.forEach { job ->
                                     Surface(
-                                        color = StudioCardBg,
+                                        color = palette.cardBg,
                                         shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, StudioBorder),
+                                        border = BorderStroke(1.dp, palette.border),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("batch_job_${job.id}")
@@ -373,7 +366,7 @@ fun ExportRenderDialog(
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
                                                         text = job.projectTitle,
-                                                        color = Color.White,
+                                                        color = palette.textPrimary,
                                                         fontSize = 12.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         maxLines = 1,
@@ -382,10 +375,10 @@ fun ExportRenderDialog(
                                                     Text(
                                                         text = "${job.resolution.label.split(" ").first()} • ${job.frameRate.fps}fps • ${job.bitrateMbps.roundToInt()} Mbps • ${job.status}",
                                                         color = when (job.status) {
-                                                            "Done" -> SuccessEmerald
-                                                            "Failed" -> CutRose
-                                                            "Encoding" -> MotionCyan
-                                                            else -> Color.Gray
+                                                            "Done" -> palette.success
+                                                            "Failed" -> palette.danger
+                                                            "Encoding" -> palette.accentPrimary
+                                                            else -> palette.textMuted
                                                         },
                                                         fontSize = 10.sp
                                                     )
@@ -395,7 +388,7 @@ fun ExportRenderDialog(
                                                         onClick = { onRemoveBatchJob(job.id) },
                                                         modifier = Modifier.size(28.dp)
                                                     ) {
-                                                        Icon(Icons.Default.Delete, contentDescription = "Remove Batch Job", tint = CutRose, modifier = Modifier.size(16.dp))
+                                                        Icon(Icons.Default.Delete, contentDescription = "Remove Batch Job", tint = palette.danger, modifier = Modifier.size(16.dp))
                                                     }
                                                 }
                                             }
@@ -407,8 +400,8 @@ fun ExportRenderDialog(
                                                         .fillMaxWidth()
                                                         .height(4.dp)
                                                         .clip(RoundedCornerShape(2.dp)),
-                                                    color = if (job.status == "Done") SuccessEmerald else MotionCyan,
-                                                    trackColor = StudioSurfaceVariant
+                                                    color = if (job.status == "Done") palette.success else palette.accentPrimary,
+                                                    trackColor = palette.surfaceVariant
                                                 )
                                             }
                                         }
@@ -425,7 +418,12 @@ fun ExportRenderDialog(
                                 .fillMaxWidth()
                                 .height(46.dp)
                                 .testTag("batch_start_export_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = KeyframeViolet, contentColor = Color.White),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accentPrimary,
+                                contentColor = palette.onAccentPrimary,
+                                disabledContainerColor = palette.surfaceVariant,
+                                disabledContentColor = palette.textMuted
+                            ),
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -446,8 +444,8 @@ fun ExportRenderDialog(
                             if (exportError != null) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = CutRose.copy(alpha = 0.16f),
-                                    border = BorderStroke(1.dp, CutRose.copy(alpha = 0.5f)),
+                                    color = palette.danger.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, palette.danger.copy(alpha = 0.5f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(bottom = 10.dp)
@@ -457,11 +455,11 @@ fun ExportRenderDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = CutRose, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = palette.danger, modifier = Modifier.size(18.dp))
                                         Text(
                                             text = exportError.orEmpty(),
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = CutRose,
+                                            color = palette.danger,
                                             fontSize = 11.sp
                                         )
                                     }
@@ -477,13 +475,13 @@ fun ExportRenderDialog(
                                 Text(
                                     text = "Quality Presets",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.LightGray,
+                                    color = palette.textSecondary,
                                     fontSize = 11.sp
                                 )
                                 Surface(
-                                    color = StudioSurfaceVariant,
+                                    color = palette.surfaceVariant,
                                     shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, MotionCyan.copy(alpha = 0.45f)),
+                                    border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.45f)),
                                     modifier = Modifier
                                         .clickable { showSavePresetInput = !showSavePresetInput }
                                         .testTag("save_export_preset_button")
@@ -493,8 +491,8 @@ fun ExportRenderDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Icon(Icons.Default.BookmarkAdd, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(12.dp))
-                                        Text("Save Preset", color = MotionCyan, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                                        Icon(Icons.Default.BookmarkAdd, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(12.dp))
+                                        Text("Save Preset", color = palette.accentPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -509,13 +507,13 @@ fun ExportRenderDialog(
                                     OutlinedTextField(
                                         value = newPresetName,
                                         onValueChange = { newPresetName = it },
-                                        placeholder = { Text("Preset name", fontSize = 11.sp) },
+                                        placeholder = { Text("Preset name", fontSize = 11.sp, color = palette.textMuted) },
                                         singleLine = true,
                                         colors = OutlinedTextFieldDefaults.colors(
-                                            focusedTextColor = Color.White,
-                                            unfocusedTextColor = Color.White,
-                                            focusedBorderColor = MotionCyan,
-                                            unfocusedBorderColor = StudioBorder
+                                            focusedTextColor = palette.textPrimary,
+                                            unfocusedTextColor = palette.textPrimary,
+                                            focusedBorderColor = palette.accentPrimary,
+                                            unfocusedBorderColor = palette.border
                                         ),
                                         modifier = Modifier
                                             .weight(1f)
@@ -528,7 +526,7 @@ fun ExportRenderDialog(
                                             newPresetName = ""
                                             showSavePresetInput = false
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                                        colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccentPrimary),
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Text("Save", fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -548,9 +546,9 @@ fun ExportRenderDialog(
                                         selectedFps == preset.frameRate &&
                                         kotlin.math.abs(selectedBitrateMbps - preset.bitrateMbps) < 0.5f
                                     Surface(
-                                        color = if (isMatch) MotionCyan.copy(alpha = 0.2f) else StudioCardBg,
+                                        color = if (isMatch) palette.accentContainer else palette.cardBg,
                                         shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, if (isMatch) MotionCyan else StudioBorder),
+                                        border = BorderStroke(1.dp, if (isMatch) palette.accentPrimary else palette.border),
                                         modifier = Modifier
                                             .clickable {
                                                 selectedRes = preset.resolution
@@ -561,7 +559,7 @@ fun ExportRenderDialog(
                                     ) {
                                         Text(
                                             text = "${preset.name} (${preset.bitrateMbps.roundToInt()}M)",
-                                            color = if (isMatch) MotionCyan else Color.LightGray,
+                                            color = if (isMatch) palette.onAccentContainer else palette.textSecondary,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
@@ -575,7 +573,7 @@ fun ExportRenderDialog(
                             Text(
                                 text = "Resolution (${project.aspectRatio.ratioText} → ${targetDims.first}×${targetDims.second})",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.LightGray,
+                                color = palette.textSecondary,
                                 fontSize = 11.sp
                             )
                             Spacer(modifier = Modifier.height(6.dp))
@@ -590,12 +588,12 @@ fun ExportRenderDialog(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .border(1.dp, if (isSel) MotionCyan else StudioBorder, RoundedCornerShape(8.dp))
+                                            .border(1.dp, if (isSel) palette.accentPrimary else palette.border, RoundedCornerShape(8.dp))
                                             .clickable {
                                                 selectedRes = res
                                                 selectedBitrateMbps = res.bitrateMbps
                                             },
-                                        color = if (isSel) MotionCyan.copy(alpha = 0.2f) else StudioSurfaceVariant
+                                        color = if (isSel) palette.accentContainer else palette.surfaceVariant
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(vertical = 8.dp),
@@ -604,14 +602,14 @@ fun ExportRenderDialog(
                                             Text(
                                                 text = res.label.split(" ").first(),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (isSel) MotionCyan else Color.White,
+                                                color = if (isSel) palette.onAccentContainer else palette.textPrimary,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 12.sp
                                             )
                                             Text(
                                                 text = "${dims.first}×${dims.second}",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = Color.Gray,
+                                                color = palette.textMuted,
                                                 fontSize = 9.sp
                                             )
                                         }
@@ -624,7 +622,7 @@ fun ExportRenderDialog(
                             Text(
                                 text = "Frame Rate (FPS)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.LightGray,
+                                color = palette.textSecondary,
                                 fontSize = 11.sp
                             )
                             Spacer(modifier = Modifier.height(6.dp))
@@ -638,9 +636,9 @@ fun ExportRenderDialog(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .border(1.dp, if (isSel) PlayheadAmber else StudioBorder, RoundedCornerShape(8.dp))
+                                            .border(1.dp, if (isSel) palette.accentPrimary else palette.border, RoundedCornerShape(8.dp))
                                             .clickable { selectedFps = fps },
-                                        color = if (isSel) PlayheadAmber.copy(alpha = 0.2f) else StudioSurfaceVariant
+                                        color = if (isSel) palette.accentContainer else palette.surfaceVariant
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(vertical = 8.dp),
@@ -649,14 +647,14 @@ fun ExportRenderDialog(
                                             Text(
                                                 text = "${fps.fps} FPS",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = if (isSel) PlayheadAmber else Color.White,
+                                                color = if (isSel) palette.onAccentContainer else palette.textPrimary,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 12.sp
                                             )
                                             Text(
                                                 text = if (fps.fps == 24) "Cinema" else if (fps.fps == 60) "Fluid" else "Standard",
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = Color.Gray,
+                                                color = palette.textMuted,
                                                 fontSize = 9.sp
                                             )
                                         }
@@ -675,12 +673,12 @@ fun ExportRenderDialog(
                                 Text(
                                     text = "Target Bitrate",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.LightGray,
+                                    color = palette.textSecondary,
                                     fontSize = 11.sp
                                 )
                                 Text(
                                     text = String.format(Locale.US, "%.1f Mbps", selectedBitrateMbps),
-                                    color = MotionCyan,
+                                    color = palette.accentPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -690,8 +688,9 @@ fun ExportRenderDialog(
                                 onValueChange = { selectedBitrateMbps = it },
                                 valueRange = 4f..50f,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = MotionCyan,
-                                    activeTrackColor = MotionCyan
+                                    thumbColor = palette.accentPrimary,
+                                    activeTrackColor = palette.accentPrimary,
+                                    inactiveTrackColor = palette.border
                                 ),
                                 modifier = Modifier.testTag("export_bitrate_slider")
                             )
@@ -701,7 +700,7 @@ fun ExportRenderDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp)),
-                                color = StudioSurfaceVariant
+                                color = palette.surfaceVariant
                             ) {
                                 Row(
                                     modifier = Modifier.padding(10.dp),
@@ -712,20 +711,20 @@ fun ExportRenderDialog(
                                         Text(
                                             text = "Estimated File Size",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color.Gray,
+                                            color = palette.textMuted,
                                             fontSize = 10.sp
                                         )
                                         Text(
                                             text = estimatedMb,
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = MotionCyan,
+                                            color = palette.accentPrimary,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
                                     Text(
                                         text = "H.264 MP4 • ${project.durationMs / 1000}s",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = Color.LightGray,
+                                        color = palette.textSecondary,
                                         fontSize = 10.sp
                                     )
                                 }
@@ -769,7 +768,10 @@ fun ExportRenderDialog(
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("start_export_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accentPrimary,
+                                contentColor = palette.onAccentPrimary
+                            ),
                             shape = RoundedCornerShape(10.dp)
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -788,7 +790,7 @@ fun ExportRenderDialog(
                         Text(
                             text = "${(renderProgress * 100).toInt()}%",
                             style = MaterialTheme.typography.headlineMedium,
-                            color = MotionCyan,
+                            color = palette.accentPrimary,
                             fontWeight = FontWeight.Black
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -798,14 +800,14 @@ fun ExportRenderDialog(
                                 .fillMaxWidth()
                                 .height(8.dp)
                                 .clip(RoundedCornerShape(4.dp)),
-                            color = MotionCyan,
-                            trackColor = StudioSurfaceVariant
+                            color = palette.accentPrimary,
+                            trackColor = palette.surfaceVariant
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = "Encoding frame $currentFrameNum / ${totalFrameCount.coerceAtLeast(1)} (${targetDims.first}×${targetDims.second} @ ${selectedFps.fps}fps)",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.LightGray,
+                            color = palette.textSecondary,
                             fontSize = 11.sp,
                             textAlign = TextAlign.Center
                         )
@@ -815,9 +817,11 @@ fun ExportRenderDialog(
                                 activeJob?.cancel()
                                 isRendering = false
                             },
+                            border = BorderStroke(1.dp, palette.border),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textSecondary),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text("Cancel", color = Color.LightGray)
+                            Text("Cancel")
                         }
                     }
                 } else {
@@ -837,28 +841,28 @@ fun ExportRenderDialog(
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = SuccessEmerald,
+                            tint = palette.success,
                             modifier = Modifier.size(48.dp)
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "MP4 Exported Successfully!",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "${result.width}×${result.height} • ${result.totalFrames} frames • $sizeText",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MotionCyan,
+                            color = palette.accentPrimary,
                             fontSize = 11.sp
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = result.displayLocation,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray,
+                            color = palette.textMuted,
                             fontSize = 10.sp,
                             textAlign = TextAlign.Center
                         )
@@ -867,7 +871,7 @@ fun ExportRenderDialog(
                             Text(
                                 text = savedCopyNotice!!,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SuccessEmerald,
+                                color = palette.success,
                                 fontSize = 11.sp
                             )
                         }
@@ -882,11 +886,13 @@ fun ExportRenderDialog(
                                 .fillMaxWidth()
                                 .height(44.dp)
                                 .testTag("save_as_export_button"),
+                            border = BorderStroke(1.dp, palette.border),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save As (Choose Folder)", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Save As (Choose Folder)", fontWeight = FontWeight.SemiBold)
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
@@ -900,7 +906,7 @@ fun ExportRenderDialog(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(44.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = StudioSurfaceVariant, contentColor = Color.White),
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.surfaceVariant, contentColor = palette.textPrimary),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text("Done")
@@ -922,7 +928,10 @@ fun ExportRenderDialog(
                                     .weight(1f)
                                     .height(44.dp)
                                     .testTag("share_export_button"),
-                                colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.accentPrimary,
+                                    contentColor = palette.onAccentPrimary
+                                ),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))

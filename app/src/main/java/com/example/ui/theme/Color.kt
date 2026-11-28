@@ -46,6 +46,18 @@ enum class AppThemePreset(
 }
 
 @Immutable
+data class CustomThemeDefinition(
+    val id: String,
+    val name: String,
+    val isLight: Boolean,
+    val backgroundHex: Long,
+    val surfaceHex: Long,
+    val accentPrimaryHex: Long,
+    val accentSecondaryHex: Long,
+    val accentTertiaryHex: Long
+)
+
+@Immutable
 data class StudioPalette(
     val preset: AppThemePreset,
     val isLight: Boolean,
@@ -68,8 +80,88 @@ data class StudioPalette(
     val textMuted: Color,
     val dockBg: Color,
     val dockForeground: Color,
-    val panelBg: Color
+    val panelBg: Color,
+    val customThemeId: String? = null,
+    val themeName: String = preset.displayName
 )
+
+fun relativeLuminance(color: Color): Double {
+    fun linearize(channel: Float): Double {
+        val c = channel.toDouble().coerceIn(0.0, 1.0)
+        return if (c <= 0.03928) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+    }
+    return 0.2126 * linearize(color.red) +
+        0.7152 * linearize(color.green) +
+        0.0722 * linearize(color.blue)
+}
+
+fun contrastForegroundFor(background: Color): Color {
+    val lum = relativeLuminance(background)
+    return if (lum > 0.36) Color(0xFF0A0F18) else Color(0xFFFFFFFF)
+}
+
+fun blendColor(from: Color, to: Color, fraction: Float): Color {
+    val t = fraction.coerceIn(0f, 1f)
+    return Color(
+        red = from.red + (to.red - from.red) * t,
+        green = from.green + (to.green - from.green) * t,
+        blue = from.blue + (to.blue - from.blue) * t,
+        alpha = from.alpha + (to.alpha - from.alpha) * t
+    )
+}
+
+fun paletteForCustomTheme(custom: CustomThemeDefinition): StudioPalette {
+    val bg = Color(custom.backgroundHex)
+    val surf = Color(custom.surfaceHex)
+    val accent1 = Color(custom.accentPrimaryHex)
+    val accent2 = Color(custom.accentSecondaryHex)
+    val accent3 = Color(custom.accentTertiaryHex)
+
+    val bgLum = relativeLuminance(bg)
+    val isEffectivelyLight = bgLum > 0.42 || custom.isLight && bgLum > 0.28
+    val textPrimary = if (isEffectivelyLight) Color(0xFF0F172A) else Color(0xFFF8FAFC)
+    val textSecondary = blendColor(textPrimary, bg, 0.26f)
+    val textMuted = blendColor(textPrimary, bg, 0.48f)
+
+    val surfaceVariant = blendColor(surf, textPrimary, if (isEffectivelyLight) 0.06f else 0.08f)
+    val cardBg = blendColor(surf, accent1, if (isEffectivelyLight) 0.05f else 0.08f)
+    val border = blendColor(surf, textPrimary, if (isEffectivelyLight) 0.18f else 0.20f)
+    val divider = blendColor(surf, textPrimary, if (isEffectivelyLight) 0.11f else 0.13f)
+
+    val onAccentPrimary = contrastForegroundFor(accent1)
+    val accentContainer = blendColor(surf, accent1, if (isEffectivelyLight) 0.18f else 0.28f)
+    val onAccentContainer = contrastForegroundFor(accentContainer)
+
+    val dockBg = blendColor(surf, bg, 0.35f)
+    val dockForeground = contrastForegroundFor(dockBg)
+
+    return StudioPalette(
+        preset = if (isEffectivelyLight) AppThemePreset.MINIMAL_LIGHT else AppThemePreset.CYAN_STUDIO,
+        isLight = isEffectivelyLight,
+        darkBg = bg,
+        surface = surf,
+        surfaceVariant = surfaceVariant,
+        cardBg = cardBg,
+        border = border,
+        divider = divider,
+        accentPrimary = accent1,
+        onAccentPrimary = onAccentPrimary,
+        accentContainer = accentContainer,
+        onAccentContainer = onAccentContainer,
+        accentSecondary = accent2,
+        accentTertiary = accent3,
+        danger = if (isEffectivelyLight) Color(0xFFDC2626) else Color(0xFFFF4D6D),
+        success = if (isEffectivelyLight) Color(0xFF059669) else Color(0xFF10B981),
+        textPrimary = textPrimary,
+        textSecondary = textSecondary,
+        textMuted = textMuted,
+        dockBg = dockBg,
+        dockForeground = dockForeground,
+        panelBg = blendColor(surf, bg, 0.25f),
+        customThemeId = custom.id,
+        themeName = custom.name.ifBlank { "Custom Theme" }
+    )
+}
 
 fun paletteForPreset(preset: AppThemePreset): StudioPalette = when (preset) {
     AppThemePreset.MONOCHROME -> StudioPalette(

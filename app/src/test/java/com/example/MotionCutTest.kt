@@ -21,6 +21,7 @@ import com.example.model.ReviewItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1481,7 +1482,6 @@ class MotionCutTest {
         assertEquals(
             listOf(
                 com.example.ui.components.EditorDockOption.ADD,
-                com.example.ui.components.EditorDockOption.LINK,
                 com.example.ui.components.EditorDockOption.LAYOUT,
                 com.example.ui.components.EditorDockOption.REMOVE_BG,
                 com.example.ui.components.EditorDockOption.SPLIT_PARTS,
@@ -1491,8 +1491,7 @@ class MotionCutTest {
                 com.example.ui.components.EditorDockOption.EDIT,
                 com.example.ui.components.EditorDockOption.EFFECTS,
                 com.example.ui.components.EditorDockOption.CAPTIONS,
-                com.example.ui.components.EditorDockOption.FILTERS,
-                com.example.ui.components.EditorDockOption.ADJUST
+                com.example.ui.components.EditorDockOption.FILTERS
             ),
             defaultOptions
         )
@@ -1500,6 +1499,7 @@ class MotionCutTest {
         val clipSelectedOptions = com.example.ui.components.EditorDockOption.forSelectionState(hasSelectedClip = true)
         assertEquals(
             listOf(
+                com.example.ui.components.EditorDockOption.ADD,
                 com.example.ui.components.EditorDockOption.CLIP_SPLIT,
                 com.example.ui.components.EditorDockOption.CLIP_VOLUME,
                 com.example.ui.components.EditorDockOption.CLIP_ANIMATIONS,
@@ -1512,6 +1512,7 @@ class MotionCutTest {
                 com.example.ui.components.EditorDockOption.CLIP_REPLACE,
                 com.example.ui.components.EditorDockOption.CLIP_FREEZE,
                 com.example.ui.components.EditorDockOption.CLIP_REVERSE,
+                com.example.ui.components.EditorDockOption.LINK,
                 com.example.ui.components.EditorDockOption.CLIP_UNLINK
             ),
             clipSelectedOptions
@@ -2215,5 +2216,335 @@ class MotionCutTest {
             tmpPng.delete()
             com.example.engine.gpu.GpuTexturePool.clearAll()
         }
+    }
+
+    @Test
+    fun testExpanded68EffectCatalogCustomizationsAndJsonRoundtrip() {
+        val presets = com.example.data.EffectCatalog.allPresets
+        assertEquals(68, com.example.model.EffectKernel.entries.size)
+        assertEquals(com.example.model.EffectKernel.entries.toSet(), presets.map { it.kernel }.toSet())
+
+        val bannedTokens = listOf("cyber", "neon", "alight", "gold motion", "ultra motion", "node video", "capcut")
+        presets.forEach { preset ->
+            val blob = "${preset.name} ${preset.description} ${preset.tags.joinToString(" ")}".lowercase()
+            bannedTokens.forEach { token ->
+                assertFalse("Preset '${preset.name}' contains banned token '$token'", blob.contains(token))
+            }
+        }
+
+        val customPreset = presets.first { it.kernel == com.example.model.EffectKernel.PRISM_BEAM }
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+        val clip = com.example.model.ClipItem(
+            id = "fx_cust_clip",
+            trackId = "",
+            title = "Shot 1",
+            startTimeMs = 0L,
+            durationMs = 3000L
+        )
+        vm.addClip(clip)
+        vm.selectClip("fx_cust_clip")
+        vm.addEffectPreset(customPreset)
+
+        val applied = vm.currentProject.value.findClip("fx_cust_clip")!!.effects.last()
+        assertEquals(customPreset.defaultParamC, applied.paramC, 0.001f)
+        assertEquals(customPreset.paramCLabel, applied.paramCLabel)
+        assertEquals(customPreset.defaultSecondaryColorHex, applied.secondaryColorHex)
+        assertEquals(customPreset.supportsSecondaryColor, applied.supportsSecondaryColor)
+        assertEquals(customPreset.defaultVariantEnabled, applied.variantEnabled)
+        assertEquals(customPreset.variantLabel, applied.variantLabel)
+
+        val edited = applied.copy(
+            paramC = 0.88f,
+            secondaryColorHex = 0xFFFF3366L,
+            variantEnabled = !applied.variantEnabled
+        )
+        vm.updateEffect(edited)
+
+        val encoded = com.example.data.local.ProjectJsonCodec.encode(vm.currentProject.value)
+        val decoded = com.example.data.local.ProjectJsonCodec.decode(encoded)!!
+        val decodedFx = decoded.findClip("fx_cust_clip")!!.effects.last()
+        assertEquals(0.88f, decodedFx.paramC, 0.001f)
+        assertEquals(0xFFFF3366L, decodedFx.secondaryColorHex)
+        assertEquals(edited.variantEnabled, decodedFx.variantEnabled)
+    }
+
+    @Test
+    fun testBeatMarkersPlacementTogglePulseAndRemoval() {
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+        val clip = com.example.model.ClipItem(
+            id = "beat_clip",
+            trackId = "",
+            title = "Dance Cut",
+            startTimeMs = 500L,
+            durationMs = 4000L
+        )
+        vm.addClip(clip)
+        vm.selectClip("beat_clip")
+
+        // Marker-only placement adds beat marker without creating SCALE keyframes
+        vm.seek(1500L)
+        vm.addBeatAtPlayheadForSelectedClip(withPulse = false)
+        val afterMarkerOnly = vm.currentProject.value.findClip("beat_clip")!!
+        assertEquals(listOf(1000L), afterMarkerOnly.beatMarkersMs)
+        assertFalse(afterMarkerOnly.keyframeTracks.containsKey(AnimatableProperty.SCALE))
+
+        // Marker + pulse adds both marker and SCALE keyframe
+        vm.seek(2500L)
+        vm.addBeatAtPlayheadForSelectedClip(withPulse = true)
+        val afterPulse = vm.currentProject.value.findClip("beat_clip")!!
+        assertEquals(listOf(1000L, 2000L), afterPulse.beatMarkersMs)
+        assertTrue(afterPulse.keyframeTracks[AnimatableProperty.SCALE]?.keyframes?.isNotEmpty() == true)
+
+        // Removing a single marker preserves others
+        vm.removeBeatMarkerForSelectedClip(1000L)
+        val afterSingleRemove = vm.currentProject.value.findClip("beat_clip")!!
+        assertEquals(listOf(2000L), afterSingleRemove.beatMarkersMs)
+
+        // Auto-generate BPM markers populates grid & persists via ProjectJsonCodec
+        vm.autoGenerateBeatsForSelectedClip(120, withPulse = false)
+        val afterGrid = vm.currentProject.value.findClip("beat_clip")!!
+        assertTrue(afterGrid.beatMarkersMs.size >= 6)
+        val decoded = com.example.data.local.ProjectJsonCodec.decode(
+            com.example.data.local.ProjectJsonCodec.encode(vm.currentProject.value)
+        )!!
+        assertEquals(afterGrid.beatMarkersMs, decoded.findClip("beat_clip")!!.beatMarkersMs)
+    }
+
+    @Test
+    fun testAllAiFeaturesRouteThroughGeminiAiVideoToolsManager() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val shadowMainLooper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        val calls = mutableListOf<String>()
+
+        val spyAiManager = object : com.example.engine.AiVideoToolsManager() {
+            override suspend fun removeBackgroundAndGenerateMask(
+                clipTitle: String,
+                targetSubject: String,
+                cutoutMode: String,
+                frameBitmap: android.graphics.Bitmap?
+            ): com.example.engine.AiCutoutResult {
+                calls += "cutout:$targetSubject"
+                return com.example.engine.AiCutoutResult(
+                    mask = MaskConfig(name = "Gemini Cutout", shapeType = MaskShapeType.FREEFORM_POLYGON),
+                    subjectLabel = targetSubject,
+                    auraColorHex = 0xFF00E5FF,
+                    confidence = 0.95f
+                )
+            }
+
+            override suspend fun generateAiColorGrade(
+                clipTitle: String,
+                desiredMood: String,
+                frameBitmap: android.graphics.Bitmap?
+            ): ColorGradingSettings {
+                calls += "color:$desiredMood"
+                return ColorGradingSettings(contrast = 1.35f, saturation = 1.2f)
+            }
+
+            override suspend fun generateKineticCaptions(
+                sceneDescription: String,
+                styleTheme: String,
+                frameBitmap: android.graphics.Bitmap?
+            ): List<com.example.engine.AiCaptionItem> {
+                calls += "captions:$styleTheme"
+                return listOf(
+                    com.example.engine.AiCaptionItem("GEMINI TEST", 0L, 1200L, 0xFF00E5FF, true)
+                )
+            }
+
+            override suspend fun generateCloudDepthPass(
+                clipTitle: String,
+                focusSubject: String,
+                frameBitmap: android.graphics.Bitmap?
+            ): com.example.engine.AiDepthCloudResult {
+                calls += "depth:$clipTitle"
+                return com.example.engine.AiDepthCloudResult(
+                    depthMask = MaskConfig(name = "Gemini Depth", shapeType = MaskShapeType.ELLIPSE),
+                    depthEffect = com.example.model.VideoEffect(type = com.example.model.EffectType.GLOW),
+                    parallaxScale = 1.08f,
+                    summary = "Gemini depth applied"
+                )
+            }
+
+            override suspend fun generateHdUpscaleProfile(
+                clipTitle: String,
+                targetResolutionLabel: String,
+                frameBitmap: android.graphics.Bitmap?
+            ): com.example.engine.AiUpscaleProfile {
+                calls += "upscale:$targetResolutionLabel"
+                return com.example.engine.AiUpscaleProfile(1.15f, 1.1f, "Gemini clarity boosted")
+            }
+        }
+
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo, aiToolsManager = spyAiManager)
+        val clip = com.example.model.ClipItem(
+            id = "ai_clip",
+            trackId = "",
+            title = "Action Shot",
+            type = com.example.model.ClipType.VIDEO_SAMPLE,
+            startTimeMs = 0L,
+            durationMs = 3000L
+        )
+        vm.addClip(clip)
+        vm.selectClip("ai_clip")
+
+        fun awaitCalls(expectedCount: Int) {
+            val deadline = System.currentTimeMillis() + 3000L
+            while ((calls.size < expectedCount || vm.isAiProcessing.value) && System.currentTimeMillis() < deadline) {
+                shadowMainLooper.idle()
+                Thread.sleep(15)
+            }
+            shadowMainLooper.idle()
+        }
+
+        vm.applyQuickRemoveBg(app); awaitCalls(1)
+        vm.applyCloudDepthPass(app); awaitCalls(2)
+        vm.applyAiUpscale(com.example.model.ExportResolution.UHD_4K, app); awaitCalls(3)
+        vm.applyAiCutout("ai_clip", "Runner", "Transparent", 10f, 0f, app); awaitCalls(4)
+        vm.applyAiColorGrade("ai_clip", "Moody Teal", app); awaitCalls(5)
+        vm.applyAiCaptions("Street Run", "Impact", app); awaitCalls(6)
+        vm.autoCaptionFromAudioTracks("Bold", app); awaitCalls(7)
+
+        assertTrue(calls.any { it.startsWith("cutout:") })
+        assertTrue(calls.contains("depth:Action Shot"))
+        assertTrue(calls.contains("upscale:${com.example.model.ExportResolution.UHD_4K.label}"))
+        assertTrue(calls.contains("cutout:Runner"))
+        assertTrue(calls.contains("color:Moody Teal"))
+        assertTrue(calls.contains("captions:Impact"))
+        assertTrue(calls.contains("captions:Bold"))
+    }
+
+    @Test
+    fun testCustomThemeCreationContrastPersistenceAndDeletion() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        app.getSharedPreferences("motioncut_theme_prefs", Context.MODE_PRIVATE).edit().clear().commit()
+        com.example.ui.theme.ThemeManager.initialize(app, forceReload = true)
+
+        val neonCustom = com.example.ui.theme.CustomThemeDefinition(
+            id = "custom_neon_test",
+            name = "Cyber Neon",
+            isLight = false,
+            backgroundHex = 0xFF080B12,
+            surfaceHex = 0xFF121826,
+            accentPrimaryHex = 0xFF00E5FF,
+            accentSecondaryHex = 0xFFA855F7,
+            accentTertiaryHex = 0xFFFFB020
+        )
+        com.example.ui.theme.ThemeManager.saveCustomTheme(neonCustom, applyImmediately = true, context = app)
+
+        assertEquals("custom_neon_test", com.example.ui.theme.ThemeManager.activeCustomThemeId.value)
+        assertEquals("Cyber Neon", com.example.ui.theme.ThemeManager.activeThemeName.value)
+        val neonPalette = com.example.ui.theme.ThemeManager.activePalette.value
+        assertFalse(neonPalette.isLight)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF00E5FF), neonPalette.accentPrimary)
+        // Bright cyan accent requires dark foreground text for contrast
+        assertEquals(androidx.compose.ui.graphics.Color(0xFF0A0F18), neonPalette.onAccentPrimary)
+
+        val paperCustom = com.example.ui.theme.CustomThemeDefinition(
+            id = "custom_paper_test",
+            name = "Editorial Paper",
+            isLight = true,
+            backgroundHex = 0xFFF4F6FA,
+            surfaceHex = 0xFFFFFFFF,
+            accentPrimaryHex = 0xFF1E293B,
+            accentSecondaryHex = 0xFF4F46E5,
+            accentTertiaryHex = 0xFFD97706
+        )
+        com.example.ui.theme.ThemeManager.saveCustomTheme(paperCustom, applyImmediately = true, context = app)
+        assertTrue(com.example.ui.theme.ThemeManager.activePalette.value.isLight)
+        assertEquals(androidx.compose.ui.graphics.Color(0xFFFFFFFF), com.example.ui.theme.ThemeManager.activePalette.value.onAccentPrimary)
+
+        // Force reload from SharedPreferences
+        com.example.ui.theme.ThemeManager.initialize(app, forceReload = true)
+        assertEquals(2, com.example.ui.theme.ThemeManager.customThemes.value.size)
+        assertEquals("custom_paper_test", com.example.ui.theme.ThemeManager.activeCustomThemeId.value)
+        assertEquals("Editorial Paper", com.example.ui.theme.ThemeManager.activeThemeName.value)
+
+        // Switching to built-in clears custom selection
+        com.example.ui.theme.ThemeManager.setTheme(com.example.ui.theme.AppThemePreset.MONOCHROME, app)
+        assertNull(com.example.ui.theme.ThemeManager.activeCustomThemeId.value)
+        assertEquals(com.example.ui.theme.AppThemePreset.MONOCHROME.displayName, com.example.ui.theme.ThemeManager.activeThemeName.value)
+
+        // Re-select then delete custom theme falls back to built-in preset
+        assertTrue(com.example.ui.theme.ThemeManager.selectCustomTheme("custom_neon_test", app))
+        com.example.ui.theme.ThemeManager.deleteCustomTheme("custom_neon_test", app)
+        assertNull(com.example.ui.theme.ThemeManager.activeCustomThemeId.value)
+        assertEquals(1, com.example.ui.theme.ThemeManager.customThemes.value.size)
+
+        // Clean up
+        com.example.ui.theme.ThemeManager.deleteCustomTheme("custom_paper_test", app)
+        com.example.ui.theme.ThemeManager.setTheme(com.example.ui.theme.AppThemePreset.MONOCHROME, app)
+    }
+
+    @Test
+    fun testStudioSettingsPersistenceViewModelSyncAndCacheClear() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        app.getSharedPreferences("motioncut_studio_settings", Context.MODE_PRIVATE).edit().clear().commit()
+        com.example.data.StudioSettingsManager.initialize(app, forceReload = true)
+
+        com.example.data.StudioSettingsManager.updateSettings(app) {
+            it.copy(
+                defaultAspectRatio = com.example.model.AspectRatio.LANDSCAPE_16_9,
+                defaultFrameRate = com.example.model.FrameRate.FPS_24,
+                defaultExportResolution = com.example.model.ExportResolution.UHD_4K,
+                defaultMagneticSnap = false,
+                defaultHardwareAcceleration = false,
+                defaultPreviewScale = com.example.engine.gpu.PreviewRenderScale.QUARTER,
+                defaultUseProxies = true,
+                defaultClipDurationMs = 6000L
+            )
+        }
+
+        // Verify persistence roundtrip
+        com.example.data.StudioSettingsManager.initialize(app, forceReload = true)
+        val loaded = com.example.data.StudioSettingsManager.settings.value
+        assertEquals(com.example.model.AspectRatio.LANDSCAPE_16_9, loaded.defaultAspectRatio)
+        assertEquals(com.example.model.FrameRate.FPS_24, loaded.defaultFrameRate)
+        assertEquals(com.example.model.ExportResolution.UHD_4K, loaded.defaultExportResolution)
+        assertFalse(loaded.defaultMagneticSnap)
+        assertFalse(loaded.defaultHardwareAcceleration)
+        assertEquals(com.example.engine.gpu.PreviewRenderScale.QUARTER, loaded.defaultPreviewScale)
+        assertTrue(loaded.defaultUseProxies)
+        assertEquals(6000L, loaded.defaultClipDurationMs)
+
+        // Verify EditorViewModel inherits StudioSettingsManager defaults
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+        assertFalse(vm.isMagneticSnapEnabled.value)
+        assertFalse(vm.hardwareAccelerationEnabled.value)
+        assertEquals(com.example.engine.gpu.PreviewRenderScale.QUARTER, vm.previewRenderScale.value)
+        assertTrue(vm.useProxies.value)
+
+        vm.createProject("Studio Defaults Test")
+        assertEquals(com.example.model.AspectRatio.LANDSCAPE_16_9, vm.currentProject.value.aspectRatio)
+        assertEquals(com.example.model.FrameRate.FPS_24, vm.currentProject.value.frameRate)
+        assertEquals(com.example.model.ExportResolution.UHD_4K, vm.currentProject.value.resolution)
+
+        vm.createQuickLightClip()
+        val addedLight = vm.currentProject.value.tracks.flatMap { it.clips }
+            .firstOrNull { it.type == com.example.model.ClipType.LIGHT }
+        assertNotNull(addedLight)
+        assertEquals(6000L, addedLight!!.durationMs)
+
+        // Verify cache stats & cleanup
+        val proxyDir = java.io.File(app.cacheDir, "proxies").apply { mkdirs() }
+        val dummyProxy = java.io.File(proxyDir, "proxy_720_test.jpg")
+        dummyProxy.writeBytes(ByteArray(4096) { 1 })
+        val beforeStats = com.example.data.StudioSettingsManager.computeCacheStats(app)
+        assertTrue(beforeStats.proxyFileCount >= 1)
+        assertTrue(beforeStats.proxyCacheBytes >= 4096L)
+
+        com.example.data.StudioSettingsManager.clearCaches(app)
+        val afterStats = com.example.data.StudioSettingsManager.computeCacheStats(app)
+        assertEquals(0, afterStats.proxyFileCount)
+        assertEquals(0L, afterStats.proxyCacheBytes)
+
+        // Restore default settings
+        com.example.data.StudioSettingsManager.resetToDefaults(app)
+        assertTrue(com.example.data.StudioSettingsManager.settings.value.defaultMagneticSnap)
+        assertTrue(com.example.data.StudioSettingsManager.settings.value.defaultHardwareAcceleration)
     }
 }

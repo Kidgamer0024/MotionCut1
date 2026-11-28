@@ -62,13 +62,7 @@ import com.example.model.AnimatableProperty
 import com.example.model.ClipItem
 import com.example.model.CurveBreakpoint
 import com.example.model.EasingType
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -134,6 +128,7 @@ fun KeyframeGraphEditor(
     onUpdatePivotValues: (Float, Float) -> Unit = { x, _ -> onUpdateValue(AnimatableProperty.PIVOT_X, x) },
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     val isMoveMode = selectedProperty == AnimatableProperty.POSITION_X || selectedProperty == AnimatableProperty.POSITION_Y
     val isPivotMode = selectedProperty == AnimatableProperty.PIVOT_X || selectedProperty == AnimatableProperty.PIVOT_Y
     val effectiveProperty = when (selectedProperty) {
@@ -216,7 +211,7 @@ fun KeyframeGraphEditor(
         modifier = modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .testTag("keyframe_graph_editor")
     ) {
@@ -264,10 +259,10 @@ fun KeyframeGraphEditor(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) KeyframeViolet.copy(alpha = 0.25f) else StudioSurfaceVariant)
+                        .background(if (isSelected) palette.accentContainer else palette.surfaceVariant)
                         .border(
                             1.dp,
-                            if (isSelected) KeyframeViolet else if (hasKeyframes) KeyframeViolet.copy(alpha = 0.45f) else Color.Transparent,
+                            if (isSelected) palette.accentPrimary else if (hasKeyframes) palette.accentSecondary.copy(alpha = 0.55f) else palette.border,
                             RoundedCornerShape(8.dp)
                         )
                         .clickable { onSelectProperty(prop) }
@@ -288,14 +283,14 @@ fun KeyframeGraphEditor(
                             Icon(
                                 imageVector = Icons.Default.Diamond,
                                 contentDescription = null,
-                                tint = KeyframeViolet,
+                                tint = palette.accentSecondary,
                                 modifier = Modifier.size(12.dp)
                             )
                         }
                         Text(
                             text = chipLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) Color.White else Color.LightGray,
+                            color = if (isSelected) palette.onAccentContainer else palette.textSecondary,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             fontSize = 12.sp
                         )
@@ -319,17 +314,17 @@ fun KeyframeGraphEditor(
                 Text(
                     text = "$propertyDisplayTitle: $formattedValue",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MotionCyan,
+                    color = palette.accentPrimary,
                     fontWeight = FontWeight.Bold
                 )
                 Surface(
-                    color = if (keyframes.isNotEmpty()) KeyframeViolet.copy(alpha = 0.3f) else StudioSurfaceVariant,
+                    color = if (keyframes.isNotEmpty()) palette.accentContainer else palette.surfaceVariant,
                     shape = RoundedCornerShape(4.dp)
                 ) {
                     Text(
                         text = if (keyframes.isNotEmpty()) "KF ${activeIndex + 1}/${keyframes.size}" else "No KFs",
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (keyframes.isNotEmpty()) KeyframeViolet else Color.Gray,
+                        color = if (keyframes.isNotEmpty()) palette.onAccentContainer else palette.textMuted,
                         fontSize = 10.sp,
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                     )
@@ -350,15 +345,15 @@ fun KeyframeGraphEditor(
                     Icon(
                         imageVector = Icons.Default.ChevronLeft,
                         contentDescription = "Previous Keyframe",
-                        tint = if (keyframes.isNotEmpty()) Color.White else Color.DarkGray,
+                        tint = if (keyframes.isNotEmpty()) palette.textPrimary else palette.textMuted.copy(alpha = 0.45f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
 
                 Surface(
-                    color = if (hasKeyframeAtPlayhead) KeyframeViolet else KeyframeViolet.copy(alpha = 0.22f),
+                    color = if (hasKeyframeAtPlayhead) palette.accentPrimary else palette.surfaceVariant,
                     shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, if (hasKeyframeAtPlayhead) Color.White else KeyframeViolet),
+                    border = BorderStroke(1.dp, if (hasKeyframeAtPlayhead) palette.accentPrimary else palette.border),
                     modifier = Modifier
                         .clickable {
                             when {
@@ -377,12 +372,12 @@ fun KeyframeGraphEditor(
                         Icon(
                             imageVector = Icons.Default.Diamond,
                             contentDescription = if (hasKeyframeAtPlayhead) "Remove Keyframe at Playhead" else "Add Keyframe",
-                            tint = Color.White,
+                            tint = if (hasKeyframeAtPlayhead) palette.onAccentPrimary else palette.accentPrimary,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = if (hasKeyframeAtPlayhead) "- KF" else "+ KF",
-                            color = Color.White,
+                            color = if (hasKeyframeAtPlayhead) palette.onAccentPrimary else palette.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp
                         )
@@ -399,7 +394,7 @@ fun KeyframeGraphEditor(
                     Icon(
                         imageVector = Icons.Default.ChevronRight,
                         contentDescription = "Next Keyframe",
-                        tint = if (keyframes.isNotEmpty()) Color.White else Color.DarkGray,
+                        tint = if (keyframes.isNotEmpty()) palette.textPrimary else palette.textMuted.copy(alpha = 0.45f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -425,7 +420,7 @@ fun KeyframeGraphEditor(
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete Selected Keyframe",
-                        tint = if (removableKf != null) CutRose else Color.DarkGray,
+                        tint = if (removableKf != null) palette.danger else palette.textMuted.copy(alpha = 0.45f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -447,7 +442,7 @@ fun KeyframeGraphEditor(
                     Icon(
                         imageVector = Icons.Default.DeleteSweep,
                         contentDescription = "Clear All Keyframes on Property",
-                        tint = if (keyframes.isNotEmpty()) CutRose.copy(alpha = 0.85f) else Color.DarkGray,
+                        tint = if (keyframes.isNotEmpty()) palette.danger.copy(alpha = 0.85f) else palette.textMuted.copy(alpha = 0.45f),
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -467,7 +462,7 @@ fun KeyframeGraphEditor(
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Reset Property Value",
-                        tint = Color.LightGray,
+                        tint = palette.textSecondary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -476,9 +471,9 @@ fun KeyframeGraphEditor(
 
         // 3. Mini Keyframe Scrubber Strip inside Clip Duration (tap diamond to select & seek)
         Surface(
-            color = Color(0xFF0A0E16),
+            color = palette.panelBg,
             shape = RoundedCornerShape(8.dp),
-            border = BorderStroke(1.dp, StudioBorder),
+            border = BorderStroke(1.dp, palette.border),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(34.dp)
@@ -520,7 +515,7 @@ fun KeyframeGraphEditor(
                     val cy = h / 2f
 
                     drawLine(
-                        color = StudioBorder,
+                        color = palette.border,
                         start = Offset(0f, cy),
                         end = Offset(w, cy),
                         strokeWidth = 3.dp.toPx()
@@ -542,14 +537,14 @@ fun KeyframeGraphEditor(
                         drawPath(
                             path = diamond,
                             color = when {
-                                isNearPlayhead -> PlayheadAmber
-                                isSelectedKf -> MotionCyan
-                                else -> KeyframeViolet
+                                isNearPlayhead -> palette.accentTertiary
+                                isSelectedKf -> palette.accentPrimary
+                                else -> palette.accentSecondary
                             }
                         )
                         drawPath(
                             path = diamond,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             style = Stroke(width = 1.dp.toPx())
                         )
                     }
@@ -557,7 +552,7 @@ fun KeyframeGraphEditor(
                     val playRatio = (relTime.toFloat() / clipDuration.toFloat()).coerceIn(0f, 1f)
                     val px = playRatio * w
                     drawLine(
-                        color = PlayheadAmber,
+                        color = palette.accentTertiary,
                         start = Offset(px, 2.dp.toPx()),
                         end = Offset(px, h - 2.dp.toPx()),
                         strokeWidth = 2.dp.toPx()
@@ -566,7 +561,7 @@ fun KeyframeGraphEditor(
 
                 Text(
                     text = String.format(Locale.US, "%.2fs", relTime / 1000f),
-                    color = PlayheadAmber,
+                    color = palette.accentTertiary,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
@@ -583,15 +578,15 @@ fun KeyframeGraphEditor(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("X", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("X", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Slider(
                     value = currentValue.coerceIn(AnimatableProperty.POSITION_X.minVal, AnimatableProperty.POSITION_X.maxVal),
                     onValueChange = { newX -> onUpdateMoveValues(newX, currentPosY) },
                     valueRange = AnimatableProperty.POSITION_X.minVal..AnimatableProperty.POSITION_X.maxVal,
                     colors = SliderDefaults.colors(
-                        thumbColor = MotionCyan,
-                        activeTrackColor = MotionCyan,
-                        inactiveTrackColor = StudioBorder
+                        thumbColor = palette.accentPrimary,
+                        activeTrackColor = palette.accentPrimary,
+                        inactiveTrackColor = palette.border
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -603,15 +598,15 @@ fun KeyframeGraphEditor(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Y", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Y", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Slider(
                     value = currentPosY.coerceIn(AnimatableProperty.POSITION_Y.minVal, AnimatableProperty.POSITION_Y.maxVal),
                     onValueChange = { newY -> onUpdateMoveValues(currentValue, newY) },
                     valueRange = AnimatableProperty.POSITION_Y.minVal..AnimatableProperty.POSITION_Y.maxVal,
                     colors = SliderDefaults.colors(
-                        thumbColor = KeyframeViolet,
-                        activeTrackColor = KeyframeViolet,
-                        inactiveTrackColor = StudioBorder
+                        thumbColor = palette.accentSecondary,
+                        activeTrackColor = palette.accentSecondary,
+                        inactiveTrackColor = palette.border
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -624,15 +619,15 @@ fun KeyframeGraphEditor(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Pivot X", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Pivot X", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Slider(
                     value = currentValue.coerceIn(AnimatableProperty.PIVOT_X.minVal, AnimatableProperty.PIVOT_X.maxVal),
                     onValueChange = { newX -> onUpdatePivotValues(newX, currentPosY) },
                     valueRange = AnimatableProperty.PIVOT_X.minVal..AnimatableProperty.PIVOT_X.maxVal,
                     colors = SliderDefaults.colors(
-                        thumbColor = MotionCyan,
-                        activeTrackColor = MotionCyan,
-                        inactiveTrackColor = StudioBorder
+                        thumbColor = palette.accentPrimary,
+                        activeTrackColor = palette.accentPrimary,
+                        inactiveTrackColor = palette.border
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -644,15 +639,15 @@ fun KeyframeGraphEditor(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Pivot Y", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Pivot Y", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Slider(
                     value = currentPosY.coerceIn(AnimatableProperty.PIVOT_Y.minVal, AnimatableProperty.PIVOT_Y.maxVal),
                     onValueChange = { newY -> onUpdatePivotValues(currentValue, newY) },
                     valueRange = AnimatableProperty.PIVOT_Y.minVal..AnimatableProperty.PIVOT_Y.maxVal,
                     colors = SliderDefaults.colors(
-                        thumbColor = KeyframeViolet,
-                        activeTrackColor = KeyframeViolet,
-                        inactiveTrackColor = StudioBorder
+                        thumbColor = palette.accentSecondary,
+                        activeTrackColor = palette.accentSecondary,
+                        inactiveTrackColor = palette.border
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -665,9 +660,9 @@ fun KeyframeGraphEditor(
                 onValueChange = { newVal -> onUpdateValue(effectiveProperty, newVal) },
                 valueRange = effectiveProperty.minVal..effectiveProperty.maxVal,
                 colors = SliderDefaults.colors(
-                    thumbColor = MotionCyan,
-                    activeTrackColor = MotionCyan,
-                    inactiveTrackColor = StudioBorder
+                    thumbColor = palette.accentPrimary,
+                    activeTrackColor = palette.accentPrimary,
+                    inactiveTrackColor = palette.border
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -686,9 +681,9 @@ fun KeyframeGraphEditor(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Surface(
-                    color = if (!useBreakpointMode) MotionCyan.copy(alpha = 0.22f) else StudioSurfaceVariant,
+                    color = if (!useBreakpointMode) palette.accentContainer else palette.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (!useBreakpointMode) MotionCyan else StudioBorder),
+                    border = BorderStroke(1.dp, if (!useBreakpointMode) palette.accentPrimary else palette.border),
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
@@ -702,7 +697,7 @@ fun KeyframeGraphEditor(
                 ) {
                     Text(
                         text = "Cubic Bezier",
-                        color = if (!useBreakpointMode) MotionCyan else Color.LightGray,
+                        color = if (!useBreakpointMode) palette.onAccentContainer else palette.textSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -710,9 +705,9 @@ fun KeyframeGraphEditor(
                 }
 
                 Surface(
-                    color = if (useBreakpointMode) KeyframeViolet.copy(alpha = 0.28f) else StudioSurfaceVariant,
+                    color = if (useBreakpointMode) palette.accentContainer else palette.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (useBreakpointMode) KeyframeViolet else StudioBorder),
+                    border = BorderStroke(1.dp, if (useBreakpointMode) palette.accentSecondary else palette.border),
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
@@ -728,7 +723,7 @@ fun KeyframeGraphEditor(
                 ) {
                     Text(
                         text = "Breakpoints (${breakpoints.size})",
-                        color = if (useBreakpointMode) Color.White else Color.LightGray,
+                        color = if (useBreakpointMode) palette.onAccentContainer else palette.textSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -736,9 +731,9 @@ fun KeyframeGraphEditor(
                 }
 
                 Surface(
-                    color = if (showVelocityCurve) PlayheadAmber.copy(alpha = 0.24f) else StudioSurfaceVariant,
+                    color = if (showVelocityCurve) palette.accentTertiary.copy(alpha = 0.22f) else palette.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (showVelocityCurve) PlayheadAmber else StudioBorder),
+                    border = BorderStroke(1.dp, if (showVelocityCurve) palette.accentTertiary else palette.border),
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { showVelocityCurve = !showVelocityCurve }
@@ -746,7 +741,7 @@ fun KeyframeGraphEditor(
                 ) {
                     Text(
                         text = "Velocity",
-                        color = if (showVelocityCurve) PlayheadAmber else Color.LightGray,
+                        color = if (showVelocityCurve) palette.accentTertiary else palette.textSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -757,9 +752,9 @@ fun KeyframeGraphEditor(
             if (useBreakpointMode) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Surface(
-                        color = MotionCyan.copy(alpha = 0.18f),
+                        color = palette.accentContainer,
                         shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, MotionCyan.copy(alpha = 0.6f)),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable {
@@ -780,15 +775,15 @@ fun KeyframeGraphEditor(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Add Breakpoint", tint = MotionCyan, modifier = Modifier.size(12.dp))
-                            Text("Point", color = MotionCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.Add, contentDescription = "Add Breakpoint", tint = palette.onAccentContainer, modifier = Modifier.size(12.dp))
+                            Text("Point", color = palette.onAccentContainer, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
                     Surface(
-                        color = CutRose.copy(alpha = 0.18f),
+                        color = palette.danger.copy(alpha = 0.18f),
                         shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(1.dp, CutRose.copy(alpha = 0.6f)),
+                        border = BorderStroke(1.dp, palette.danger.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable {
@@ -809,8 +804,8 @@ fun KeyframeGraphEditor(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Remove, contentDescription = "Remove Breakpoint", tint = CutRose, modifier = Modifier.size(12.dp))
-                            Text("Del", color = CutRose, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.Remove, contentDescription = "Remove Breakpoint", tint = palette.danger, modifier = Modifier.size(12.dp))
+                            Text("Del", color = palette.danger, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -825,8 +820,8 @@ fun KeyframeGraphEditor(
                 .fillMaxWidth()
                 .height(126.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, StudioBorder, RoundedCornerShape(8.dp)),
-            color = Color(0xFF070A0F)
+                .border(1.dp, palette.border, RoundedCornerShape(8.dp)),
+            color = palette.panelBg
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Canvas(
@@ -925,11 +920,12 @@ fun KeyframeGraphEditor(
                     val h = size.height
 
                     // Background Grid Lines
-                    drawLine(Color(0x22FFFFFF), Offset(0f, 0f), Offset(w, 0f), strokeWidth = 1f)
-                    drawLine(Color(0x22FFFFFF), Offset(0f, h / 2f), Offset(w, h / 2f), strokeWidth = 1f)
-                    drawLine(Color(0x22FFFFFF), Offset(0f, h), Offset(w, h), strokeWidth = 1f)
-                    drawLine(Color(0x22FFFFFF), Offset(w / 2f, 0f), Offset(w / 2f, h), strokeWidth = 1f)
-                    drawLine(Color(0x15FFFFFF), Offset(0f, h), Offset(w, 0f), strokeWidth = 1f)
+                    val gridLine = palette.textMuted.copy(alpha = 0.22f)
+                    drawLine(gridLine, Offset(0f, 0f), Offset(w, 0f), strokeWidth = 1f)
+                    drawLine(gridLine, Offset(0f, h / 2f), Offset(w, h / 2f), strokeWidth = 1f)
+                    drawLine(gridLine, Offset(0f, h), Offset(w, h), strokeWidth = 1f)
+                    drawLine(gridLine, Offset(w / 2f, 0f), Offset(w / 2f, h), strokeWidth = 1f)
+                    drawLine(palette.textMuted.copy(alpha = 0.14f), Offset(0f, h), Offset(w, 0f), strokeWidth = 1f)
 
                     val p0 = Offset(0f, h)
                     val p3 = Offset(w, 0f)
@@ -947,8 +943,8 @@ fun KeyframeGraphEditor(
 
                         // 1.0x constant speed reference line
                         val unitY = baselineY - 1.0f * scaleY
-                        drawLine(Color(0x44FFFFFF), Offset(0f, baselineY), Offset(w, baselineY), strokeWidth = 1.5f)
-                        drawLine(MotionCyan.copy(alpha = 0.35f), Offset(0f, unitY), Offset(w, unitY), strokeWidth = 1f)
+                        drawLine(palette.textMuted.copy(alpha = 0.35f), Offset(0f, baselineY), Offset(w, baselineY), strokeWidth = 1.5f)
+                        drawLine(palette.accentPrimary.copy(alpha = 0.35f), Offset(0f, unitY), Offset(w, unitY), strokeWidth = 1f)
 
                         val velPath = Path()
                         val fillPath = Path()
@@ -968,25 +964,25 @@ fun KeyframeGraphEditor(
                                 fillPath.close()
                             }
                         }
-                        drawPath(fillPath, color = PlayheadAmber.copy(alpha = 0.18f))
-                        drawPath(velPath, color = PlayheadAmber, style = Stroke(width = 3.dp.toPx()))
+                        drawPath(fillPath, color = palette.accentTertiary.copy(alpha = 0.18f))
+                        drawPath(velPath, color = palette.accentTertiary, style = Stroke(width = 3.dp.toPx()))
 
                         if (!useBreakpointMode) {
                             // Keep interactive bezier handles visible so users can reshape the velocity curve
                             val p1 = Offset(p1x * w, h - p1y * h)
                             val p2 = Offset(p2x * w, h - p2y * h)
-                            drawLine(MotionCyan.copy(alpha = 0.5f), p0, p1, strokeWidth = 1.5.dp.toPx())
-                            drawLine(KeyframeViolet.copy(alpha = 0.5f), p3, p2, strokeWidth = 1.5.dp.toPx())
-                            drawCircle(Color.White, 6.5.dp.toPx(), p1)
-                            drawCircle(MotionCyan, 6.5.dp.toPx(), p1, style = Stroke(2.dp.toPx()))
-                            drawCircle(Color.White, 6.5.dp.toPx(), p2)
-                            drawCircle(KeyframeViolet, 6.5.dp.toPx(), p2, style = Stroke(2.dp.toPx()))
+                            drawLine(palette.accentPrimary.copy(alpha = 0.5f), p0, p1, strokeWidth = 1.5.dp.toPx())
+                            drawLine(palette.accentSecondary.copy(alpha = 0.5f), p3, p2, strokeWidth = 1.5.dp.toPx())
+                            drawCircle(palette.surface, 6.5.dp.toPx(), p1)
+                            drawCircle(palette.accentPrimary, 6.5.dp.toPx(), p1, style = Stroke(2.dp.toPx()))
+                            drawCircle(palette.surface, 6.5.dp.toPx(), p2)
+                            drawCircle(palette.accentSecondary, 6.5.dp.toPx(), p2, style = Stroke(2.dp.toPx()))
                         } else {
                             breakpoints.forEachIndexed { idx, bp ->
                                 val pt = Offset(bp.x * w, h - bp.y * h)
                                 val active = idx == selectedBpIndex
-                                drawCircle(if (active) PlayheadAmber else Color.White, 6.dp.toPx(), pt)
-                                drawCircle(KeyframeViolet, 6.dp.toPx(), pt, style = Stroke(2.dp.toPx()))
+                                drawCircle(if (active) palette.accentTertiary else palette.surface, 6.dp.toPx(), pt)
+                                drawCircle(palette.accentSecondary, 6.dp.toPx(), pt, style = Stroke(2.dp.toPx()))
                             }
                         }
                     } else if (useBreakpointMode) {
@@ -999,18 +995,18 @@ fun KeyframeGraphEditor(
                             val sy = h - yVal * h
                             if (s == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
                         }
-                        drawPath(path, color = PlayheadAmber, style = Stroke(width = 3.dp.toPx()))
+                        drawPath(path, color = palette.accentTertiary, style = Stroke(width = 3.dp.toPx()))
 
                         breakpoints.forEachIndexed { idx, bp ->
                             val pt = Offset(bp.x * w, h - bp.y * h)
                             val active = idx == selectedBpIndex
                             drawCircle(
-                                color = if (active) PlayheadAmber else Color.White,
+                                color = if (active) palette.accentTertiary else palette.surface,
                                 radius = if (active) 7.5.dp.toPx() else 6.dp.toPx(),
                                 center = pt
                             )
                             drawCircle(
-                                color = KeyframeViolet,
+                                color = palette.accentSecondary,
                                 radius = if (active) 7.5.dp.toPx() else 6.dp.toPx(),
                                 center = pt,
                                 style = Stroke(2.dp.toPx())
@@ -1020,24 +1016,24 @@ fun KeyframeGraphEditor(
                         val p1 = Offset(p1x * w, h - p1y * h)
                         val p2 = Offset(p2x * w, h - p2y * h)
 
-                        drawLine(MotionCyan.copy(alpha = 0.65f), p0, p1, strokeWidth = 2.dp.toPx())
-                        drawLine(KeyframeViolet.copy(alpha = 0.65f), p3, p2, strokeWidth = 2.dp.toPx())
+                        drawLine(palette.accentPrimary.copy(alpha = 0.65f), p0, p1, strokeWidth = 2.dp.toPx())
+                        drawLine(palette.accentSecondary.copy(alpha = 0.65f), p3, p2, strokeWidth = 2.dp.toPx())
 
                         val curvePath = Path().apply {
                             moveTo(p0.x, p0.y)
                             cubicTo(p1.x, p1y * -h + h, p2.x, p2y * -h + h, p3.x, p3.y)
                         }
-                        drawPath(curvePath, color = PlayheadAmber, style = Stroke(width = 3.dp.toPx()))
+                        drawPath(curvePath, color = palette.accentPrimary, style = Stroke(width = 3.dp.toPx()))
 
-                        drawCircle(Color.White, 7.dp.toPx(), p1)
-                        drawCircle(MotionCyan, 7.dp.toPx(), p1, style = Stroke(2.dp.toPx()))
+                        drawCircle(palette.surface, 7.dp.toPx(), p1)
+                        drawCircle(palette.accentPrimary, 7.dp.toPx(), p1, style = Stroke(2.dp.toPx()))
 
-                        drawCircle(Color.White, 7.dp.toPx(), p2)
-                        drawCircle(KeyframeViolet, 7.dp.toPx(), p2, style = Stroke(2.dp.toPx()))
+                        drawCircle(palette.surface, 7.dp.toPx(), p2)
+                        drawCircle(palette.accentSecondary, 7.dp.toPx(), p2, style = Stroke(2.dp.toPx()))
                     }
 
-                    drawCircle(Color.LightGray, 4.dp.toPx(), p0)
-                    drawCircle(Color.LightGray, 4.dp.toPx(), p3)
+                    drawCircle(palette.textSecondary, 4.dp.toPx(), p0)
+                    drawCircle(palette.textSecondary, 4.dp.toPx(), p3)
                 }
 
                 val peakVelText = remember(showVelocityCurve, useBreakpointMode, p1x, p1y, p2x, p2y, breakpoints) {
@@ -1057,7 +1053,7 @@ fun KeyframeGraphEditor(
                         else -> String.format(Locale.US, "P1: (%.2f, %.2f)  P2: (%.2f, %.2f)", p1x, p1y, p2x, p2y)
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (showVelocityCurve) PlayheadAmber else if (keyframes.size < 2) PlayheadAmber.copy(alpha = 0.85f) else Color.Gray,
+                    color = if (showVelocityCurve) palette.accentTertiary else if (keyframes.size < 2) palette.accentTertiary.copy(alpha = 0.9f) else palette.textMuted,
                     fontSize = 10.sp,
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -1075,9 +1071,9 @@ fun KeyframeGraphEditor(
         ) {
             items(CURVE_PRESETS) { preset ->
                 Surface(
-                    color = StudioSurfaceVariant,
+                    color = palette.surfaceVariant,
                     shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, StudioBorder),
+                    border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier.clickable {
                         useBreakpointMode = false
                         p1x = preset.p1x
@@ -1093,7 +1089,7 @@ fun KeyframeGraphEditor(
                     Text(
                         text = preset.name,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.LightGray,
+                        color = palette.textSecondary,
                         fontSize = 11.sp,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )

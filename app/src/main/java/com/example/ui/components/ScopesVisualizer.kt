@@ -36,13 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.engine.ColorGradingCompositor
 import com.example.model.ColorGradingSettings
-import com.example.ui.theme.MotionCyan
 import com.example.ui.theme.ScopeBlue
 import com.example.ui.theme.ScopeGreen
 import com.example.ui.theme.ScopeRed
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 
 enum class ScopeMode(val label: String) {
     WAVEFORM("Waveform"),
@@ -58,6 +55,7 @@ fun ScopesVisualizer(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     val scopeData = remember(colorGradingSettings) {
         ColorGradingCompositor.computeScopeSamples(colorGradingSettings)
     }
@@ -66,8 +64,8 @@ fun ScopesVisualizer(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, StudioBorder, RoundedCornerShape(12.dp)),
-        color = StudioDarkBg.copy(alpha = 0.92f)
+            .border(1.dp, palette.border, RoundedCornerShape(12.dp)),
+        color = palette.darkBg.copy(alpha = 0.94f)
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             // Header with Scope Type Switcher
@@ -82,10 +80,10 @@ fun ScopesVisualizer(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(if (isSelected) MotionCyan.copy(alpha = 0.25f) else StudioSurfaceVariant)
+                                .background(if (isSelected) palette.accentContainer else palette.surfaceVariant)
                                 .border(
                                     1.dp,
-                                    if (isSelected) MotionCyan else Color.Transparent,
+                                    if (isSelected) palette.accentPrimary else palette.border,
                                     RoundedCornerShape(6.dp)
                                 )
                                 .clickable { onSelectScope(mode) }
@@ -94,7 +92,7 @@ fun ScopesVisualizer(
                             Text(
                                 text = mode.label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isSelected) MotionCyan else Color.LightGray,
+                                color = if (isSelected) palette.onAccentContainer else palette.textSecondary,
                                 fontSize = 11.sp
                             )
                         }
@@ -108,7 +106,7 @@ fun ScopesVisualizer(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close Scopes",
-                        tint = Color.Gray,
+                        tint = palette.textMuted,
                         modifier = Modifier.size(16.dp)
                     )
                 }

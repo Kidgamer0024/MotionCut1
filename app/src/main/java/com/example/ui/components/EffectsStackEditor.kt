@@ -182,6 +182,7 @@ internal fun EffectCard(
         Color(EffectCatalog.accentHexForCategory(effect.effectiveCategory))
     }
     var showCustomColor by remember(effect.id) { mutableStateOf(false) }
+    var showSecondaryColor by remember(effect.id) { mutableStateOf(false) }
 
     val fxColorSwatches = listOf(
         0xFFFFFFFFL,
@@ -195,6 +196,11 @@ internal fun EffectCard(
     val hsv = remember(effect.colorHex) { colorHexToHsv(effect.colorHex) }
     val hexString = remember(effect.colorHex) {
         String.format(Locale.US, "#%06X", (effect.colorHex and 0xFFFFFFL).toInt())
+    }
+    val secondaryAccent = if (effect.secondaryColorHex != 0L) Color(effect.secondaryColorHex) else accent
+    val secondaryHsv = remember(effect.secondaryColorHex) { colorHexToHsv(effect.secondaryColorHex) }
+    val secondaryHexString = remember(effect.secondaryColorHex) {
+        String.format(Locale.US, "#%06X", (effect.secondaryColorHex and 0xFFFFFFL).toInt())
     }
 
     Surface(
@@ -254,7 +260,10 @@ internal fun EffectCard(
                                         speed = preset.defaultSpeed,
                                         paramA = preset.defaultParamA,
                                         paramB = preset.defaultParamB,
-                                        colorHex = preset.defaultColorHex
+                                        colorHex = preset.defaultColorHex,
+                                        paramC = preset.defaultParamC,
+                                        secondaryColorHex = preset.defaultSecondaryColorHex,
+                                        variantEnabled = preset.defaultVariantEnabled
                                     )
                                 )
                             },
@@ -320,6 +329,43 @@ internal fun EffectCard(
                 display = "${(effect.paramB * 100).toInt()}%",
                 onValueChange = { onUpdate(effect.copy(paramB = it)) }
             )
+
+            EffectSliderRow(
+                label = effect.paramCLabel,
+                value = effect.paramC,
+                range = 0f..1f,
+                accent = accent,
+                display = "${(effect.paramC * 100).toInt()}%",
+                onValueChange = { onUpdate(effect.copy(paramC = it)) }
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = effect.variantLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.textSecondary,
+                    fontSize = 10.sp
+                )
+                Switch(
+                    checked = effect.variantEnabled,
+                    onCheckedChange = { onUpdate(effect.copy(variantEnabled = it)) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = accent,
+                        checkedTrackColor = accent.copy(alpha = 0.30f),
+                        uncheckedThumbColor = palette.textMuted,
+                        uncheckedTrackColor = palette.darkBg
+                    ),
+                    modifier = Modifier
+                        .size(width = 38.dp, height = 22.dp)
+                        .testTag("fx_variant_switch_${effect.id}")
+                )
+            }
 
             // Quick swatches + Free Custom Color Picker toggle
             Row(
@@ -464,6 +510,122 @@ internal fun EffectCard(
                                 onUpdate(effect.copy(colorHex = hsvToColorHex(hsv[0], hsv[1], newV)))
                             }
                         )
+                    }
+                }
+            }
+
+            if (effect.supportsSecondaryColor) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Text(
+                        text = "Tint 2",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.textMuted,
+                        fontSize = 10.sp,
+                        modifier = Modifier.size(width = 48.dp, height = 14.dp)
+                    )
+                    fxColorSwatches.forEach { hex ->
+                        val isSelectedColor = effect.secondaryColorHex == hex
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(hex),
+                            border = if (isSelectedColor) BorderStroke(2.dp, palette.accentPrimary) else BorderStroke(1.dp, palette.border),
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .clickable { onUpdate(effect.copy(secondaryColorHex = hex)) }
+                                .testTag("fx_secondary_color_${effect.id}_${hex.toString(16)}")
+                        ) {}
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = palette.cardBg,
+                        border = BorderStroke(1.dp, if (showSecondaryColor) palette.accentPrimary else palette.border),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showSecondaryColor = !showSecondaryColor }
+                            .testTag("fx_secondary_color_toggle_${effect.id}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .clip(CircleShape)
+                                    .background(secondaryAccent)
+                                    .border(1.dp, palette.border, CircleShape)
+                            )
+                            Text(
+                                text = secondaryHexString,
+                                color = palette.textPrimary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Icon(
+                                imageVector = if (showSecondaryColor) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = "Secondary Color Sliders",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (showSecondaryColor) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        color = palette.darkBg,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, palette.divider),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(8.dp)) {
+                            Text(
+                                text = "Secondary Tint (HSV)",
+                                color = palette.textPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            EffectSliderRow(
+                                label = "Hue",
+                                value = secondaryHsv[0],
+                                range = 0f..360f,
+                                accent = secondaryAccent,
+                                display = "${secondaryHsv[0].toInt()}°",
+                                onValueChange = { newH ->
+                                    onUpdate(effect.copy(secondaryColorHex = hsvToColorHex(newH, secondaryHsv[1].coerceAtLeast(0.15f), secondaryHsv[2].coerceAtLeast(0.25f))))
+                                }
+                            )
+                            EffectSliderRow(
+                                label = "Sat",
+                                value = secondaryHsv[1],
+                                range = 0f..1f,
+                                accent = secondaryAccent,
+                                display = "${(secondaryHsv[1] * 100).toInt()}%",
+                                onValueChange = { newS ->
+                                    onUpdate(effect.copy(secondaryColorHex = hsvToColorHex(secondaryHsv[0], newS, secondaryHsv[2])))
+                                }
+                            )
+                            EffectSliderRow(
+                                label = "Bright",
+                                value = secondaryHsv[2],
+                                range = 0.05f..1f,
+                                accent = secondaryAccent,
+                                display = "${(secondaryHsv[2] * 100).toInt()}%",
+                                onValueChange = { newV ->
+                                    onUpdate(effect.copy(secondaryColorHex = hsvToColorHex(secondaryHsv[0], secondaryHsv[1], newV)))
+                                }
+                            )
+                        }
                     }
                 }
             }

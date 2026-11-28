@@ -93,8 +93,6 @@ import com.example.model.Project
 import com.example.model.StickerConfig
 import com.example.model.TransformState
 import com.example.model.TransitionType
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
 import com.example.ui.theme.studioPalette
 import java.util.Locale
 import kotlin.math.abs
@@ -580,10 +578,10 @@ fun VideoMonitorCanvas(
 
                                             // Draw Pivot Point Target Reticle at (pivotX, pivotY)
                                             val piv = Offset(transform.pivotX, transform.pivotY)
-                                            drawCircle(PlayheadAmber.copy(alpha = 0.25f), 11.dp.toPx(), piv)
-                                            drawCircle(PlayheadAmber, 7.dp.toPx(), piv, style = Stroke(2.dp.toPx()))
-                                            drawLine(PlayheadAmber, piv + Offset(-11.dp.toPx(), 0f), piv + Offset(11.dp.toPx(), 0f), strokeWidth = 2f)
-                                            drawLine(PlayheadAmber, piv + Offset(0f, -11.dp.toPx()), piv + Offset(0f, 11.dp.toPx()), strokeWidth = 2f)
+                                            drawCircle(palette.accentTertiary.copy(alpha = 0.25f), 11.dp.toPx(), piv)
+                                            drawCircle(palette.accentTertiary, 7.dp.toPx(), piv, style = Stroke(2.dp.toPx()))
+                                            drawLine(palette.accentTertiary, piv + Offset(-11.dp.toPx(), 0f), piv + Offset(11.dp.toPx(), 0f), strokeWidth = 2f)
+                                            drawLine(palette.accentTertiary, piv + Offset(0f, -11.dp.toPx()), piv + Offset(0f, 11.dp.toPx()), strokeWidth = 2f)
                                         }
                                     }
                                 }
@@ -654,11 +652,11 @@ fun VideoMonitorCanvas(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Surface(
-                        color = if (hardwareAccelerationEnabled) MotionCyan.copy(alpha = 0.16f) else palette.darkBg.copy(alpha = 0.88f),
+                        color = if (hardwareAccelerationEnabled) palette.accentPrimary.copy(alpha = 0.16f) else palette.darkBg.copy(alpha = 0.88f),
                         shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(
                             1.dp,
-                            if (hardwareAccelerationEnabled) MotionCyan.copy(alpha = 0.55f) else palette.border
+                            if (hardwareAccelerationEnabled) palette.accentPrimary.copy(alpha = 0.55f) else palette.border
                         ),
                         modifier = Modifier
                             .clickable { onCyclePreviewScale() }
@@ -667,7 +665,7 @@ fun VideoMonitorCanvas(
                         Text(
                             text = if (hardwareAccelerationEnabled) "GPU • ${previewRenderScale.label}" else "CPU • ${previewRenderScale.label}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (hardwareAccelerationEnabled) MotionCyan else palette.textSecondary,
+                            color = if (hardwareAccelerationEnabled) palette.accentPrimary else palette.textSecondary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
@@ -681,11 +679,11 @@ fun VideoMonitorCanvas(
                 ) {
                     // Canvas Pinch-to-Zoom Inspect Toggle & Reset
                     Surface(
-                        color = if (isInspectZoomMode || viewportZoom > 1.02f) MotionCyan.copy(alpha = 0.22f) else palette.darkBg.copy(alpha = 0.88f),
+                        color = if (isInspectZoomMode || viewportZoom > 1.02f) palette.accentPrimary.copy(alpha = 0.22f) else palette.darkBg.copy(alpha = 0.88f),
                         shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(
                             1.dp,
-                            if (isInspectZoomMode || viewportZoom > 1.02f) MotionCyan else palette.border
+                            if (isInspectZoomMode || viewportZoom > 1.02f) palette.accentPrimary else palette.border
                         )
                     ) {
                         Row(
@@ -699,13 +697,13 @@ fun VideoMonitorCanvas(
                             Icon(
                                 imageVector = Icons.Default.ZoomIn,
                                 contentDescription = "Toggle Canvas Pinch Zoom",
-                                tint = if (isInspectZoomMode || viewportZoom > 1.02f) MotionCyan else palette.textSecondary,
+                                tint = if (isInspectZoomMode || viewportZoom > 1.02f) palette.accentPrimary else palette.textSecondary,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = String.format(Locale.US, "%.1fx", viewportZoom),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isInspectZoomMode || viewportZoom > 1.02f) MotionCyan else palette.textSecondary,
+                                color = if (isInspectZoomMode || viewportZoom > 1.02f) palette.accentPrimary else palette.textSecondary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -716,12 +714,12 @@ fun VideoMonitorCanvas(
                         Surface(
                             color = palette.darkBg.copy(alpha = 0.9f),
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, MotionCyan.copy(alpha = 0.6f))
+                            border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.6f))
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Reset Canvas Zoom",
-                                tint = MotionCyan,
+                                tint = palette.accentPrimary,
                                 modifier = Modifier
                                     .clickable {
                                         viewportZoom = 1f

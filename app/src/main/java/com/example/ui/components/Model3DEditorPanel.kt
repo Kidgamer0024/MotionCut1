@@ -70,13 +70,7 @@ import com.example.model.Model3DConfig
 import com.example.model.Model3DSource
 import com.example.model.Primitive3DShape
 import com.example.model.RenderMode3D
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -95,6 +89,7 @@ fun Model3DEditorPanel(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val palette = studioPalette()
     var importError by remember { mutableStateOf<String?>(null) }
 
     val modelFileLauncher = rememberLauncherForActivityResult(
@@ -154,7 +149,7 @@ fun Model3DEditorPanel(
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(StudioDarkBg)
+                .background(palette.darkBg)
                 .padding(16.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -162,16 +157,16 @@ fun Model3DEditorPanel(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Default.ViewInAr, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(34.dp))
+                Icon(Icons.Default.ViewInAr, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(34.dp))
                 Text(
                     text = "Select a 3D Model layer or create/import one",
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp
                 )
                 Button(
                     onClick = onOpenAdd3DModal,
-                    colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccentPrimary),
                     modifier = Modifier.testTag("studio_3d_create_button")
                 ) {
                     Icon(Icons.Default.AddBox, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -191,7 +186,7 @@ fun Model3DEditorPanel(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
             .padding(10.dp)
             .testTag("model_3d_editor_panel"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -205,7 +200,7 @@ fun Model3DEditorPanel(
             Column {
                 Text(
                     text = "3D Studio Inspector",
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp
                 )
@@ -214,15 +209,15 @@ fun Model3DEditorPanel(
                         Model3DSource.LIBRARY_MODEL -> "${baseCfg.source.label} • ${baseCfg.libraryModel.displayName}"
                         else -> "${baseCfg.source.label} • ${baseCfg.importedFileName ?: baseCfg.primitiveShape.label}"
                     },
-                    color = MotionCyan,
+                    color = palette.accentPrimary,
                     fontSize = 11.sp
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(
                     onClick = { modelFileLauncher.launch(arrayOf("*/*")) },
-                    border = BorderStroke(1.dp, MotionCyan),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MotionCyan),
+                    border = BorderStroke(1.dp, palette.accentPrimary),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.accentPrimary),
                     modifier = Modifier.height(32.dp)
                 ) {
                     Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -231,8 +226,8 @@ fun Model3DEditorPanel(
                 }
                 OutlinedButton(
                     onClick = onOpenAdd3DModal,
-                    border = BorderStroke(1.dp, KeyframeViolet),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = KeyframeViolet),
+                    border = BorderStroke(1.dp, palette.border),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.textPrimary),
                     modifier = Modifier.height(32.dp)
                 ) {
                     Text("+ New 3D", fontSize = 10.sp)
@@ -241,7 +236,7 @@ fun Model3DEditorPanel(
         }
 
         if (importError != null) {
-            Text(text = importError!!, color = CutRose, fontSize = 11.sp)
+            Text(text = importError!!, color = palette.danger, fontSize = 11.sp)
         }
 
         // Source-specific quick editor (Primitives, Library Models, or Extruded Text)
@@ -253,16 +248,16 @@ fun Model3DEditorPanel(
                 Primitive3DShape.entries.forEach { shape ->
                     val active = shape == baseCfg.primitiveShape
                     Surface(
-                        color = if (active) MotionCyan.copy(alpha = 0.2f) else StudioSurfaceVariant,
+                        color = if (active) palette.accentContainer else palette.surfaceVariant,
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, if (active) MotionCyan else StudioBorder),
+                        border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { onUpdateModel3D(selectedClip.id, baseCfg.copy(primitiveShape = shape)) }
                     ) {
                         Text(
                             text = shape.label,
-                            color = if (active) Color.White else Color.LightGray,
+                            color = if (active) palette.onAccentContainer else palette.textSecondary,
                             fontSize = 10.sp,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
@@ -277,16 +272,16 @@ fun Model3DEditorPanel(
                 Library3DModel.entries.forEach { libModel ->
                     val active = libModel == baseCfg.libraryModel
                     Surface(
-                        color = if (active) MotionCyan.copy(alpha = 0.2f) else StudioSurfaceVariant,
+                        color = if (active) palette.accentContainer else palette.surfaceVariant,
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, if (active) MotionCyan else StudioBorder),
+                        border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { onUpdateModel3D(selectedClip.id, baseCfg.copy(libraryModel = libModel)) }
                     ) {
                         Text(
                             text = libModel.displayName,
-                            color = if (active) Color.White else Color.LightGray,
+                            color = if (active) palette.onAccentContainer else palette.textSecondary,
                             fontSize = 10.sp,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
@@ -301,10 +296,12 @@ fun Model3DEditorPanel(
                 singleLine = false,
                 maxLines = 4,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MotionCyan,
-                    unfocusedBorderColor = StudioBorder,
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White
+                    focusedBorderColor = palette.accentPrimary,
+                    unfocusedBorderColor = palette.border,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    focusedLabelColor = palette.accentPrimary,
+                    unfocusedLabelColor = palette.textSecondary
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -324,8 +321,8 @@ fun Model3DEditorPanel(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
-                border = BorderStroke(1.dp, PlayheadAmber),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = PlayheadAmber),
+                border = BorderStroke(1.dp, palette.accentPrimary),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.accentPrimary),
                 modifier = Modifier
                     .weight(1f)
                     .height(34.dp)
@@ -342,8 +339,8 @@ fun Model3DEditorPanel(
             if (baseCfg.imageUri != null) {
                 OutlinedButton(
                     onClick = { onUpdateModel3D(selectedClip.id, baseCfg.copy(imageUri = null)) },
-                    border = BorderStroke(1.dp, CutRose),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CutRose),
+                    border = BorderStroke(1.dp, palette.danger),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.danger),
                     modifier = Modifier
                         .height(34.dp)
                         .testTag("panel_3d_clear_texture_button")
@@ -431,9 +428,9 @@ fun Model3DEditorPanel(
                 RenderMode3D.entries.forEach { mode ->
                     val active = mode == baseCfg.renderMode
                     Surface(
-                        color = if (active) KeyframeViolet.copy(alpha = 0.25f) else StudioSurfaceVariant,
+                        color = if (active) palette.accentContainer else palette.surfaceVariant,
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, if (active) KeyframeViolet else StudioBorder),
+                        border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable { onUpdateModel3D(selectedClip.id, baseCfg.copy(renderMode = mode)) }
@@ -441,7 +438,7 @@ fun Model3DEditorPanel(
                     ) {
                         Text(
                             text = mode.label,
-                            color = if (active) Color.White else Color.LightGray,
+                            color = if (active) palette.onAccentContainer else palette.textSecondary,
                             fontSize = 10.sp,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                         )
@@ -453,11 +450,16 @@ fun Model3DEditorPanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text("Edges", color = Color.LightGray, fontSize = 10.sp)
+                Text("Edges", color = palette.textSecondary, fontSize = 10.sp)
                 Switch(
                     checked = baseCfg.showEdges,
                     onCheckedChange = { onUpdateModel3D(selectedClip.id, baseCfg.copy(showEdges = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = MotionCyan)
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.onAccentPrimary,
+                        checkedTrackColor = palette.accentPrimary,
+                        uncheckedThumbColor = palette.textMuted,
+                        uncheckedTrackColor = palette.surface
+                    )
                 )
             }
         }
@@ -468,7 +470,7 @@ fun Model3DEditorPanel(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Color", color = Color.LightGray, fontSize = 10.sp)
+            Text("Color", color = palette.textSecondary, fontSize = 10.sp)
             swatches.forEach { hex ->
                 val selected = hex == baseCfg.materialColorHex
                 Box(
@@ -476,7 +478,7 @@ fun Model3DEditorPanel(
                         .size(20.dp)
                         .clip(CircleShape)
                         .background(Color(hex))
-                        .border(2.dp, if (selected) Color.White else Color.Transparent, CircleShape)
+                        .border(2.dp, if (selected) palette.accentPrimary else palette.border, CircleShape)
                         .clickable { onUpdateModel3D(selectedClip.id, baseCfg.copy(materialColorHex = hex)) }
                 )
             }
@@ -526,6 +528,8 @@ private fun Keyframe3DSliderRow(
     onValueChange: (Float) -> Unit,
     onToggleKf: () -> Unit
 ) {
+    val palette = studioPalette()
+    val accent = if (hasKf) palette.accentSecondary else palette.accentPrimary
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -535,7 +539,7 @@ private fun Keyframe3DSliderRow(
     ) {
         Text(
             text = label,
-            color = Color.LightGray,
+            color = palette.textSecondary,
             fontSize = 11.sp,
             modifier = Modifier.size(width = 58.dp, height = 16.dp)
         )
@@ -544,9 +548,9 @@ private fun Keyframe3DSliderRow(
             onValueChange = onValueChange,
             valueRange = range,
             colors = SliderDefaults.colors(
-                thumbColor = if (hasKf) KeyframeViolet else MotionCyan,
-                activeTrackColor = if (hasKf) KeyframeViolet else MotionCyan,
-                inactiveTrackColor = StudioBorder
+                thumbColor = accent,
+                activeTrackColor = accent,
+                inactiveTrackColor = palette.border
             ),
             modifier = Modifier.weight(1f)
         )
@@ -557,7 +561,7 @@ private fun Keyframe3DSliderRow(
         }
         Text(
             text = formatted,
-            color = MotionCyan,
+            color = palette.accentPrimary,
             fontSize = 10.sp,
             modifier = Modifier.size(width = 38.dp, height = 14.dp)
         )
@@ -566,7 +570,7 @@ private fun Keyframe3DSliderRow(
                 Icon(
                     imageVector = Icons.Default.Diamond,
                     contentDescription = "Toggle $label Keyframe",
-                    tint = if (hasKf) KeyframeViolet else Color.Gray,
+                    tint = if (hasKf) palette.accentPrimary else palette.textMuted,
                     modifier = Modifier.size(14.dp)
                 )
             }

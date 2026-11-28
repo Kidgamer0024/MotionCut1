@@ -44,11 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.ColorWheelValue
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 import androidx.compose.ui.platform.testTag
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -74,6 +70,7 @@ fun ColorWheelsEditor(
     onUpdateOffset: (ColorWheelValue) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     var activeWheel by remember { mutableStateOf(ActiveWheel.GAMMA) }
 
     val currentWheelValue = when (activeWheel) {
@@ -95,7 +92,7 @@ fun ColorWheelsEditor(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
             .padding(10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -121,10 +118,10 @@ fun ColorWheelsEditor(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) MotionCyan.copy(alpha = 0.25f) else StudioSurfaceVariant)
+                        .background(if (isSelected) palette.accentContainer else palette.surfaceVariant)
                         .border(
                             1.dp,
-                            if (isSelected) MotionCyan else Color.Transparent,
+                            if (isSelected) palette.accentPrimary else palette.border,
                             RoundedCornerShape(8.dp)
                         )
                         .clickable { activeWheel = wheel }
@@ -141,12 +138,12 @@ fun ColorWheelsEditor(
                                 .size(7.dp)
                                 .clip(CircleShape)
                                 .background(swatchColor)
-                                .border(0.8.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                                .border(0.8.dp, palette.textPrimary.copy(alpha = 0.6f), CircleShape)
                         )
                         Text(
                             text = wheel.label,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) MotionCyan else Color.LightGray,
+                            color = if (isSelected) palette.onAccentContainer else palette.textSecondary,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             fontSize = 11.sp
                         )
@@ -167,13 +164,13 @@ fun ColorWheelsEditor(
                 Text(
                     text = "${activeWheel.label} • ${activeWheel.desc}",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
                     text = "Hue: ${currentWheelValue.hue.toInt()}°  Sat: ${(currentWheelValue.saturation * 100).toInt()}%  Luma: ${(currentWheelValue.luminance * 100).toInt()}%",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MotionCyan,
+                    color = palette.accentPrimary,
                     fontSize = 11.sp
                 )
             }
@@ -185,7 +182,7 @@ fun ColorWheelsEditor(
                 Icon(
                     imageVector = Icons.Default.Refresh,
                     contentDescription = "Reset Color Wheel",
-                    tint = Color.Gray,
+                    tint = palette.textMuted,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -198,7 +195,7 @@ fun ColorWheelsEditor(
             modifier = Modifier
                 .size(150.dp)
                 .clip(CircleShape)
-                .border(2.dp, StudioBorder, CircleShape),
+                .border(2.dp, palette.border, CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Canvas(
@@ -298,10 +295,10 @@ fun ColorWheelsEditor(
                 val puckX = center.x + (cos(angleRad) * puckDistance).toFloat()
                 val puckY = center.y + (sin(angleRad) * puckDistance).toFloat()
 
-                // Puck handle with glowing white stroke
+                // Puck handle with theme accent center
                 drawCircle(Color.Black, 8.dp.toPx(), Offset(puckX, puckY))
                 drawCircle(Color.White, 7.dp.toPx(), Offset(puckX, puckY))
-                drawCircle(MotionCyan, 4.dp.toPx(), Offset(puckX, puckY))
+                drawCircle(palette.accentPrimary, 4.dp.toPx(), Offset(puckX, puckY))
             }
         }
 
@@ -316,7 +313,7 @@ fun ColorWheelsEditor(
             Text(
                 text = "Luma",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.LightGray,
+                color = palette.textSecondary,
                 fontSize = 11.sp
             )
 
@@ -327,9 +324,9 @@ fun ColorWheelsEditor(
                 },
                 valueRange = -1.0f..1.0f,
                 colors = SliderDefaults.colors(
-                    thumbColor = PlayheadAmber,
-                    activeTrackColor = PlayheadAmber,
-                    inactiveTrackColor = StudioBorder
+                    thumbColor = palette.accentPrimary,
+                    activeTrackColor = palette.accentPrimary,
+                    inactiveTrackColor = palette.border
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -340,7 +337,7 @@ fun ColorWheelsEditor(
             Text(
                 text = "${(currentWheelValue.luminance * 100).toInt()}%",
                 style = MaterialTheme.typography.labelSmall,
-                color = PlayheadAmber,
+                color = palette.accentPrimary,
                 fontSize = 11.sp
             )
         }

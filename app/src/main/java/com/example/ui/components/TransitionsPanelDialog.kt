@@ -52,12 +52,7 @@ import androidx.compose.ui.window.Dialog
 import com.example.model.ClipItem
 import com.example.model.ClipTransition
 import com.example.model.TransitionType
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 import java.util.Locale
 import kotlin.math.roundToLong
 
@@ -68,6 +63,7 @@ fun TransitionsPanelDialog(
     onApplyTransition: (ClipTransition?) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = studioPalette()
     var selectedType by remember(clip.id, clip.inTransition) {
         mutableStateOf(clip.inTransition?.type ?: TransitionType.CROSS_FADE)
     }
@@ -81,9 +77,9 @@ fun TransitionsPanelDialog(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .testTag("transitions_panel_dialog"),
-            color = StudioDarkBg,
+            color = palette.darkBg,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, StudioBorder)
+            border = BorderStroke(1.dp, palette.border)
         ) {
             Column(
                 modifier = Modifier
@@ -103,19 +99,19 @@ fun TransitionsPanelDialog(
                         Icon(
                             imageVector = Icons.Default.Animation,
                             contentDescription = null,
-                            tint = MotionCyan,
+                            tint = palette.accentPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                         Column {
                             Text(
                                 text = "Clip Transition",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "Incoming seam for '${clip.title}'",
-                                color = Color.LightGray,
+                                color = palette.textSecondary,
                                 fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -123,7 +119,7 @@ fun TransitionsPanelDialog(
                         }
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.LightGray)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textSecondary)
                     }
                 }
 
@@ -142,13 +138,13 @@ fun TransitionsPanelDialog(
                     ) {
                         TransitionType.entries.forEach { trType ->
                             val isSel = selectedType == trType
-                            val accent = if (trType == TransitionType.NONE) Color.Gray else MotionCyan
+                            val accent = if (trType == TransitionType.NONE) palette.textMuted else palette.accentPrimary
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (isSel) accent.copy(alpha = 0.20f) else StudioCardBg,
+                                color = if (isSel) palette.accentContainer else palette.cardBg,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isSel) accent else StudioBorder
+                                    if (isSel) accent else palette.border
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth(0.47f)
@@ -168,13 +164,13 @@ fun TransitionsPanelDialog(
                                             modifier = Modifier
                                                 .size(8.dp)
                                                 .background(
-                                                    if (isSel) accent else Color.Gray.copy(alpha = 0.45f),
+                                                    if (isSel) accent else palette.textMuted.copy(alpha = 0.45f),
                                                     RoundedCornerShape(4.dp)
                                                 )
                                         )
                                         Text(
                                             text = trType.label,
-                                            color = if (isSel) Color.White else Color.LightGray,
+                                            color = if (isSel) palette.onAccentContainer else palette.textSecondary,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
@@ -183,7 +179,7 @@ fun TransitionsPanelDialog(
                                     }
                                     Text(
                                         text = trType.desc,
-                                        color = Color.Gray,
+                                        color = palette.textMuted,
                                         fontSize = 10.sp,
                                         lineHeight = 13.sp,
                                         maxLines = 2,
@@ -197,8 +193,8 @@ fun TransitionsPanelDialog(
                     // Duration slider
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = StudioSurfaceVariant,
-                        border = BorderStroke(1.dp, StudioBorder),
+                        color = palette.surfaceVariant,
+                        border = BorderStroke(1.dp, palette.border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
@@ -214,19 +210,19 @@ fun TransitionsPanelDialog(
                                     Icon(
                                         imageVector = Icons.Default.Tune,
                                         contentDescription = null,
-                                        tint = KeyframeViolet,
+                                        tint = palette.accentSecondary,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         text = "Transition Duration",
-                                        color = Color.White,
+                                        color = palette.textPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                                 Text(
                                     text = String.format(Locale.US, "%.2fs", durationMs / 1000f),
-                                    color = MotionCyan,
+                                    color = palette.accentPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -240,8 +236,9 @@ fun TransitionsPanelDialog(
                                 valueRange = 200f..2000f,
                                 enabled = selectedType != TransitionType.NONE,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = MotionCyan,
-                                    activeTrackColor = MotionCyan
+                                    thumbColor = palette.accentPrimary,
+                                    activeTrackColor = palette.accentPrimary,
+                                    inactiveTrackColor = palette.border
                                 ),
                                 modifier = Modifier.testTag("transition_duration_slider")
                             )
@@ -260,13 +257,14 @@ fun TransitionsPanelDialog(
                             onApplyTransition(null)
                             onDismiss()
                         },
+                        border = BorderStroke(1.dp, palette.border),
                         modifier = Modifier
                             .weight(0.4f)
                             .height(44.dp)
                             .testTag("clear_transition_button"),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Clear", color = Color.LightGray, fontSize = 12.sp)
+                        Text("Clear", color = palette.textSecondary, fontSize = 12.sp)
                     }
                     Button(
                         onClick = {
@@ -283,8 +281,8 @@ fun TransitionsPanelDialog(
                             .height(44.dp)
                             .testTag("apply_transition_button"),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MotionCyan,
-                            contentColor = Color.Black
+                            containerColor = palette.accentPrimary,
+                            contentColor = palette.onAccentPrimary
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {

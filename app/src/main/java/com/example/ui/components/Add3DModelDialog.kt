@@ -75,15 +75,7 @@ import com.example.model.Model3DConfig
 import com.example.model.Model3DSource
 import com.example.model.Primitive3DShape
 import com.example.model.RenderMode3D
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurface
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,6 +89,7 @@ fun Add3DModelDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val palette = studioPalette()
 
     var selectedSource by remember { mutableStateOf(Model3DSource.PRIMITIVE) }
     var selectedPrimitive by remember { mutableStateOf(Primitive3DShape.CUBE) }
@@ -205,9 +198,9 @@ fun Add3DModelDialog(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .testTag("add_3d_model_dialog"),
-            color = StudioDarkBg,
+            color = palette.darkBg,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, StudioBorder)
+            border = BorderStroke(1.dp, palette.border)
         ) {
             Column(
                 modifier = Modifier
@@ -223,16 +216,16 @@ fun Add3DModelDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.ViewInAr, contentDescription = null, tint = MotionCyan)
+                        Icon(Icons.Default.ViewInAr, contentDescription = null, tint = palette.accentPrimary)
                         Text(
                             text = "Create or Import 3D Model",
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.LightGray)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textSecondary)
                     }
                 }
 
@@ -244,8 +237,8 @@ fun Add3DModelDialog(
                         .fillMaxWidth()
                         .height(145.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(StudioSurface)
-                        .border(1.dp, StudioBorder, RoundedCornerShape(12.dp)),
+                        .background(palette.surface)
+                        .border(1.dp, palette.border, RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.matchParentSize()) {
@@ -260,7 +253,7 @@ fun Add3DModelDialog(
                     }
                     Text(
                         text = previewMesh.name,
-                        color = Color.LightGray,
+                        color = palette.textSecondary,
                         fontSize = 10.sp,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
@@ -278,9 +271,9 @@ fun Add3DModelDialog(
                     Model3DSource.entries.forEach { src ->
                         val active = src == selectedSource
                         Surface(
-                            color = if (active) MotionCyan.copy(alpha = 0.22f) else StudioSurfaceVariant,
+                            color = if (active) palette.accentContainer else palette.surfaceVariant,
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (active) MotionCyan else StudioBorder),
+                            border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable { selectedSource = src }
@@ -288,7 +281,7 @@ fun Add3DModelDialog(
                         ) {
                             Text(
                                 text = src.label,
-                                color = if (active) MotionCyan else Color.LightGray,
+                                color = if (active) palette.onAccentContainer else palette.textSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
@@ -308,9 +301,9 @@ fun Add3DModelDialog(
                             Primitive3DShape.entries.forEach { prim ->
                                 val active = prim == selectedPrimitive
                                 Surface(
-                                    color = if (active) KeyframeViolet.copy(alpha = 0.25f) else StudioCardBg,
+                                    color = if (active) palette.accentContainer else palette.cardBg,
                                     shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, if (active) KeyframeViolet else StudioBorder),
+                                    border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable { selectedPrimitive = prim }
@@ -318,7 +311,7 @@ fun Add3DModelDialog(
                                 ) {
                                     Text(
                                         text = prim.label,
-                                        color = if (active) Color.White else Color.LightGray,
+                                        color = if (active) palette.onAccentContainer else palette.textSecondary,
                                         fontSize = 11.sp,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
@@ -335,9 +328,9 @@ fun Add3DModelDialog(
                             Library3DModel.entries.forEach { libModel ->
                                 val active = libModel == selectedLibraryModel
                                 Surface(
-                                    color = if (active) MotionCyan.copy(alpha = 0.22f) else StudioCardBg,
+                                    color = if (active) palette.accentContainer else palette.cardBg,
                                     shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, if (active) MotionCyan else StudioBorder),
+                                    border = BorderStroke(1.dp, if (active) palette.accentPrimary else palette.border),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(8.dp))
                                         .clickable { selectedLibraryModel = libModel }
@@ -346,13 +339,13 @@ fun Add3DModelDialog(
                                     Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)) {
                                         Text(
                                             text = libModel.displayName,
-                                            color = if (active) Color.White else Color.LightGray,
+                                            color = if (active) palette.onAccentContainer else palette.textPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                         )
                                         Text(
                                             text = libModel.category,
-                                            color = if (active) MotionCyan else Color.Gray,
+                                            color = if (active) palette.onAccentContainer else palette.textMuted,
                                             fontSize = 9.sp
                                         )
                                     }
@@ -364,14 +357,14 @@ fun Add3DModelDialog(
                     Model3DSource.IMPORTED_FILE -> {
                         OutlinedButton(
                             onClick = { modelFileLauncher.launch(arrayOf("*/*")) },
-                            border = BorderStroke(1.dp, MotionCyan),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MotionCyan),
+                            border = BorderStroke(1.dp, palette.accentPrimary),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.accentPrimary),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("import_3d_file_button")
                         ) {
                             if (isImporting) {
-                                CircularProgressIndicator(color = MotionCyan, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(color = palette.accentPrimary, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             } else {
                                 Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
@@ -385,11 +378,11 @@ fun Add3DModelDialog(
                         }
                         if (importedStats != null) {
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text(text = "Loaded: $importedStats", color = Color(0xFF10E878), fontSize = 11.sp)
+                            Text(text = "Loaded: $importedStats", color = palette.success, fontSize = 11.sp)
                         }
                         if (importError != null) {
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text(text = importError!!, color = CutRose, fontSize = 11.sp)
+                            Text(text = importError!!, color = palette.danger, fontSize = 11.sp)
                         }
                     }
 
@@ -398,14 +391,16 @@ fun Add3DModelDialog(
                             value = extrudedText,
                             onValueChange = { extrudedText = it },
                             label = { Text("3D Text", fontSize = 11.sp) },
-                            leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null, tint = MotionCyan) },
+                            leadingIcon = { Icon(Icons.Default.TextFields, contentDescription = null, tint = palette.accentPrimary) },
                             singleLine = false,
                             maxLines = 4,
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = MotionCyan,
-                                unfocusedBorderColor = StudioBorder,
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White
+                                focusedBorderColor = palette.accentPrimary,
+                                unfocusedBorderColor = palette.border,
+                                focusedTextColor = palette.textPrimary,
+                                unfocusedTextColor = palette.textPrimary,
+                                focusedLabelColor = palette.accentPrimary,
+                                unfocusedLabelColor = palette.textSecondary
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -416,7 +411,7 @@ fun Add3DModelDialog(
                     Model3DSource.IMAGE_PLANE -> {
                         Text(
                             text = "3D Photo Card projects your selected image onto a dual-sided 3D card.",
-                            color = Color.LightGray,
+                            color = palette.textSecondary,
                             fontSize = 11.sp
                         )
                     }
@@ -436,8 +431,8 @@ fun Add3DModelDialog(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                        border = BorderStroke(1.dp, PlayheadAmber),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = PlayheadAmber),
+                        border = BorderStroke(1.dp, palette.accentPrimary),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.accentPrimary),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("pick_3d_plane_image_button")
@@ -453,8 +448,8 @@ fun Add3DModelDialog(
                     if (imagePlaneUri != null) {
                         OutlinedButton(
                             onClick = { imagePlaneUri = null },
-                            border = BorderStroke(1.dp, CutRose),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CutRose)
+                            border = BorderStroke(1.dp, palette.danger),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.danger)
                         ) {
                             Text("Clear", fontSize = 11.sp)
                         }
@@ -467,15 +462,19 @@ fun Add3DModelDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Texture Mix", color = Color.LightGray, fontSize = 11.sp)
+                        Text("Texture Mix", color = palette.textSecondary, fontSize = 11.sp)
                         Slider(
                             value = textureMix,
                             onValueChange = { textureMix = it },
                             valueRange = 0f..1f,
-                            colors = SliderDefaults.colors(thumbColor = PlayheadAmber, activeTrackColor = PlayheadAmber),
+                            colors = SliderDefaults.colors(
+                                thumbColor = palette.accentPrimary,
+                                activeTrackColor = palette.accentPrimary,
+                                inactiveTrackColor = palette.border
+                            ),
                             modifier = Modifier.weight(1f)
                         )
-                        Text("${(textureMix * 100).toInt()}%", color = PlayheadAmber, fontSize = 11.sp)
+                        Text("${(textureMix * 100).toInt()}%", color = palette.accentPrimary, fontSize = 11.sp)
                     }
                 }
 
@@ -487,15 +486,19 @@ fun Add3DModelDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("Extrusion", color = Color.LightGray, fontSize = 11.sp)
+                    Text("Extrusion", color = palette.textSecondary, fontSize = 11.sp)
                     Slider(
                         value = extrusionDepth,
                         onValueChange = { extrusionDepth = it },
                         valueRange = 0.08f..1.2f,
-                        colors = SliderDefaults.colors(thumbColor = MotionCyan, activeTrackColor = MotionCyan),
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.accentPrimary,
+                            activeTrackColor = palette.accentPrimary,
+                            inactiveTrackColor = palette.border
+                        ),
                         modifier = Modifier.weight(1f)
                     )
-                    Text(String.format(java.util.Locale.US, "%.2f", extrusionDepth), color = MotionCyan, fontSize = 11.sp)
+                    Text(String.format(java.util.Locale.US, "%.2f", extrusionDepth), color = palette.accentPrimary, fontSize = 11.sp)
                 }
 
                 // Material Color Swatches
@@ -504,7 +507,7 @@ fun Add3DModelDialog(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Material", color = Color.LightGray, fontSize = 11.sp)
+                    Text("Material", color = palette.textSecondary, fontSize = 11.sp)
                     swatches.forEach { hex ->
                         val selected = hex == materialColorHex
                         Box(
@@ -512,7 +515,7 @@ fun Add3DModelDialog(
                                 .size(24.dp)
                                 .clip(CircleShape)
                                 .background(Color(hex))
-                                .border(2.dp, if (selected) Color.White else Color.Transparent, CircleShape)
+                                .border(2.dp, if (selected) palette.accentPrimary else palette.border, CircleShape)
                                 .clickable { materialColorHex = hex }
                         )
                     }
@@ -541,7 +544,10 @@ fun Add3DModelDialog(
                             )
                         )
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10E878), contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accentPrimary,
+                        contentColor = palette.onAccentPrimary
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("add_3d_model_confirm_button")

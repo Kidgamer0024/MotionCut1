@@ -39,16 +39,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.ColorGradingSettings
 import com.example.model.LutPreset
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 
 enum class GradingSubTab(val label: String) {
     WHEELS("3-Way Wheels"),
@@ -62,14 +59,16 @@ enum class GradingSubTab(val label: String) {
 fun ColorGradingMainPanel(
     settings: ColorGradingSettings,
     onUpdateSettings: (ColorGradingSettings) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenAiColorist: (() -> Unit)? = null
 ) {
+    val palette = studioPalette()
     var subTab by remember { mutableStateOf(GradingSubTab.WHEELS) }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
     ) {
         // Sub-tabs row
         LazyRow(
@@ -78,15 +77,47 @@ fun ColorGradingMainPanel(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (onOpenAiColorist != null) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.accentSecondary.copy(alpha = 0.2f))
+                            .border(1.dp, palette.accentSecondary, RoundedCornerShape(8.dp))
+                            .clickable { onOpenAiColorist() }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .testTag("open_ai_colorist_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = "AI Colorist",
+                                tint = palette.accentSecondary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "AI Match",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.accentSecondary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+            }
             items(GradingSubTab.values()) { tab ->
                 val isSelected = tab == subTab
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(if (isSelected) MotionCyan.copy(alpha = 0.25f) else StudioSurfaceVariant)
+                        .background(if (isSelected) palette.accentContainer else palette.surfaceVariant)
                         .border(
                             1.dp,
-                            if (isSelected) MotionCyan else Color.Transparent,
+                            if (isSelected) palette.accentPrimary else palette.border,
                             RoundedCornerShape(8.dp)
                         )
                         .clickable { subTab = tab }
@@ -95,7 +126,7 @@ fun ColorGradingMainPanel(
                     Text(
                         text = tab.label,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isSelected) MotionCyan else Color.LightGray,
+                        color = if (isSelected) palette.onAccentContainer else palette.textSecondary,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         fontSize = 11.sp
                     )
@@ -247,6 +278,7 @@ private fun PrimarySliderRow(
     formattedValue: String,
     onValueChange: (Float) -> Unit
 ) {
+    val palette = studioPalette()
     Row(
         modifier = Modifier.fillMaxWidth().height(36.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -255,7 +287,7 @@ private fun PrimarySliderRow(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.LightGray,
+            color = palette.textSecondary,
             modifier = Modifier.size(width = 85.dp, height = 18.dp),
             fontSize = 11.sp
         )
@@ -265,9 +297,9 @@ private fun PrimarySliderRow(
             onValueChange = onValueChange,
             valueRange = valueRange,
             colors = SliderDefaults.colors(
-                thumbColor = MotionCyan,
-                activeTrackColor = MotionCyan,
-                inactiveTrackColor = StudioBorder
+                thumbColor = palette.accentPrimary,
+                activeTrackColor = palette.accentPrimary,
+                inactiveTrackColor = palette.border
             ),
             modifier = Modifier.weight(1f)
         )
@@ -275,7 +307,7 @@ private fun PrimarySliderRow(
         Text(
             text = formattedValue,
             style = MaterialTheme.typography.labelSmall,
-            color = MotionCyan,
+            color = palette.accentPrimary,
             modifier = Modifier.size(width = 54.dp, height = 18.dp),
             fontSize = 11.sp
         )
@@ -289,6 +321,7 @@ private fun LutPresetsView(
     onSelectPreset: (LutPreset) -> Unit,
     onUpdateIntensity: (Float) -> Unit
 ) {
+    val palette = studioPalette()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -303,7 +336,7 @@ private fun LutPresetsView(
             Text(
                 text = "LUT Intensity",
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.LightGray,
+                color = palette.textSecondary,
                 fontSize = 11.sp
             )
             Slider(
@@ -311,16 +344,16 @@ private fun LutPresetsView(
                 onValueChange = onUpdateIntensity,
                 valueRange = 0.0f..1.0f,
                 colors = SliderDefaults.colors(
-                    thumbColor = PlayheadAmber,
-                    activeTrackColor = PlayheadAmber,
-                    inactiveTrackColor = StudioBorder
+                    thumbColor = palette.accentPrimary,
+                    activeTrackColor = palette.accentPrimary,
+                    inactiveTrackColor = palette.border
                 ),
                 modifier = Modifier.weight(1f).height(32.dp)
             )
             Text(
                 text = "${(intensity * 100).toInt()}%",
                 style = MaterialTheme.typography.labelSmall,
-                color = PlayheadAmber,
+                color = palette.accentPrimary,
                 fontSize = 11.sp
             )
         }
@@ -340,11 +373,11 @@ private fun LutPresetsView(
                         .clip(RoundedCornerShape(8.dp))
                         .border(
                             width = if (isSelected) 2.dp else 1.dp,
-                            color = if (isSelected) MotionCyan else StudioBorder,
+                            color = if (isSelected) palette.accentPrimary else palette.border,
                             shape = RoundedCornerShape(8.dp)
                         )
                         .clickable { onSelectPreset(preset) },
-                    color = StudioSurfaceVariant
+                    color = palette.surfaceVariant
                 ) {
                     Column(
                         modifier = Modifier.padding(8.dp),
@@ -360,7 +393,7 @@ private fun LutPresetsView(
                         Text(
                             text = preset.displayName,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) MotionCyan else Color.White,
+                            color = if (isSelected) palette.accentPrimary else palette.textPrimary,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             fontSize = 11.sp
@@ -368,7 +401,7 @@ private fun LutPresetsView(
                         Text(
                             text = preset.description,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray,
+                            color = palette.textMuted,
                             maxLines = 2,
                             fontSize = 9.sp
                         )

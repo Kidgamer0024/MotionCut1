@@ -60,15 +60,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.EffectCatalog
 import com.example.model.EffectPreset
 import com.example.model.VideoEffect
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurface
-import com.example.ui.theme.StudioSurfaceVariant
-
 import com.example.ui.theme.studioPalette
 
 @Composable
@@ -283,9 +274,9 @@ fun EffectLibraryDialog(
                 ) {
                     item {
                         Surface(
-                            color = if (favoritesOnly && !showAppliedOnly) PlayheadAmber.copy(alpha = 0.22f) else palette.surfaceVariant,
+                            color = if (favoritesOnly && !showAppliedOnly) palette.accentTertiary.copy(alpha = 0.22f) else palette.surfaceVariant,
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, if (favoritesOnly && !showAppliedOnly) PlayheadAmber else palette.border),
+                            border = BorderStroke(1.dp, if (favoritesOnly && !showAppliedOnly) palette.accentTertiary else palette.border),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable {
@@ -302,12 +293,12 @@ fun EffectLibraryDialog(
                                 Icon(
                                     imageVector = Icons.Default.Star,
                                     contentDescription = null,
-                                    tint = PlayheadAmber,
+                                    tint = palette.accentTertiary,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
                                     text = "Favorites (${favoriteIds.size})",
-                                    color = if (favoritesOnly && !showAppliedOnly) PlayheadAmber else palette.textSecondary,
+                                    color = if (favoritesOnly && !showAppliedOnly) palette.accentTertiary else palette.textSecondary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -360,19 +351,19 @@ fun EffectLibraryDialog(
                                 Icon(
                                     imageVector = Icons.Default.Tune,
                                     contentDescription = null,
-                                    tint = Color.Gray,
+                                    tint = palette.textMuted,
                                     modifier = Modifier.size(36.dp)
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Text(
                                     text = "No effects applied to this clip yet",
-                                    color = Color.White,
+                                    color = palette.textPrimary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
                                 )
                                 Text(
                                     text = "Pick any category tab above to add an effect",
-                                    color = Color.Gray,
+                                    color = palette.textMuted,
                                     fontSize = 11.sp
                                 )
                             }
@@ -406,19 +397,19 @@ fun EffectLibraryDialog(
                             Icon(
                                 imageVector = Icons.Default.Search,
                                 contentDescription = null,
-                                tint = Color.Gray,
+                                tint = palette.textMuted,
                                 modifier = Modifier.size(36.dp)
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
                                 text = "No matching effects found",
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 14.sp
                             )
                             Text(
                                 text = "Try clearing the search term or switching categories",
-                                color = Color.Gray,
+                                color = palette.textMuted,
                                 fontSize = 11.sp
                             )
                         }
@@ -499,7 +490,7 @@ private fun EffectPresetCard(
                     Icon(
                         imageVector = if (isFavorite) Icons.Default.Star else Icons.Outlined.StarOutline,
                         contentDescription = if (isFavorite) "Remove favorite" else "Favorite effect",
-                        tint = if (isFavorite) PlayheadAmber else Color.Gray,
+                        tint = if (isFavorite) palette.accentTertiary else palette.textMuted,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -509,7 +500,7 @@ private fun EffectPresetCard(
 
             Text(
                 text = preset.name,
-                color = Color.White,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
                 maxLines = 1,
@@ -521,7 +512,7 @@ private fun EffectPresetCard(
 
             Text(
                 text = preset.description,
-                color = Color.LightGray,
+                color = palette.textSecondary,
                 fontSize = 10.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -537,7 +528,7 @@ private fun EffectPresetCard(
             ) {
                 Text(
                     text = preset.paramALabel,
-                    color = Color.Gray,
+                    color = palette.textMuted,
                     fontSize = 9.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

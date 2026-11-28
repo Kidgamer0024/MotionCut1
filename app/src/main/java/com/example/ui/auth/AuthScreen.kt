@@ -71,14 +71,6 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurface
-import com.example.ui.theme.StudioSurfaceVariant
 import com.example.ui.theme.studioPalette
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -353,7 +345,7 @@ fun AuthScreen(
                                         text = "MotionCut",
                                         style = MaterialTheme.typography.headlineSmall,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White
+                                        color = palette.textPrimary
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Surface(
@@ -410,19 +402,19 @@ fun AuthScreen(
 
                     AuthFeatureRow(
                         icon = Icons.Default.CloudDone,
-                        tint = MotionCyan,
+                        tint = palette.accentPrimary,
                         title = "Real-Time Cloud Sync",
                         subtitle = "Instant project synchronization with local Room caching"
                     )
                     AuthFeatureRow(
                         icon = Icons.Default.AutoAwesome,
-                        tint = KeyframeViolet,
+                        tint = palette.accentSecondary,
                         title = "Pro Keyframe & FX Studio",
                         subtitle = "Auto cutout, optical camera tracking & 3D extruded layers"
                     )
                     AuthFeatureRow(
                         icon = Icons.Default.Security,
-                        tint = PlayheadAmber,
+                        tint = palette.accentTertiary,
                         title = "Private Creator Vault",
                         subtitle = "Zero-trust per-user isolation for all saved projects"
                     )
@@ -430,13 +422,13 @@ fun AuthScreen(
                     AnimatedVisibility(visible = errorMessage != null) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = CutRose.copy(alpha = 0.15f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, CutRose.copy(alpha = 0.5f)),
+                            color = palette.danger.copy(alpha = 0.15f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.danger.copy(alpha = 0.5f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
                                 text = errorMessage.orEmpty(),
-                                color = CutRose,
+                                color = palette.danger,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.padding(12.dp)
                             )

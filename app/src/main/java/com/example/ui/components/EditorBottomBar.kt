@@ -53,10 +53,15 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.ui.theme.studioPalette
 
-enum class EditorDockOption(val tag: String, val clipSelectedOnly: Boolean = false) {
+enum class EditorDockOption(
+    val tag: String,
+    val clipSelectedOnly: Boolean = false,
+    val alwaysShown: Boolean = false
+) {
+    // Shared always-visible dock button
+    ADD("add", alwaysShown = true),
+
     // Default dock (when no clip is selected)
-    ADD("add"),
-    LINK("link"),
     LAYOUT("layout"),
     REMOVE_BG("remove_bg"),
     SPLIT_PARTS("split_parts"),
@@ -67,7 +72,6 @@ enum class EditorDockOption(val tag: String, val clipSelectedOnly: Boolean = fal
     EFFECTS("effects"),
     CAPTIONS("captions"),
     FILTERS("filters"),
-    ADJUST("adjust"),
 
     // Clip-selected dock (when a clip is selected on the timeline)
     CLIP_SPLIT("clip_split", clipSelectedOnly = true),
@@ -82,11 +86,12 @@ enum class EditorDockOption(val tag: String, val clipSelectedOnly: Boolean = fal
     CLIP_REPLACE("clip_replace", clipSelectedOnly = true),
     CLIP_FREEZE("clip_freeze", clipSelectedOnly = true),
     CLIP_REVERSE("clip_reverse", clipSelectedOnly = true),
+    LINK("link", clipSelectedOnly = true),
     CLIP_UNLINK("clip_unlink", clipSelectedOnly = true);
 
     companion object {
         fun forSelectionState(hasSelectedClip: Boolean): List<EditorDockOption> {
-            return entries.filter { it.clipSelectedOnly == hasSelectedClip }
+            return entries.filter { it.alwaysShown || it.clipSelectedOnly == hasSelectedClip }
         }
     }
 }
@@ -251,16 +256,6 @@ fun EditorBottomBar(
                                 onClick = { onOptionClick(option) }
                             ) { glyphColor ->
                                 FiltersVennGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
-                            }
-                        }
-                        EditorDockOption.ADJUST -> {
-                            CustomGlyphDockItem(
-                                tag = option.tag,
-                                label = stringResource(R.string.dock_adjust),
-                                tint = dockIconSlate,
-                                onClick = { onOptionClick(option) }
-                            ) { glyphColor ->
-                                AdjustSlidersGlyph(color = glyphColor, modifier = Modifier.size(23.dp))
                             }
                         }
                         EditorDockOption.CLIP_SPLIT -> {

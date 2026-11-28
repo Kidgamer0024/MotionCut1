@@ -86,11 +86,6 @@ import com.example.model.Project
 import com.example.model.Track
 import com.example.model.TrackType
 import com.example.model.TransitionType
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioDivider
-import com.example.ui.theme.SuccessEmerald
 import com.example.ui.theme.studioPalette
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -244,12 +239,12 @@ fun TimelineView(
                             },
                             enabled = selectedClipId != null,
                             shape = RoundedCornerShape(16.dp),
-                            color = if (hasKeyframeAtPlayhead) KeyframeViolet
-                                   else if (selectedClipId != null) KeyframeViolet.copy(alpha = 0.14f)
+                            color = if (hasKeyframeAtPlayhead) palette.accentSecondary
+                                   else if (selectedClipId != null) palette.accentSecondary.copy(alpha = 0.14f)
                                    else Color.Transparent,
                             border = if (selectedClipId != null) BorderStroke(
                                 1.dp,
-                                if (hasKeyframeAtPlayhead) KeyframeViolet else KeyframeViolet.copy(alpha = 0.45f)
+                                if (hasKeyframeAtPlayhead) palette.accentSecondary else palette.accentSecondary.copy(alpha = 0.45f)
                             ) else BorderStroke(1.dp, palette.border.copy(alpha = 0.3f)),
                             modifier = Modifier
                                 .height(32.dp)
@@ -265,8 +260,8 @@ fun TimelineView(
                                     contentDescription = "Add or Remove Keyframe",
                                     colorFilter = ColorFilter.tint(
                                         if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f)
-                                        else if (hasKeyframeAtPlayhead) Color.White
-                                        else KeyframeViolet
+                                        else if (hasKeyframeAtPlayhead) palette.onAccentPrimary
+                                        else palette.accentSecondary
                                     ),
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.size(18.dp)
@@ -275,14 +270,14 @@ fun TimelineView(
                                     text = if (hasKeyframeAtPlayhead) "$activePropertyLabel ●" else "+ $activePropertyLabel",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f)
-                                            else if (hasKeyframeAtPlayhead) Color.White else KeyframeViolet,
+                                            else if (hasKeyframeAtPlayhead) palette.onAccentPrimary else palette.accentSecondary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 11.sp
                                 )
                                 Icon(
                                     imageVector = Icons.Default.ArrowDropDown,
                                     contentDescription = "Choose Keyframe Property",
-                                    tint = if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f) else KeyframeViolet,
+                                    tint = if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f) else palette.accentSecondary,
                                     modifier = Modifier
                                         .size(16.dp)
                                         .clickable(enabled = selectedClipId != null) { showPropMenu = true }
@@ -313,7 +308,7 @@ fun TimelineView(
                                             Text(
                                                 text = label,
                                                 fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (isCur) KeyframeViolet else Color.Unspecified
+                                                color = if (isCur) palette.accentSecondary else Color.Unspecified
                                             )
                                         },
                                         onClick = {
@@ -328,11 +323,11 @@ fun TimelineView(
 
                 // Right: Live RAM usage toggle
                 Surface(
-                    color = if (showLiveRamUsage) SuccessEmerald.copy(alpha = 0.16f) else palette.darkBg.copy(alpha = 0.55f),
+                    color = if (showLiveRamUsage) palette.success.copy(alpha = 0.16f) else palette.darkBg.copy(alpha = 0.55f),
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (showLiveRamUsage) SuccessEmerald.copy(alpha = 0.6f) else palette.border
+                        if (showLiveRamUsage) palette.success.copy(alpha = 0.6f) else palette.border
                     ),
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
@@ -347,13 +342,13 @@ fun TimelineView(
                         Icon(
                             imageVector = Icons.Default.Memory,
                             contentDescription = "Toggle Live RAM Usage",
-                            tint = if (showLiveRamUsage) SuccessEmerald else palette.textSecondary,
+                            tint = if (showLiveRamUsage) palette.success else palette.textSecondary,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = if (showLiveRamUsage) String.format(java.util.Locale.US, "%.0f MB", liveRamMb) else "RAM",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (showLiveRamUsage) SuccessEmerald else palette.textSecondary,
+                            color = if (showLiveRamUsage) palette.success else palette.textSecondary,
                             fontFamily = if (showLiveRamUsage) FontFamily.Monospace else FontFamily.Default,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 10.sp,
@@ -378,11 +373,11 @@ fun TimelineView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
-                    color = if (isMagneticSnapEnabled) MotionCyan.copy(alpha = 0.16f) else palette.surfaceVariant,
+                    color = if (isMagneticSnapEnabled) palette.accentPrimary.copy(alpha = 0.16f) else palette.surfaceVariant,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (isMagneticSnapEnabled) MotionCyan.copy(alpha = 0.55f) else palette.border
+                        if (isMagneticSnapEnabled) palette.accentPrimary.copy(alpha = 0.55f) else palette.border
                     ),
                     modifier = Modifier
                         .clickable { onToggleMagneticSnap() }
@@ -396,12 +391,12 @@ fun TimelineView(
                         Icon(
                             imageVector = Icons.Default.Straighten,
                             contentDescription = "Toggle Magnetic Snap",
-                            tint = if (isMagneticSnapEnabled) MotionCyan else palette.textMuted,
+                            tint = if (isMagneticSnapEnabled) palette.accentPrimary else palette.textMuted,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
                             text = if (isMagneticSnapEnabled) "Snap On" else "Snap Off",
-                            color = if (isMagneticSnapEnabled) MotionCyan else palette.textMuted,
+                            color = if (isMagneticSnapEnabled) palette.accentPrimary else palette.textMuted,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -409,11 +404,11 @@ fun TimelineView(
                 }
 
                 Surface(
-                    color = if (ramPreviewEnabled) SuccessEmerald.copy(alpha = 0.16f) else palette.surfaceVariant,
+                    color = if (ramPreviewEnabled) palette.success.copy(alpha = 0.16f) else palette.surfaceVariant,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (ramPreviewEnabled) SuccessEmerald.copy(alpha = 0.55f) else palette.border
+                        if (ramPreviewEnabled) palette.success.copy(alpha = 0.55f) else palette.border
                     ),
                     modifier = Modifier
                         .clickable { onToggleRamPreview() }
@@ -427,13 +422,13 @@ fun TimelineView(
                         Icon(
                             imageVector = Icons.Default.Memory,
                             contentDescription = "Toggle RAM Preview Cache",
-                            tint = if (ramPreviewEnabled) SuccessEmerald else palette.textMuted,
+                            tint = if (ramPreviewEnabled) palette.success else palette.textMuted,
                             modifier = Modifier.size(12.dp)
                         )
                         val pct = (ramCacheProgress * 100f).toInt().coerceIn(0, 100)
                         Text(
                             text = if (ramPreviewEnabled) "RAM $pct%" else "RAM Cache",
-                            color = if (ramPreviewEnabled) SuccessEmerald else palette.textMuted,
+                            color = if (ramPreviewEnabled) palette.success else palette.textMuted,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -449,7 +444,7 @@ fun TimelineView(
                         .height(4.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .testTag("timeline_ram_cache_progress"),
-                    color = SuccessEmerald,
+                    color = palette.success,
                     trackColor = palette.border
                 )
             } else {
@@ -492,7 +487,7 @@ fun TimelineView(
                     if (ramPreviewEnabled && ramCacheProgress > 0.01f) {
                         val cachedW = (project.durationMs / 1000f * pxSec) * ramCacheProgress.coerceIn(0f, 1f)
                         drawLine(
-                            color = SuccessEmerald,
+                            color = palette.success,
                             start = Offset(0f, h - 2.dp.toPx()),
                             end = Offset(cachedW.coerceAtMost(w), h - 2.dp.toPx()),
                             strokeWidth = 3.dp.toPx()
@@ -555,7 +550,7 @@ fun TimelineView(
                         }
                         .width(2.dp)
                         .fillMaxHeight()
-                        .background(MotionCyan)
+                        .background(palette.accentPrimary)
                 )
             }
 
@@ -587,7 +582,7 @@ fun TimelineView(
                         lineTo(0f, size.height / 2f)
                         close()
                     }
-                    drawPath(path, color = PlayheadAmber)
+                    drawPath(path, color = palette.accentTertiary)
                 }
 
                 Box(
@@ -595,7 +590,7 @@ fun TimelineView(
                         .width(2.dp)
                         .fillMaxHeight()
                         .align(Alignment.TopCenter)
-                        .background(PlayheadAmber)
+                        .background(palette.accentTertiary)
                 )
             }
         }
@@ -668,12 +663,13 @@ private fun TrackRow(
     onSeek: (Long) -> Unit,
     onSelectProperty: (AnimatableProperty) -> Unit
 ) {
+    val palette = studioPalette()
     Surface(
         color = Color(track.type.colorHex).copy(alpha = 0.25f),
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp)
-            .border(1.dp, StudioDivider)
+            .border(1.dp, palette.divider)
     ) {
         Box(
             modifier = Modifier
@@ -725,7 +721,7 @@ private fun TrackRow(
                         .clip(RoundedCornerShape(6.dp))
                         .border(
                             width = if (isDragging) 2.dp else if (isSelected) 2.dp else 1.dp,
-                            color = if (isDragging) PlayheadAmber else if (isSelected) MotionCyan else Color(track.type.colorHex),
+                            color = if (isDragging) palette.accentTertiary else if (isSelected) palette.accentPrimary else Color(track.type.colorHex),
                             shape = RoundedCornerShape(6.dp)
                         )
                         .pointerInput(clip.id, clip.startTimeMs, isMagneticSnapEnabled, currentTimeMs, allClipEdges) {
@@ -795,7 +791,7 @@ private fun TrackRow(
                                     .width(trWidthDp)
                                     .fillMaxHeight()
                                     .align(Alignment.CenterStart)
-                                    .background(MotionCyan.copy(alpha = 0.22f))
+                                    .background(palette.accentPrimary.copy(alpha = 0.22f))
                             )
                         }
 
@@ -832,7 +828,7 @@ private fun TrackRow(
                                 Icon(
                                     imageVector = Icons.Default.Link,
                                     contentDescription = "Linked to Parent",
-                                    tint = PlayheadAmber,
+                                    tint = palette.accentTertiary,
                                     modifier = Modifier.size(11.dp)
                                 )
                             }
@@ -850,7 +846,7 @@ private fun TrackRow(
                         if (canTransition) {
                             val hasTr = tr != null && tr.type != TransitionType.NONE
                             Surface(
-                                color = if (hasTr) MotionCyan else Color.Black.copy(alpha = 0.35f),
+                                color = if (hasTr) palette.accentPrimary else Color.Black.copy(alpha = 0.35f),
                                 shape = RoundedCornerShape(6.dp),
                                 border = BorderStroke(
                                     1.dp,
@@ -873,13 +869,13 @@ private fun TrackRow(
                                         Icon(
                                             imageVector = Icons.Default.AutoAwesome,
                                             contentDescription = "Edit Transition",
-                                            tint = Color.Black,
+                                            tint = palette.onAccentPrimary,
                                             modifier = Modifier.size(9.dp)
                                         )
                                     }
                                     Text(
                                         text = if (hasTr) tr!!.type.label.take(4) else "+Tr",
-                                        color = if (hasTr) Color.Black else Color.White.copy(alpha = 0.85f),
+                                        color = if (hasTr) palette.onAccentPrimary else Color.White.copy(alpha = 0.85f),
                                         fontSize = 8.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -902,35 +898,47 @@ private fun TrackRow(
                         Text(
                             text = speedLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (clip.speed != 1.0f || clip.isReversed || clip.speedRampPoints.size >= 2) PlayheadAmber else Color.LightGray,
+                            color = if (clip.speed != 1.0f || clip.isReversed || clip.speedRampPoints.size >= 2) palette.accentTertiary else Color.LightGray,
                             fontSize = 9.sp,
                             modifier = Modifier.align(Alignment.BottomStart)
                         )
 
-                        // Consolidated single-Canvas Keyframe Diamonds (one GPU draw pass per clip + tap-to-seek)
+                        // Consolidated single-Canvas Keyframe Diamonds & Beat Marker Flags
                         val keyframeMarkers = remember(clip.keyframeTracks) {
                             clip.keyframeTracks.entries.flatMap { (prop, kTrack) ->
                                 kTrack.keyframes.map { kf -> prop to kf.timeMs }
                             }
                         }
-                        if (keyframeMarkers.isNotEmpty()) {
+                        val beatMarkers = clip.beatMarkersMs
+                        if (keyframeMarkers.isNotEmpty() || beatMarkers.isNotEmpty()) {
                             Canvas(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .pointerInput(clip.id, clip.startTimeMs, keyframeMarkers) {
+                                    .pointerInput(clip.id, clip.startTimeMs, keyframeMarkers, beatMarkers) {
                                         detectTapGestures { tapOffset ->
                                             val pxSec = pxPerSecond * density
-                                            val hit = keyframeMarkers.minByOrNull { (_, relMs) ->
+                                            val kfHit = keyframeMarkers.minByOrNull { (_, relMs) ->
                                                 val x = (relMs / 1000f) * pxSec
                                                 abs(tapOffset.x - x)
                                             }
-                                            if (hit != null) {
-                                                val hitX = (hit.second / 1000f) * pxSec
-                                                if (abs(tapOffset.x - hitX) <= 18.dp.toPx()) {
+                                            val beatHit = beatMarkers.minByOrNull { relMs ->
+                                                val x = (relMs / 1000f) * pxSec
+                                                abs(tapOffset.x - x)
+                                            }
+                                            val kfDist = kfHit?.let { abs(tapOffset.x - (it.second / 1000f) * pxSec) } ?: Float.MAX_VALUE
+                                            val beatDist = beatHit?.let { abs(tapOffset.x - (it / 1000f) * pxSec) } ?: Float.MAX_VALUE
+                                            val hitThreshold = 18.dp.toPx()
+                                            when {
+                                                beatHit != null && beatDist <= hitThreshold && beatDist <= kfDist -> {
                                                     onSelectClip(clip.id)
-                                                    onSelectProperty(hit.first)
-                                                    onSeek(clip.startTimeMs + hit.second)
-                                                } else {
+                                                    onSeek(clip.startTimeMs + beatHit)
+                                                }
+                                                kfHit != null && kfDist <= hitThreshold -> {
+                                                    onSelectClip(clip.id)
+                                                    onSelectProperty(kfHit.first)
+                                                    onSeek(clip.startTimeMs + kfHit.second)
+                                                }
+                                                else -> {
                                                     onSelectClip(if (isSelected) null else clip.id)
                                                 }
                                             }
@@ -940,14 +948,30 @@ private fun TrackRow(
                                 val cy = size.height / 2f
                                 val r = 5.5.dp.toPx()
                                 val pxSec = pxPerSecond * density
+                                beatMarkers.forEach { relBeatMs ->
+                                    val bx = (relBeatMs / 1000f) * pxSec
+                                    drawLine(
+                                        color = palette.accentTertiary.copy(alpha = 0.85f),
+                                        start = Offset(bx, 0f),
+                                        end = Offset(bx, size.height),
+                                        strokeWidth = 1.5.dp.toPx()
+                                    )
+                                    val flag = Path().apply {
+                                        moveTo(bx - 4.dp.toPx(), 0f)
+                                        lineTo(bx + 4.dp.toPx(), 0f)
+                                        lineTo(bx, 6.dp.toPx())
+                                        close()
+                                    }
+                                    drawPath(flag, color = palette.accentTertiary)
+                                }
                                 keyframeMarkers.forEach { (prop, relTimeMs) ->
                                     val cx = (relTimeMs / 1000f) * pxSec
                                     val kfAbsTime = clip.startTimeMs + relTimeMs
                                     val isAtPlayhead = abs(kfAbsTime - currentTimeMs) <= 160L
                                     val diamondColor = when {
-                                        isAtPlayhead -> PlayheadAmber
+                                        isAtPlayhead -> palette.accentTertiary
                                         prop == activeProperty -> Color.White
-                                        else -> KeyframeViolet
+                                        else -> palette.accentSecondary
                                     }
                                     val path = Path().apply {
                                         moveTo(cx, cy - r)
@@ -972,14 +996,14 @@ private fun TrackRow(
                                 modifier = Modifier
                                     .width(4.dp)
                                     .fillMaxHeight()
-                                    .background(MotionCyan)
+                                    .background(palette.accentPrimary)
                                     .align(Alignment.CenterStart)
                             )
                             Box(
                                 modifier = Modifier
                                     .width(4.dp)
                                     .fillMaxHeight()
-                                    .background(MotionCyan)
+                                    .background(palette.accentPrimary)
                                     .align(Alignment.CenterEnd)
                             )
                         }

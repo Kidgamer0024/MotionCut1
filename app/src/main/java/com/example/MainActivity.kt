@@ -23,6 +23,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.ProjectRepository
+import com.example.data.StudioSettingsManager
 import com.example.data.local.AppDatabase
 import com.example.data.remote.FirestoreProjectRepository
 import com.example.ui.EditorViewModel
@@ -62,10 +63,15 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
         ThemeManager.initialize(this)
+        StudioSettingsManager.initialize(this)
         enableEdgeToEdge()
         setContent {
             val currentTheme by ThemeManager.currentTheme.collectAsStateWithLifecycle()
-            MyApplicationTheme(themePreset = currentTheme) {
+            val activePalette by ThemeManager.activePalette.collectAsStateWithLifecycle()
+            MyApplicationTheme(
+                themePreset = currentTheme,
+                studioPaletteOverride = activePalette
+            ) {
                 MotionCutAppRoot()
             }
         }

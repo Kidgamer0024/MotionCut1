@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.DeviceMediaScanner
 import com.example.data.ProjectRepository
+import com.example.data.StudioSettingsManager
 import com.example.data.local.ProjectEntity
 import com.example.data.remote.FirestoreProjectRepository
 import com.example.engine.AiVideoToolsManager
@@ -324,7 +325,7 @@ class EditorViewModel(
     val cameraTrackingStatus: StateFlow<String?> = _cameraTrackingStatus.asStateFlow()
 
     // Pro Timeline & Editing Feature States
-    private val _isMagneticSnapEnabled = MutableStateFlow(true)
+    private val _isMagneticSnapEnabled = MutableStateFlow(StudioSettingsManager.settings.value.defaultMagneticSnap)
     val isMagneticSnapEnabled: StateFlow<Boolean> = _isMagneticSnapEnabled.asStateFlow()
 
     private val _ramPreviewEnabled = MutableStateFlow(false)
@@ -336,7 +337,7 @@ class EditorViewModel(
     private var ramCacheJob: Job? = null
     private val cachedRamTransforms = ConcurrentHashMap<Long, Map<String, TransformState>>()
 
-    private val _useProxies = MutableStateFlow(false)
+    private val _useProxies = MutableStateFlow(StudioSettingsManager.settings.value.defaultUseProxies)
     val useProxies: StateFlow<Boolean> = _useProxies.asStateFlow()
 
     private val _transitionEditingClipId = MutableStateFlow<String?>(null)
@@ -358,6 +359,9 @@ class EditorViewModel(
     val isBatchExporting: StateFlow<Boolean> = _isBatchExporting.asStateFlow()
 
     init {
+        val studioDefaults = StudioSettingsManager.settings.value
+        renderPipeline.setHardwareAccelerationEnabled(studioDefaults.defaultHardwareAcceleration)
+        renderPipeline.setPreviewRenderScale(studioDefaults.defaultPreviewScale)
         playbackEngine.setDuration(currentProject.value.durationMs)
         if (firestoreRepository != null && currentUserId != null) {
             viewModelScope.launch {
@@ -473,9 +477,9 @@ class EditorViewModel(
 
     fun createProject(
         title: String,
-        ratio: AspectRatio = AspectRatio.PORTRAIT_9_16,
-        frameRate: FrameRate = FrameRate.FPS_60,
-        resolution: ExportResolution = ExportResolution.FHD_1080P
+        ratio: AspectRatio = StudioSettingsManager.settings.value.defaultAspectRatio,
+        frameRate: FrameRate = StudioSettingsManager.settings.value.defaultFrameRate,
+        resolution: ExportResolution = StudioSettingsManager.settings.value.defaultExportResolution
     ) {
         val newProj = Project(
             title = title,
@@ -569,7 +573,13 @@ class EditorViewModel(
                             paramA = plasmaPreset.defaultParamA,
                             paramB = plasmaPreset.defaultParamB,
                             paramALabel = plasmaPreset.paramALabel,
-                            paramBLabel = plasmaPreset.paramBLabel
+                            paramBLabel = plasmaPreset.paramBLabel,
+                            paramC = plasmaPreset.defaultParamC,
+                            paramCLabel = plasmaPreset.paramCLabel,
+                            secondaryColorHex = plasmaPreset.defaultSecondaryColorHex,
+                            supportsSecondaryColor = plasmaPreset.supportsSecondaryColor,
+                            variantEnabled = plasmaPreset.defaultVariantEnabled,
+                            variantLabel = plasmaPreset.variantLabel
                         )
                     )
                 } else emptyList()
@@ -1106,7 +1116,13 @@ class EditorViewModel(
             paramA = preset.defaultParamA,
             paramB = preset.defaultParamB,
             paramALabel = preset.paramALabel,
-            paramBLabel = preset.paramBLabel
+            paramBLabel = preset.paramBLabel,
+            paramC = preset.defaultParamC,
+            paramCLabel = preset.paramCLabel,
+            secondaryColorHex = preset.defaultSecondaryColorHex,
+            supportsSecondaryColor = preset.supportsSecondaryColor,
+            variantEnabled = preset.defaultVariantEnabled,
+            variantLabel = preset.variantLabel
         )
         val clipId = resolveTargetClipId()
         if (clipId != null) {
@@ -1453,16 +1469,53 @@ class EditorViewModel(
         syncCurrentProjectToCloud()
     }
 
-    fun applyAiUpscale(targetResolution: ExportResolution) {
+    private suspend fun extractClipFrameBitmap(context: Context?, clip: ClipItem?): Bitmap? {
+        val appCtx = context?.applicationContext ?: return null
+        if (clip == null) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val isVideoHint = clip.type == com.example.model.ClipType.VIDEO_SAMPLE
+                val raw = when {
+                    !clip.mediaUri.isNullOrBlank() -> {
+                        DeviceMediaScanner.loadFullBitmap(appCtx, clip.mediaUri, isVideoHint)
+                    }
+                    clip.assetResId != null -> {
+                        BitmapFactory.decodeResource(appCtx.resources, clip.assetResId)
+                    }
+                    else -> null
+                } ?: return@runCatching null
+                val maxEdge = maxOf(raw.width, raw.height)
+                if (maxEdge > 768) {
+                    val scale = 768f / maxEdge.toFloat()
+                    Bitmap.createScaledBitmap(
+                        raw,
+                        (raw.width * scale).roundToInt().coerceAtLeast(1),
+                        (raw.height * scale).roundToInt().coerceAtLeast(1),
+                        true
+                    ).also {
+                        if (it !== raw && !raw.isRecycled) raw.recycle()
+                    }
+                } else {
+                    raw
+                }
+            }.getOrNull()
+        }
+    }
+
+    fun applyAiUpscale(targetResolution: ExportResolution, context: Context? = null) {
         val clipId = resolveTargetClipId()
-        val clipTitle = clipId?.let { currentProject.value.findClip(it)?.title } ?: currentProject.value.title
+        val targetClip = clipId?.let { currentProject.value.findClip(it) }
+        val clipTitle = targetClip?.title ?: currentProject.value.title
         viewModelScope.launch {
             _isAiProcessing.value = true
-            _aiStatusMessage.value = "Optimizing resolution to ${targetResolution.label}..."
+            _aiStatusMessage.value = "Optimizing resolution to ${targetResolution.label} with Gemini..."
+            var frameBmp: Bitmap? = null
             try {
+                frameBmp = extractClipFrameBitmap(context, targetClip)
                 val profile = aiToolsManager.generateHdUpscaleProfile(
                     clipTitle = clipTitle,
-                    targetResolutionLabel = targetResolution.label
+                    targetResolutionLabel = targetResolution.label,
+                    frameBitmap = frameBmp
                 )
                 repository.upscaleProjectResolution(
                     targetResolution = targetResolution,
@@ -1477,8 +1530,11 @@ class EditorViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _aiStatusMessage.value = "Upscale error: ${e.message}"
+                val msg = "Upscale error: ${e.message ?: "Request failed"}"
+                _aiStatusMessage.value = msg
+                _undoToastMessage.value = msg
             } finally {
+                if (frameBmp != null && !frameBmp.isRecycled) frameBmp.recycle()
                 _isAiProcessing.value = false
             }
         }
@@ -1494,48 +1550,56 @@ class EditorViewModel(
         val clip = currentProject.value.findClip(clipId) ?: return
         viewModelScope.launch {
             _isAiProcessing.value = true
-            _aiStatusMessage.value = "Removing background on '${clip.title}'..."
+            _aiSuccessFeedback.value = null
+            _aiStatusMessage.value = "Segmenting '${clip.title}' via Gemini AI..."
+            var frameBmp: Bitmap? = null
             try {
                 val appContext = context?.applicationContext
-                val cutoutUri = if (appContext != null && (clip.mediaUri != null || clip.assetResId != null)) {
+                frameBmp = extractClipFrameBitmap(appContext, clip)
+
+                val aiResult = aiToolsManager.removeBackgroundAndGenerateMask(
+                    clipTitle = clip.title,
+                    targetSubject = "Foreground Subject",
+                    cutoutMode = "Transparent Cutout (Remove BG)",
+                    frameBitmap = frameBmp
+                )
+
+                val cutoutUri = if (
+                    appContext != null &&
+                    clip.type != com.example.model.ClipType.VIDEO_SAMPLE &&
+                    (clip.mediaUri != null || clip.assetResId != null)
+                ) {
                     AutoBackgroundRemover.removeBackground(appContext, clip).getOrNull()
                 } else null
 
                 if (cutoutUri != null) {
-                    repository.updateClip(clipId, "Remove Background") { c ->
+                    repository.updateClip(clipId, "Gemini Remove Background") { c ->
                         c.copy(
                             mediaUri = cutoutUri,
                             assetResId = null,
                             colorHex = 0x00000000L
                         )
                     }
-                    _aiSuccessFeedback.value = "Background removed from '${clip.title}'"
-                    _undoToastMessage.value = "Background removed"
-                } else {
-                    repository.addMaskToClip(
-                        clipId,
-                        MaskConfig(
-                            name = "Auto Cutout",
-                            shapeType = MaskShapeType.CIRCLE,
-                            featherPx = 12f,
-                            expansion = 2f
-                        )
-                    )
-                    _aiSuccessFeedback.value = "Applied cutout mask to '${clip.title}'"
-                    _undoToastMessage.value = "Applied cutout mask"
                 }
+                repository.addMaskToClip(clipId, aiResult.mask)
+                _aiSuccessFeedback.value = "Gemini segmented '${aiResult.subjectLabel}' (${(aiResult.confidence * 100).roundToInt()}%)"
+                _aiStatusMessage.value = null
+                _undoToastMessage.value = "Gemini BG cutout applied to '${clip.title}'"
                 syncCurrentProjectToCloud()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _undoToastMessage.value = "Remove BG failed: ${e.message}"
+                val msg = "Remove BG failed: ${e.message ?: "Gemini request failed"}"
+                _aiStatusMessage.value = msg
+                _undoToastMessage.value = msg
             } finally {
+                if (frameBmp != null && !frameBmp.isRecycled) frameBmp.recycle()
                 _isAiProcessing.value = false
             }
         }
     }
 
-    fun applyCloudDepthPass() {
+    fun applyCloudDepthPass(context: Context? = null) {
         val clipId = resolveTargetClipId()
         if (clipId == null) {
             _undoToastMessage.value = "Add or select a clip for Cloud Depth"
@@ -1545,11 +1609,14 @@ class EditorViewModel(
         val clip = currentProject.value.findClip(clipId) ?: return
         viewModelScope.launch {
             _isAiProcessing.value = true
-            _aiStatusMessage.value = "Computing cloud depth map & parallax for '${clip.title}'..."
+            _aiStatusMessage.value = "Computing Gemini cloud depth map & parallax for '${clip.title}'..."
+            var frameBmp: Bitmap? = null
             try {
+                frameBmp = extractClipFrameBitmap(context, clip)
                 val depth = aiToolsManager.generateCloudDepthPass(
                     clipTitle = clip.title,
-                    focusSubject = "Foreground Subject"
+                    focusSubject = "Foreground Subject",
+                    frameBitmap = frameBmp
                 )
                 repository.applyDepthCloudPass(
                     clipId = clipId,
@@ -1558,13 +1625,17 @@ class EditorViewModel(
                     parallaxScale = depth.parallaxScale
                 )
                 _aiSuccessFeedback.value = depth.summary
+                _aiStatusMessage.value = null
                 _undoToastMessage.value = "Cloud Depth Map applied to '${clip.title}'"
                 syncCurrentProjectToCloud()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _aiStatusMessage.value = "Cloud Depth error: ${e.message}"
+                val msg = "Cloud Depth error: ${e.message ?: "Request failed"}"
+                _aiStatusMessage.value = msg
+                _undoToastMessage.value = msg
             } finally {
+                if (frameBmp != null && !frameBmp.isRecycled) frameBmp.recycle()
                 _isAiProcessing.value = false
             }
         }
@@ -1587,70 +1658,117 @@ class EditorViewModel(
         _showAiStudioModal.value = true
     }
 
-    fun applyAiCutout(clipId: String?, subject: String, mode: String, feather: Float, expansion: Float) {
-        if (clipId == null) return
-        val clip = currentProject.value.findClip(clipId) ?: return
+    fun applyAiCutout(
+        clipId: String?,
+        subject: String,
+        mode: String,
+        feather: Float,
+        expansion: Float,
+        context: Context? = null
+    ) {
+        val targetId = clipId ?: resolveTargetClipId() ?: run {
+            _aiStatusMessage.value = "Select or add a clip first"
+            return
+        }
+        val clip = currentProject.value.findClip(targetId) ?: return
         viewModelScope.launch {
             _isAiProcessing.value = true
-            _aiStatusMessage.value = "Analyzing subject bounds for '$subject'..."
+            _aiSuccessFeedback.value = null
+            _aiStatusMessage.value = "Analyzing subject bounds for '$subject' with Gemini..."
+            var frameBmp: Bitmap? = null
             try {
+                frameBmp = extractClipFrameBitmap(context, clip)
                 val result = aiToolsManager.removeBackgroundAndGenerateMask(
                     clipTitle = clip.title,
                     targetSubject = subject,
-                    cutoutMode = mode
+                    cutoutMode = mode,
+                    frameBitmap = frameBmp
                 )
                 val customizedMask = result.mask.copy(
                     featherPx = feather,
                     expansion = expansion
                 )
-                repository.addMaskToClip(clipId, customizedMask)
-                _aiSuccessFeedback.value = "✨ Extracted '${result.subjectLabel}' with AI alpha mask!"
+                repository.addMaskToClip(targetId, customizedMask)
+                _aiSuccessFeedback.value = "Extracted '${result.subjectLabel}' with Gemini AI mask"
+                _aiStatusMessage.value = null
+                _undoToastMessage.value = "Gemini AI cutout applied to '${clip.title}'"
                 syncCurrentProjectToCloud()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _aiStatusMessage.value = "AI Cutout error: ${e.message}"
+                val msg = "AI Cutout error: ${e.message ?: "Request failed"}"
+                _aiStatusMessage.value = msg
+                _undoToastMessage.value = msg
             } finally {
+                if (frameBmp != null && !frameBmp.isRecycled) frameBmp.recycle()
                 _isAiProcessing.value = false
             }
         }
     }
 
-    fun applyAiColorGrade(clipId: String?, moodDescription: String) {
-        if (clipId == null) return
-        val clip = currentProject.value.findClip(clipId) ?: return
+    fun applyAiColorGrade(clipId: String?, moodDescription: String, context: Context? = null) {
+        val targetId = clipId ?: resolveTargetClipId() ?: run {
+            _aiStatusMessage.value = "Select or add a clip first"
+            return
+        }
+        val clip = currentProject.value.findClip(targetId) ?: return
         viewModelScope.launch {
             _isAiProcessing.value = true
-            _aiStatusMessage.value = "Synthesizing Hollywood color look: '$moodDescription'..."
+            _aiSuccessFeedback.value = null
+            _aiStatusMessage.value = "Synthesizing color look: '$moodDescription' with Gemini..."
+            var frameBmp: Bitmap? = null
             try {
+                frameBmp = extractClipFrameBitmap(context, clip)
                 val grading = aiToolsManager.generateAiColorGrade(
                     clipTitle = clip.title,
-                    desiredMood = moodDescription
+                    desiredMood = moodDescription,
+                    frameBitmap = frameBmp
                 )
-                repository.updateClip(clipId, "AI Color Grade ($moodDescription)") { it.copy(colorGrading = grading) }
-                _aiSuccessFeedback.value = "🎨 Applied custom AI color grade inspired by '$moodDescription'!"
+                repository.updateClip(targetId, "AI Color Grade ($moodDescription)") { it.copy(colorGrading = grading) }
+                _aiSuccessFeedback.value = "Applied custom AI color grade for '$moodDescription'"
+                _aiStatusMessage.value = null
+                _undoToastMessage.value = "Applied Gemini AI color grade"
                 syncCurrentProjectToCloud()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _aiStatusMessage.value = "AI Color grading error: ${e.message}"
+                val msg = "AI Color grading error: ${e.message ?: "Request failed"}"
+                _aiStatusMessage.value = msg
+                _undoToastMessage.value = msg
             } finally {
+                if (frameBmp != null && !frameBmp.isRecycled) frameBmp.recycle()
                 _isAiProcessing.value = false
             }
         }
     }
 
-    fun applyAiCaptions(sceneDescription: String, styleTheme: String) {
+    fun applyAiCaptions(sceneDescription: String, styleTheme: String, context: Context? = null) {
+        val targetClip = resolveTargetClipId()?.let { currentProject.value.findClip(it) }
         viewModelScope.launch {
             _isAiProcessing.value = true
-            _aiStatusMessage.value = "Generating kinetic animated captions ($styleTheme)..."
+            _aiSuccessFeedback.value = null
+            _aiStatusMessage.value = "Generating kinetic animated captions ($styleTheme) with Gemini..."
+            var frameBmp: Bitmap? = null
             try {
+                frameBmp = extractClipFrameBitmap(context, targetClip)
                 val captions = aiToolsManager.generateKineticCaptions(
                     sceneDescription = sceneDescription,
-                    styleTheme = styleTheme
+                    styleTheme = styleTheme,
+                    frameBitmap = frameBmp
                 )
                 repository.addCaptionsToProject(captions, baseTimeMs = playbackEngine.currentTimeMs.value)
-                _aiSuccessFeedback.value = "⚡ Inserted ${captions.size} AI kinetic animated captions!"
+                _aiSuccessFeedback.value = "Inserted ${captions.size} Gemini AI animated captions"
+                _aiStatusMessage.value = null
+                _undoToastMessage.value = "Generated ${captions.size} Gemini captions"
                 syncCurrentProjectToCloud()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                _aiStatusMessage.value = "AI Captions error: ${e.message}"
+                val msg = "AI Captions error: ${e.message ?: "Request failed"}"
+                _aiStatusMessage.value = msg
+                _undoToastMessage.value = msg
             } finally {
+                if (frameBmp != null && !frameBmp.isRecycled) frameBmp.recycle()
                 _isAiProcessing.value = false
             }
         }
@@ -1676,17 +1794,24 @@ class EditorViewModel(
         syncCurrentProjectToCloud()
     }
 
-    fun addBeatAtPlayheadForSelectedClip() {
+    fun addBeatAtPlayheadForSelectedClip(withPulse: Boolean = true) {
         val clipId = resolveTargetClipId() ?: return
-        repository.addBeatPulseAtTime(clipId, playbackEngine.currentTimeMs.value)
-        _undoToastMessage.value = "Added beat marker at playhead"
+        repository.addBeatPulseAtTime(clipId, playbackEngine.currentTimeMs.value, withPulse = withPulse)
+        _undoToastMessage.value = if (withPulse) "Added beat pulse at playhead" else "Placed beat marker at playhead"
         syncCurrentProjectToCloud()
     }
 
-    fun autoGenerateBeatsForSelectedClip(bpm: Int) {
+    fun autoGenerateBeatsForSelectedClip(bpm: Int, withPulse: Boolean = true) {
         val clipId = resolveTargetClipId() ?: return
-        repository.applyBeatMarkersToClip(clipId, bpm)
+        repository.applyBeatMarkersToClip(clipId, bpm, withPulse = withPulse)
         _undoToastMessage.value = "Generated $bpm BPM beat markers"
+        syncCurrentProjectToCloud()
+    }
+
+    fun removeBeatMarkerForSelectedClip(markerRelMs: Long) {
+        val clipId = resolveTargetClipId() ?: return
+        repository.removeBeatMarkerAtTime(clipId, markerRelMs)
+        _undoToastMessage.value = "Removed beat marker"
         syncCurrentProjectToCloud()
     }
 
@@ -1788,12 +1913,13 @@ class EditorViewModel(
 
     fun createQuickNullClip() {
         val start = playbackEngine.currentTimeMs.value
+        val dur = StudioSettingsManager.settings.value.defaultClipDurationMs
         val nullClip = ClipItem(
             title = "Null Controller",
             type = com.example.model.ClipType.NULL_OBJECT,
             colorHex = 0xFF00E5FF,
             startTimeMs = start,
-            durationMs = 5000L,
+            durationMs = dur,
             nullConfig = com.example.model.NullConfig()
         )
         addClip(nullClip)
@@ -1802,12 +1928,13 @@ class EditorViewModel(
 
     fun createQuickCameraClip() {
         val start = playbackEngine.currentTimeMs.value
+        val dur = StudioSettingsManager.settings.value.defaultClipDurationMs
         val camClip = ClipItem(
             title = "Camera Rig",
             type = com.example.model.ClipType.CAMERA,
             colorHex = 0xFF38BDF8,
             startTimeMs = start,
-            durationMs = 5000L,
+            durationMs = dur,
             cameraConfig = com.example.model.CameraConfig()
         )
         addClip(camClip)
@@ -1816,12 +1943,13 @@ class EditorViewModel(
 
     fun createQuickLightClip() {
         val start = playbackEngine.currentTimeMs.value
+        val dur = StudioSettingsManager.settings.value.defaultClipDurationMs
         val lightClip = ClipItem(
             title = "Light Source",
             type = com.example.model.ClipType.LIGHT,
             colorHex = 0xFFFFB020,
             startTimeMs = start,
-            durationMs = 5000L,
+            durationMs = dur,
             lightConfig = com.example.model.LightConfig()
         )
         addClip(lightClip)
@@ -1830,9 +1958,12 @@ class EditorViewModel(
 
     // --- PRO WORKFLOW FEATURES: MAGNETIC SNAP, RAM CACHE, PROXIES, TRANSITIONS, BLEND, BLUR, SPEED RAMP, AUTO CAPTIONS, BATCH EXPORT ---
     fun toggleMagneticSnap() {
-        val next = !_isMagneticSnapEnabled.value
-        _isMagneticSnapEnabled.value = next
-        _undoToastMessage.value = if (next) "Magnetic Snapping On" else "Magnetic Snapping Off"
+        setMagneticSnapEnabled(!_isMagneticSnapEnabled.value)
+    }
+
+    fun setMagneticSnapEnabled(enabled: Boolean) {
+        _isMagneticSnapEnabled.value = enabled
+        _undoToastMessage.value = if (enabled) "Magnetic Snapping On" else "Magnetic Snapping Off"
     }
 
     fun moveClipWithMagneticSnap(clipId: String, rawStartTimeMs: Long) {
@@ -1903,9 +2034,12 @@ class EditorViewModel(
     }
 
     fun toggleUseProxies() {
-        val next = !_useProxies.value
-        _useProxies.value = next
-        _undoToastMessage.value = if (next) "720p Proxy Playback Enabled" else "Full-Res Playback Enabled"
+        setUseProxiesEnabled(!_useProxies.value)
+    }
+
+    fun setUseProxiesEnabled(enabled: Boolean) {
+        _useProxies.value = enabled
+        _undoToastMessage.value = if (enabled) "720p Proxy Playback Enabled" else "Full-Res Playback Enabled"
     }
 
     fun generateProxyForClip(context: Context, clipId: String) {
@@ -2014,7 +2148,7 @@ class EditorViewModel(
         syncCurrentProjectToCloud()
     }
 
-    fun autoCaptionFromAudioTracks(styleTheme: String = "Bold Highlight") {
+    fun autoCaptionFromAudioTracks(styleTheme: String = "Bold Highlight", context: Context? = null) {
         val proj = currentProject.value
         val audioTracksClips = proj.tracks
             .filter { it.type == TrackType.AUDIO }
@@ -2037,25 +2171,35 @@ class EditorViewModel(
             selectedClipId.value?.let { proj.findClip(it)?.title } ?: proj.title
         }
         val baseStartMs = combinedAudio.firstOrNull()?.startTimeMs ?: playbackEngine.currentTimeMs.value
+        val visualClip = resolveTargetClipId()?.let { proj.findClip(it) }
+            ?: audibleVideoClips.firstOrNull()
 
         viewModelScope.launch {
             _isAiProcessing.value = true
-            _aiStatusMessage.value = "Transcribing ${combinedAudio.size.coerceAtLeast(1)} audio track(s)..."
+            _aiSuccessFeedback.value = null
+            _aiStatusMessage.value = "Synthesizing Gemini captions for ${combinedAudio.size.coerceAtLeast(1)} audio track(s)..."
+            var frameBmp: Bitmap? = null
             try {
+                frameBmp = extractClipFrameBitmap(context, visualClip)
                 val captions = aiToolsManager.generateKineticCaptions(
                     sceneDescription = sceneSummary,
-                    styleTheme = styleTheme
+                    styleTheme = styleTheme,
+                    frameBitmap = frameBmp
                 )
                 repository.addCaptionsToProject(captions, baseTimeMs = baseStartMs)
                 playbackEngine.setDuration(currentProject.value.durationMs)
-                _aiSuccessFeedback.value = "Auto-captioned ${captions.size} lines from audio tracks"
-                _undoToastMessage.value = "Generated ${captions.size} auto-captions from audio"
+                _aiSuccessFeedback.value = "Auto-captioned ${captions.size} lines with Gemini"
+                _aiStatusMessage.value = null
+                _undoToastMessage.value = "Generated ${captions.size} Gemini captions"
                 syncCurrentProjectToCloud()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _aiStatusMessage.value = "Auto-caption error: ${e.message}"
+                val msg = "Auto-caption error: ${e.message ?: "Request failed"}"
+                _aiStatusMessage.value = msg
+                _undoToastMessage.value = msg
             } finally {
+                if (frameBmp != null && !frameBmp.isRecycled) frameBmp.recycle()
                 _isAiProcessing.value = false
             }
         }
@@ -2158,9 +2302,12 @@ class EditorViewModel(
     }
 
     fun toggleHardwareAcceleration() {
-        val next = !renderPipeline.hardwareAccelerationEnabled.value
-        renderPipeline.setHardwareAccelerationEnabled(next)
-        _undoToastMessage.value = if (next) "Hardware GPU Pipeline On" else "CPU Compatibility Mode"
+        setHardwareAccelerationEnabled(!renderPipeline.hardwareAccelerationEnabled.value)
+    }
+
+    fun setHardwareAccelerationEnabled(enabled: Boolean) {
+        renderPipeline.setHardwareAccelerationEnabled(enabled)
+        _undoToastMessage.value = if (enabled) "Hardware GPU Pipeline On" else "CPU Compatibility Mode"
     }
 
     fun setPreviewRenderScale(scale: PreviewRenderScale) {

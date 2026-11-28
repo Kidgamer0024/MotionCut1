@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material3.Button
@@ -62,7 +62,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -70,14 +69,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.ClipItem
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurface
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 
 private enum class AiStudioTab(val title: String) {
     CUTOUT_BG("Cutout & BG"),
@@ -100,43 +92,41 @@ fun AiStudioModal(
     modifier: Modifier = Modifier,
     initialTab: Int = AiStudioTab.CUTOUT_BG.ordinal
 ) {
+    val palette = studioPalette()
     var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, AiStudioTab.values().lastIndex)) }
     LaunchedEffect(initialTab) {
         selectedTab = initialTab.coerceIn(0, AiStudioTab.values().lastIndex)
     }
 
-    // Cutout state
     var selectedSubject by remember { mutableStateOf("Person / Dancer") }
     var customSubject by remember { mutableStateOf("") }
     var selectedCutoutMode by remember { mutableStateOf("Transparent Cutout (Remove BG)") }
     var featherPx by remember { mutableFloatStateOf(12f) }
     var expansionPx by remember { mutableFloatStateOf(2f) }
 
-    // Colorist state
-    var selectedMoodPreset by remember { mutableStateOf("Blade Runner Cyberpunk") }
+    var selectedMoodPreset by remember { mutableStateOf("Blade Runner Teal & Amber") }
     var customMoodPrompt by remember { mutableStateOf("") }
 
-    // Captions state
     var captionSceneDesc by remember { mutableStateOf("Action-packed urban street visual flow") }
-    var captionStyleTheme by remember { mutableStateOf("Viral Neon Cyan") }
+    var captionStyleTheme by remember { mutableStateOf("Studio Cyan Contrast") }
 
     val subjectPresets = listOf(
         "Person / Dancer",
         "Action Skater",
         "Sports Car",
-        "Cyber Model",
+        "Product Close-Up",
         "Custom Subject"
     )
 
     val cutoutModes = listOf(
         "Transparent Cutout (Remove BG)",
-        "Cyber Neon Aura",
+        "Edge Rim Halo",
         "Green Screen Chroma",
         "Invert Spotlight"
     )
 
     val colorPresets = listOf(
-        "Blade Runner Cyberpunk",
+        "Blade Runner Teal & Amber",
         "Wes Anderson Pastel",
         "Golden Hour Sunset",
         "Euphoria Violet",
@@ -145,10 +135,10 @@ fun AiStudioModal(
     )
 
     val captionStyles = listOf(
-        "Viral Neon Cyan",
+        "Studio Cyan Contrast",
         "Impact Yellow",
         "Clean Minimalist",
-        "Cyber Glitch"
+        "Kinetic Glitch"
     )
 
     Dialog(
@@ -165,22 +155,21 @@ fun AiStudioModal(
                         1.5.dp,
                         Brush.linearGradient(
                             listOf(
-                                MotionCyan.copy(alpha = 0.8f),
-                                KeyframeViolet.copy(alpha = 0.8f)
+                                palette.accentPrimary.copy(alpha = 0.8f),
+                                palette.accentSecondary.copy(alpha = 0.8f)
                             )
                         )
                     ),
                     RoundedCornerShape(20.dp)
                 )
                 .testTag("ai_studio_modal"),
-            color = StudioDarkBg
+            color = palette.darkBg
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp)
             ) {
-                // Header Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -192,14 +181,14 @@ fun AiStudioModal(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = KeyframeViolet.copy(alpha = 0.25f),
-                            border = BorderStroke(1.dp, KeyframeViolet)
+                            color = palette.accentSecondary.copy(alpha = 0.22f),
+                            border = BorderStroke(1.dp, palette.accentSecondary)
                         ) {
                             Box(modifier = Modifier.padding(6.dp)) {
                                 Icon(
                                     imageVector = Icons.Default.AutoAwesome,
                                     contentDescription = null,
-                                    tint = MotionCyan,
+                                    tint = palette.accentPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -209,19 +198,19 @@ fun AiStudioModal(
                                 Text(
                                     text = "AI Magic Studio",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
+                                    color = palette.textPrimary,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 17.sp
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
                                     shape = RoundedCornerShape(4.dp),
-                                    color = MotionCyan.copy(alpha = 0.2f),
-                                    border = BorderStroke(1.dp, MotionCyan.copy(alpha = 0.5f))
+                                    color = palette.accentPrimary.copy(alpha = 0.18f),
+                                    border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.5f))
                                 ) {
                                     Text(
                                         text = "Gemini 3.8 Flash",
-                                        color = MotionCyan,
+                                        color = palette.accentPrimary,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -229,9 +218,9 @@ fun AiStudioModal(
                                 }
                             }
                             Text(
-                                text = "Pro neural video synthesis & smart segmentation",
+                                text = "Gemini AI video synthesis & smart segmentation",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray,
+                                color = palette.textMuted,
                                 fontSize = 11.sp
                             )
                         }
@@ -245,7 +234,7 @@ fun AiStudioModal(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
-                            tint = Color.LightGray,
+                            tint = palette.textSecondary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -253,11 +242,10 @@ fun AiStudioModal(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Target clip badge
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = StudioSurfaceVariant,
-                    border = BorderStroke(1.dp, StudioBorder),
+                    color = palette.surfaceVariant,
+                    border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -268,19 +256,19 @@ fun AiStudioModal(
                         Icon(
                             imageVector = Icons.Default.Movie,
                             contentDescription = null,
-                            tint = MotionCyan,
+                            tint = palette.accentPrimary,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "Target Clip: ",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray,
+                            color = palette.textMuted,
                             fontSize = 11.sp
                         )
                         Text(
                             text = selectedClip?.title ?: "Master Timeline / Whole Project",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.sp,
                             maxLines = 1
@@ -290,15 +278,14 @@ fun AiStudioModal(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Studio Tabs
                 TabRow(
                     selectedTabIndex = selectedTab,
-                    containerColor = StudioSurface,
-                    contentColor = MotionCyan,
+                    containerColor = palette.surface,
+                    contentColor = palette.accentPrimary,
                     indicator = { tabPositions ->
                         TabRowDefaults.SecondaryIndicator(
                             modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                            color = MotionCyan,
+                            color = palette.accentPrimary,
                             height = 2.dp
                         )
                     },
@@ -315,7 +302,7 @@ fun AiStudioModal(
                                     text = tab.title,
                                     fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) MotionCyan else Color.LightGray
+                                    color = if (isSelected) palette.accentPrimary else palette.textSecondary
                                 )
                             }
                         )
@@ -324,7 +311,6 @@ fun AiStudioModal(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Scrollable Content
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -332,11 +318,10 @@ fun AiStudioModal(
                 ) {
                     when (selectedTab) {
                         AiStudioTab.CUTOUT_BG.ordinal -> {
-                            // ✂️ TAB 1: Cutout & Remove Background
                             Text(
                                 text = "Isolate subject silhouette, strip backgrounds, and generate precise feathered masks.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.LightGray,
+                                color = palette.textSecondary,
                                 fontSize = 11.sp
                             )
 
@@ -345,7 +330,7 @@ fun AiStudioModal(
                             Text(
                                 text = "TARGET SUBJECT",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MotionCyan,
+                                color = palette.accentPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp
                             )
@@ -359,13 +344,13 @@ fun AiStudioModal(
                                     val isSel = selectedSubject == sub
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (isSel) MotionCyan.copy(alpha = 0.25f) else StudioSurface,
-                                        border = BorderStroke(1.dp, if (isSel) MotionCyan else StudioBorder),
+                                        color = if (isSel) palette.accentPrimary.copy(alpha = 0.22f) else palette.surface,
+                                        border = BorderStroke(1.dp, if (isSel) palette.accentPrimary else palette.border),
                                         modifier = Modifier.clickable { selectedSubject = sub }
                                     ) {
                                         Text(
                                             text = sub,
-                                            color = if (isSel) MotionCyan else Color.White,
+                                            color = if (isSel) palette.accentPrimary else palette.textPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -383,10 +368,10 @@ fun AiStudioModal(
                                     modifier = Modifier.fillMaxWidth().testTag("ai_custom_subject_input"),
                                     singleLine = true,
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = MotionCyan,
-                                        unfocusedBorderColor = StudioBorder,
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White
+                                        focusedBorderColor = palette.accentPrimary,
+                                        unfocusedBorderColor = palette.border,
+                                        focusedTextColor = palette.textPrimary,
+                                        unfocusedTextColor = palette.textPrimary
                                     )
                                 )
                             }
@@ -396,7 +381,7 @@ fun AiStudioModal(
                             Text(
                                 text = "CUTOUT RENDERING MODE",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MotionCyan,
+                                color = palette.accentPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp
                             )
@@ -410,13 +395,13 @@ fun AiStudioModal(
                                     val isSel = selectedCutoutMode == mode
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (isSel) KeyframeViolet.copy(alpha = 0.25f) else StudioSurface,
-                                        border = BorderStroke(1.dp, if (isSel) KeyframeViolet else StudioBorder),
+                                        color = if (isSel) palette.accentSecondary.copy(alpha = 0.22f) else palette.surface,
+                                        border = BorderStroke(1.dp, if (isSel) palette.accentSecondary else palette.border),
                                         modifier = Modifier.clickable { selectedCutoutMode = mode }
                                     ) {
                                         Text(
                                             text = mode,
-                                            color = if (isSel) KeyframeViolet else Color.White,
+                                            color = if (isSel) palette.accentSecondary else palette.textPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -427,7 +412,6 @@ fun AiStudioModal(
 
                             Spacer(modifier = Modifier.height(12.dp))
 
-                            // Feathering slider
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -436,12 +420,12 @@ fun AiStudioModal(
                                 Text(
                                     text = "EDGE FEATHERING (SOFTNESS)",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.LightGray,
+                                    color = palette.textSecondary,
                                     fontSize = 10.sp
                                 )
                                 Text(
                                     text = "${featherPx.toInt()} px",
-                                    color = MotionCyan,
+                                    color = palette.accentPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -451,16 +435,15 @@ fun AiStudioModal(
                                 onValueChange = { featherPx = it },
                                 valueRange = 0f..30f,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = MotionCyan,
-                                    activeTrackColor = MotionCyan,
-                                    inactiveTrackColor = StudioBorder
+                                    thumbColor = palette.accentPrimary,
+                                    activeTrackColor = palette.accentPrimary,
+                                    inactiveTrackColor = palette.border
                                 ),
                                 modifier = Modifier.fillMaxWidth().height(28.dp)
                             )
 
                             Spacer(modifier = Modifier.height(6.dp))
 
-                            // Expansion slider
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -469,12 +452,12 @@ fun AiStudioModal(
                                 Text(
                                     text = "SILHOUETTE EXPANSION",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color.LightGray,
+                                    color = palette.textSecondary,
                                     fontSize = 10.sp
                                 )
                                 Text(
                                     text = "${expansionPx.toInt()} px",
-                                    color = KeyframeViolet,
+                                    color = palette.accentSecondary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -484,9 +467,9 @@ fun AiStudioModal(
                                 onValueChange = { expansionPx = it },
                                 valueRange = -10f..20f,
                                 colors = SliderDefaults.colors(
-                                    thumbColor = KeyframeViolet,
-                                    activeTrackColor = KeyframeViolet,
-                                    inactiveTrackColor = StudioBorder
+                                    thumbColor = palette.accentSecondary,
+                                    activeTrackColor = palette.accentSecondary,
+                                    inactiveTrackColor = palette.border
                                 ),
                                 modifier = Modifier.fillMaxWidth().height(28.dp)
                             )
@@ -514,32 +497,31 @@ fun AiStudioModal(
                                     .height(44.dp)
                                     .testTag("run_ai_cutout_button"),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = MotionCyan,
-                                    contentColor = Color.Black
+                                    containerColor = palette.accentPrimary,
+                                    contentColor = palette.onAccentPrimary
                                 ),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Default.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("⚡ Isolate Subject & Remove BG", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Isolate Subject & Remove BG", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
                         }
 
                         AiStudioTab.COLORIST.ordinal -> {
-                            // 🎨 TAB 2: AI Colorist
                             Text(
                                 text = "Calibrate cinematic 3-Way color wheels, contrast curves, and LUTs matched by Gemini AI.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.LightGray,
+                                color = palette.textSecondary,
                                 fontSize = 11.sp
                             )
 
                             Spacer(modifier = Modifier.height(10.dp))
 
                             Text(
-                                text = "HOLLYWOOD AESTHETIC MOODS",
+                                text = "CINEMATIC AESTHETIC MOODS",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MotionCyan,
+                                color = palette.accentPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp
                             )
@@ -553,13 +535,13 @@ fun AiStudioModal(
                                     val isSel = selectedMoodPreset == preset
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (isSel) MotionCyan.copy(alpha = 0.25f) else StudioSurface,
-                                        border = BorderStroke(1.dp, if (isSel) MotionCyan else StudioBorder),
+                                        color = if (isSel) palette.accentPrimary.copy(alpha = 0.22f) else palette.surface,
+                                        border = BorderStroke(1.dp, if (isSel) palette.accentPrimary else palette.border),
                                         modifier = Modifier.clickable { selectedMoodPreset = preset }
                                     ) {
                                         Text(
                                             text = preset,
-                                            color = if (isSel) MotionCyan else Color.White,
+                                            color = if (isSel) palette.accentPrimary else palette.textPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -573,7 +555,7 @@ fun AiStudioModal(
                             Text(
                                 text = "CUSTOM COLOR GRADE PROMPT",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MotionCyan,
+                                color = palette.accentPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp
                             )
@@ -591,10 +573,10 @@ fun AiStudioModal(
                                 minLines = 2,
                                 maxLines = 3,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = MotionCyan,
-                                    unfocusedBorderColor = StudioBorder,
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
+                                    focusedBorderColor = palette.accentPrimary,
+                                    unfocusedBorderColor = palette.border,
+                                    focusedTextColor = palette.textPrimary,
+                                    unfocusedTextColor = palette.textPrimary
                                 )
                             )
 
@@ -611,23 +593,22 @@ fun AiStudioModal(
                                     .height(44.dp)
                                     .testTag("run_ai_color_button"),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = KeyframeViolet,
-                                    contentColor = Color.White
+                                    containerColor = palette.accentPrimary,
+                                    contentColor = palette.onAccentPrimary
                                 ),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Default.ColorLens, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("✨ Generate AI Color Grade", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Generate AI Color Grade", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
                         }
 
                         AiStudioTab.CAPTIONS.ordinal -> {
-                            // 💬 TAB 3: AI Captions
                             Text(
-                                text = "Generate auto-timed kinetic viral captions with punchy visual emphasis.",
+                                text = "Generate auto-timed kinetic captions with punchy visual emphasis.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.LightGray,
+                                color = palette.textSecondary,
                                 fontSize = 11.sp
                             )
 
@@ -636,7 +617,7 @@ fun AiStudioModal(
                             Text(
                                 text = "SCENE TOPIC / CONTEXT",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MotionCyan,
+                                color = palette.accentPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp
                             )
@@ -645,15 +626,15 @@ fun AiStudioModal(
                                 value = captionSceneDesc,
                                 onValueChange = { captionSceneDesc = it },
                                 placeholder = {
-                                    Text("e.g. Extreme downhill longboard slide through neon city streets", fontSize = 12.sp)
+                                    Text("e.g. Extreme downhill longboard slide through city streets", fontSize = 12.sp)
                                 },
                                 modifier = Modifier.fillMaxWidth().testTag("ai_caption_topic_input"),
                                 singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = MotionCyan,
-                                    unfocusedBorderColor = StudioBorder,
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White
+                                    focusedBorderColor = palette.accentPrimary,
+                                    unfocusedBorderColor = palette.border,
+                                    focusedTextColor = palette.textPrimary,
+                                    unfocusedTextColor = palette.textPrimary
                                 )
                             )
 
@@ -662,7 +643,7 @@ fun AiStudioModal(
                             Text(
                                 text = "TYPOGRAPHY STYLING",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MotionCyan,
+                                color = palette.accentPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 10.sp
                             )
@@ -676,13 +657,13 @@ fun AiStudioModal(
                                     val isSel = captionStyleTheme == style
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = if (isSel) PlayheadAmber.copy(alpha = 0.25f) else StudioSurface,
-                                        border = BorderStroke(1.dp, if (isSel) PlayheadAmber else StudioBorder),
+                                        color = if (isSel) palette.accentTertiary.copy(alpha = 0.22f) else palette.surface,
+                                        border = BorderStroke(1.dp, if (isSel) palette.accentTertiary else palette.border),
                                         modifier = Modifier.clickable { captionStyleTheme = style }
                                     ) {
                                         Text(
                                             text = style,
-                                            color = if (isSel) PlayheadAmber else Color.White,
+                                            color = if (isSel) palette.accentTertiary else palette.textPrimary,
                                             fontSize = 11.sp,
                                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -703,26 +684,25 @@ fun AiStudioModal(
                                     .height(44.dp)
                                     .testTag("run_ai_captions_button"),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = PlayheadAmber,
-                                    contentColor = Color.Black
+                                    containerColor = palette.accentPrimary,
+                                    contentColor = palette.onAccentPrimary
                                 ),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
                                 Icon(Icons.Default.FormatQuote, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("🔥 Synthesize Kinetic Captions", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("Synthesize Kinetic Captions", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             }
                         }
                     }
                 }
 
-                // Processing Status & Loading bar
                 if (isProcessing) {
                     Spacer(modifier = Modifier.height(10.dp))
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = StudioCardBg),
-                        border = BorderStroke(1.dp, MotionCyan.copy(alpha = 0.5f))
+                        colors = CardDefaults.cardColors(containerColor = palette.cardBg),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.5f))
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
                             Row(
@@ -732,13 +712,13 @@ fun AiStudioModal(
                                 Icon(
                                     imageVector = Icons.Default.AutoAwesome,
                                     contentDescription = null,
-                                    tint = MotionCyan,
+                                    tint = palette.accentPrimary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = statusMessage ?: "Synthesizing with Gemini 3.8 Flash...",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White,
+                                    color = palette.textPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -746,9 +726,62 @@ fun AiStudioModal(
                             Spacer(modifier = Modifier.height(8.dp))
                             LinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth().height(4.dp),
-                                color = MotionCyan,
-                                trackColor = StudioBorder
+                                color = palette.accentPrimary,
+                                trackColor = palette.border
                             )
+                        }
+                    }
+                }
+
+                // Error Feedback Banner when not processing
+                AnimatedVisibility(
+                    visible = !isProcessing && statusMessage != null && successFeedback == null,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    if (statusMessage != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = palette.danger.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, palette.danger),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_error_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = palette.danger,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = statusMessage,
+                                        color = palette.textPrimary,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                                Text(
+                                    text = "DISMISS",
+                                    color = palette.danger,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clickable { onClearFeedback() }
+                                        .padding(4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -763,8 +796,8 @@ fun AiStudioModal(
                         Spacer(modifier = Modifier.height(10.dp))
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF0F3A2C),
-                            border = BorderStroke(1.dp, Color(0xFF00E676)),
+                            color = palette.success.copy(alpha = 0.15f),
+                            border = BorderStroke(1.dp, palette.success),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -773,25 +806,26 @@ fun AiStudioModal(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
+                                    modifier = Modifier.weight(1f),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = null,
-                                        tint = Color(0xFF00E676),
+                                        tint = palette.success,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = successFeedback,
-                                        color = Color.White,
+                                        color = palette.textPrimary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                                 Text(
                                     text = "DISMISS",
-                                    color = Color(0xFF00E676),
+                                    color = palette.success,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier

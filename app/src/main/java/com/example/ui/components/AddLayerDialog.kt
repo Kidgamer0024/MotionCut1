@@ -132,19 +132,8 @@ import com.example.model.TextConfig
 import com.example.model.TextFontChoice
 import com.example.model.TransformState
 import com.example.model.VideoEffect
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
 import com.example.ui.theme.studioPalette
 import kotlinx.coroutines.launch
-
-private val AddPanelBg = Color(0xFF0A0A0A)
-private val AddRailBg = Color(0xFF121212)
-private val AddCardTileBg = Color(0xFF1C1C1C)
-private val AddDividerColor = Color(0xFF2B2B2B)
-private val AddEmerald = Color(0xFFFFFFFF)
-private val AddCoralRed = Color(0xFFFF4D3D)
-private val AddSlateText = Color(0xFFB5B5B5)
 
 enum class AddLayerTab(val label: String, val icon: ImageVector) {
     MEDIA("Media", Icons.Default.PermMedia),
@@ -254,6 +243,8 @@ fun AddLayerDialog(
         }
     }
 
+    val palette = studioPalette()
+
     Dialog(
         onDismissRequest = {
             audioSynthesizerEngine?.stop()
@@ -281,8 +272,8 @@ fun AddLayerDialog(
                     .clickable(interactionSource = null, indication = null, onClick = {})
                     .testTag("add_layer_sheet"),
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
-                color = AddPanelBg,
-                border = BorderStroke(1.dp, AddDividerColor)
+                color = palette.darkBg,
+                border = BorderStroke(1.dp, palette.border)
             ) {
                 Row(
                     modifier = Modifier
@@ -296,7 +287,6 @@ fun AddLayerDialog(
                             .fillMaxHeight()
                     ) {
                         // Top Category Tabs (Media, Audio, Shape, Stickers, Element, Templates)
-                        val palette = studioPalette()
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -341,14 +331,14 @@ fun AddLayerDialog(
                             }
                         }
 
-                        HorizontalDivider(color = AddDividerColor, thickness = 1.dp)
+                        HorizontalDivider(color = palette.divider, thickness = 1.dp)
 
                         // Body Content
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
-                                .background(AddPanelBg)
+                                .background(palette.darkBg)
                         ) {
                             when (inlineTool) {
                                 InlineRightTool.TEXT -> {
@@ -537,14 +527,14 @@ fun AddLayerDialog(
                         }
                     }
 
-                    VerticalDivider(color = AddDividerColor, thickness = 1.dp)
+                    VerticalDivider(color = palette.divider, thickness = 1.dp)
 
                     // RIGHT VERTICAL ACTION RAIL (Text, Draw, Adjustment, Null, Close)
                     Column(
                         modifier = Modifier
                             .width(78.dp)
                             .fillMaxHeight()
-                            .background(AddRailBg)
+                            .background(palette.surface)
                             .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.SpaceEvenly
@@ -627,7 +617,8 @@ private fun RightRailActionButton(
     isActive: Boolean = false,
     onClick: () -> Unit
 ) {
-    val tint = if (isActive) AddEmerald else Color.White
+    val palette = studioPalette()
+    val tint = if (isActive) palette.accentPrimary else palette.textPrimary
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -635,7 +626,7 @@ private fun RightRailActionButton(
             .minimumInteractiveComponentSize()
             .width(68.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (isActive) AddEmerald.copy(alpha = 0.14f) else Color.Transparent)
+            .background(if (isActive) palette.accentContainer else Color.Transparent)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = 6.dp)
             .testTag(tag)
@@ -643,13 +634,13 @@ private fun RightRailActionButton(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = tint,
+            tint = if (isActive) palette.onAccentContainer else palette.textPrimary,
             modifier = Modifier.size(22.dp)
         )
         Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = label,
-            color = tint,
+            color = if (isActive) palette.onAccentContainer else palette.textSecondary,
             fontSize = 11.sp,
             fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1,
@@ -670,6 +661,7 @@ private fun MediaCategoryContent(
     onSelectMedia: (DeviceMediaItem) -> Unit,
     onSelectAudioFromMedia: (DeviceAudioItem) -> Unit
 ) {
+    val palette = studioPalette()
     var showFilterMenu by remember { mutableStateOf(false) }
 
     val filtered = remember(mediaItems, filterMode) {
@@ -706,15 +698,16 @@ private fun MediaCategoryContent(
             ) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = AddCardTileBg,
+                    color = palette.cardBg,
+                    border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier.size(48.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Layers, contentDescription = "PSD", tint = Color.White, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Default.Layers, contentDescription = "PSD", tint = palette.textPrimary, modifier = Modifier.size(22.dp))
                     }
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                Text("PSD", color = AddSlateText, fontSize = 11.sp, maxLines = 1)
+                Text("PSD", color = palette.textSecondary, fontSize = 11.sp, maxLines = 1)
             }
 
             Box {
@@ -729,15 +722,15 @@ private fun MediaCategoryContent(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (filterMode == MediaFilterMode.ALL) AddCardTileBg else AddEmerald.copy(alpha = 0.2f),
-                        border = if (filterMode == MediaFilterMode.ALL) null else BorderStroke(1.dp, AddEmerald),
+                        color = if (filterMode == MediaFilterMode.ALL) palette.cardBg else palette.accentContainer,
+                        border = BorderStroke(1.dp, if (filterMode == MediaFilterMode.ALL) palette.border else palette.accentPrimary),
                         modifier = Modifier.size(48.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Default.GridView,
                                 contentDescription = "Filter",
-                                tint = if (filterMode == MediaFilterMode.ALL) Color.White else AddEmerald,
+                                tint = if (filterMode == MediaFilterMode.ALL) palette.textPrimary else palette.onAccentContainer,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
@@ -746,11 +739,11 @@ private fun MediaCategoryContent(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             filterMode.label,
-                            color = if (filterMode == MediaFilterMode.ALL) AddSlateText else AddEmerald,
+                            color = if (filterMode == MediaFilterMode.ALL) palette.textSecondary else palette.accentPrimary,
                             fontSize = 11.sp,
                             maxLines = 1
                         )
-                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = AddSlateText, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(14.dp))
                     }
                 }
 
@@ -769,7 +762,7 @@ private fun MediaCategoryContent(
                                         MediaFilterMode.AUDIOS -> "Audios Directory"
                                     },
                                     fontWeight = if (mode == filterMode) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (mode == filterMode) AddEmerald else Color.Unspecified
+                                    color = if (mode == filterMode) palette.accentPrimary else Color.Unspecified
                                 )
                             },
                             onClick = {
@@ -779,7 +772,7 @@ private fun MediaCategoryContent(
                         )
                     }
                     DropdownMenuItem(
-                        text = { Text("Open Files Folder...", color = AddEmerald, fontWeight = FontWeight.SemiBold) },
+                        text = { Text("Open Files Folder...", color = palette.accentPrimary, fontWeight = FontWeight.SemiBold) },
                         onClick = {
                             showFilterMenu = false
                             onPickFilesFolder()
@@ -807,9 +800,9 @@ private fun MediaCategoryContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        color = AddCardTileBg,
+                        color = palette.cardBg,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, AddEmerald.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
@@ -824,13 +817,13 @@ private fun MediaCategoryContent(
                             Icon(
                                 imageVector = Icons.Default.AddPhotoAlternate,
                                 contentDescription = "Select Device Videos & Photos",
-                                tint = AddEmerald,
+                                tint = palette.accentPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Photos & Videos",
-                                    color = Color.White,
+                                    color = palette.textPrimary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 12.sp,
                                     maxLines = 1,
@@ -838,7 +831,7 @@ private fun MediaCategoryContent(
                                 )
                                 Text(
                                     text = "Pick from gallery",
-                                    color = AddSlateText,
+                                    color = palette.textMuted,
                                     fontSize = 10.sp,
                                     maxLines = 1
                                 )
@@ -847,9 +840,9 @@ private fun MediaCategoryContent(
                     }
 
                     Surface(
-                        color = AddCardTileBg,
+                        color = palette.cardBg,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, AddDividerColor),
+                        border = BorderStroke(1.dp, palette.border),
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(onClick = onPickFilesFolder)
@@ -863,13 +856,13 @@ private fun MediaCategoryContent(
                             Icon(
                                 imageVector = Icons.Default.CreateNewFolder,
                                 contentDescription = "Link Files Directory",
-                                tint = AddEmerald,
+                                tint = palette.accentPrimary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = "Files Dir",
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium
                             )
@@ -889,7 +882,7 @@ private fun MediaCategoryContent(
                             .testTag("media_audio_tile_${audio.id}"),
                         color = Color(audio.accentColorHex).copy(alpha = 0.88f),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, AddDividerColor)
+                        border = BorderStroke(1.dp, palette.border)
                     ) {
                         Box(
                             modifier = Modifier
@@ -903,7 +896,7 @@ private fun MediaCategoryContent(
                             ) {
                                 Text(
                                     text = audio.folderName,
-                                    color = AddEmerald,
+                                    color = palette.accentPrimary,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
@@ -938,7 +931,7 @@ private fun MediaCategoryContent(
                                 )
                                 Text(
                                     text = DeviceMediaScanner.formatShortDuration(audio.durationMs),
-                                    color = AddEmerald,
+                                    color = palette.accentPrimary,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -949,9 +942,9 @@ private fun MediaCategoryContent(
             } else if (filtered.isEmpty()) {
                 item(span = { GridItemSpan(2) }) {
                     Surface(
-                        color = AddCardTileBg,
+                        color = palette.cardBg,
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, AddDividerColor),
+                        border = BorderStroke(1.dp, palette.border),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("empty_device_media_card")
@@ -964,18 +957,18 @@ private fun MediaCategoryContent(
                             Icon(
                                 imageVector = Icons.Default.PermMedia,
                                 contentDescription = null,
-                                tint = AddEmerald,
+                                tint = palette.accentPrimary,
                                 modifier = Modifier.size(30.dp)
                             )
                             Text(
                                 text = "No Device Media Found",
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
                             )
                             Text(
                                 text = "Tap Photos & Videos or Files Dir above to import videos, photos, or transparent PNG overlays.",
-                                color = AddSlateText,
+                                color = palette.textMuted,
                                 fontSize = 11.sp
                             )
                         }
@@ -998,6 +991,7 @@ private fun DeviceMediaGridTile(
     item: DeviceMediaItem,
     onClick: () -> Unit
 ) {
+    val palette = studioPalette()
     val context = LocalContext.current
     val loadedThumb by produceState<ImageBitmap?>(initialValue = null, key1 = item.uriString) {
         val uri = item.uriString
@@ -1013,9 +1007,9 @@ private fun DeviceMediaGridTile(
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag("media_tile_${item.id}"),
-        color = AddCardTileBg,
+        color = palette.cardBg,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, AddDividerColor)
+        border = BorderStroke(1.dp, palette.border)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             // Subtle checkerboard backdrop so transparent PNG overlays remain visually transparent
@@ -1063,7 +1057,7 @@ private fun DeviceMediaGridTile(
                         Icon(
                             imageVector = if (item.isVideo) Icons.Default.Videocam else Icons.Default.PermMedia,
                             contentDescription = null,
-                            tint = AddSlateText,
+                            tint = Color.White,
                             modifier = Modifier.size(30.dp)
                         )
                     }
@@ -1080,7 +1074,7 @@ private fun DeviceMediaGridTile(
                 ) {
                     Text(
                         text = item.folderName,
-                        color = if (item.isDeviceFile) AddEmerald else AddSlateText,
+                        color = if (item.isDeviceFile) palette.accentPrimary else Color.LightGray,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -1115,7 +1109,7 @@ private fun DeviceMediaGridTile(
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = DeviceMediaScanner.formatShortDuration(item.durationMs),
-                            color = AddEmerald,
+                            color = palette.accentPrimary,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1140,6 +1134,7 @@ private fun AudioCategoryContent(
     onAutoCaptionAudio: () -> Unit = {},
     onImportAudio: (DeviceAudioItem) -> Unit
 ) {
+    val palette = studioPalette()
     val filtered = remember(audioItems, searchQuery) {
         if (searchQuery.isBlank()) audioItems
         else audioItems.filter {
@@ -1160,7 +1155,8 @@ private fun AudioCategoryContent(
                 .fillMaxWidth()
                 .height(44.dp),
             shape = RoundedCornerShape(22.dp),
-            color = AddCardTileBg
+            color = palette.cardBg,
+            border = BorderStroke(1.dp, palette.border)
         ) {
             Row(
                 modifier = Modifier
@@ -1169,12 +1165,12 @@ private fun AudioCategoryContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = AddSlateText, modifier = Modifier.size(20.dp))
+                Icon(Icons.Default.Search, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(20.dp))
                 Box(modifier = Modifier.weight(1f)) {
                     if (searchQuery.isEmpty()) {
                         Text(
                             text = "Search song or artist",
-                            color = AddSlateText,
+                            color = palette.textMuted,
                             fontSize = 13.sp
                         )
                     }
@@ -1182,8 +1178,8 @@ private fun AudioCategoryContent(
                         value = searchQuery,
                         onValueChange = onSearchChange,
                         singleLine = true,
-                        textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
-                        cursorBrush = SolidColor(AddEmerald),
+                        textStyle = TextStyle(color = palette.textPrimary, fontSize = 13.sp),
+                        cursorBrush = SolidColor(palette.accentPrimary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("audio_search_input")
@@ -1216,7 +1212,7 @@ private fun AudioCategoryContent(
                         ) {
                             Surface(
                                 shape = CircleShape,
-                                color = AddCoralRed,
+                                color = palette.danger,
                                 modifier = Modifier.size(56.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -1224,7 +1220,7 @@ private fun AudioCategoryContent(
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text("Record", color = Color.White, fontSize = 12.sp)
+                            Text("Record", color = palette.textPrimary, fontSize = 12.sp)
                         }
                     }
 
@@ -1238,16 +1234,17 @@ private fun AudioCategoryContent(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = AddCardTileBg,
+                                color = palette.cardBg,
+                                border = BorderStroke(1.dp, palette.border),
                                 modifier = Modifier.size(56.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.AudioFile, contentDescription = "Device Audio", tint = Color.White, modifier = Modifier.size(24.dp))
+                                    Icon(Icons.Default.AudioFile, contentDescription = "Device Audio", tint = palette.textPrimary, modifier = Modifier.size(24.dp))
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text("All", color = Color.White, fontSize = 12.sp)
-                            Text("${filtered.size}", color = AddSlateText, fontSize = 11.sp)
+                            Text("All", color = palette.textPrimary, fontSize = 12.sp)
+                            Text("${filtered.size}", color = palette.textMuted, fontSize = 11.sp)
                         }
                     }
 
@@ -1261,16 +1258,16 @@ private fun AudioCategoryContent(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = AddCardTileBg,
-                                border = BorderStroke(1.dp, AddEmerald.copy(alpha = 0.45f)),
+                                color = palette.cardBg,
+                                border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.45f)),
                                 modifier = Modifier.size(56.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.CreateNewFolder, contentDescription = "Audios Folder", tint = AddEmerald, modifier = Modifier.size(24.dp))
+                                    Icon(Icons.Default.CreateNewFolder, contentDescription = "Audios Folder", tint = palette.accentPrimary, modifier = Modifier.size(24.dp))
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text("Audios Dir", color = AddEmerald, fontSize = 11.sp)
+                            Text("Audios Dir", color = palette.accentPrimary, fontSize = 11.sp)
                         }
                     }
 
@@ -1284,16 +1281,16 @@ private fun AudioCategoryContent(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = KeyframeViolet.copy(alpha = 0.22f),
-                                border = BorderStroke(1.dp, KeyframeViolet.copy(alpha = 0.65f)),
+                                color = palette.accentContainer,
+                                border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.65f)),
                                 modifier = Modifier.size(56.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Default.Subtitles, contentDescription = "Auto Captions", tint = MotionCyan, modifier = Modifier.size(24.dp))
+                                    Icon(Icons.Default.Subtitles, contentDescription = "Auto Captions", tint = palette.onAccentContainer, modifier = Modifier.size(24.dp))
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            Text("Auto Cap", color = MotionCyan, fontSize = 11.sp)
+                            Text("Auto Cap", color = palette.accentPrimary, fontSize = 11.sp)
                         }
                     }
                 }
@@ -1386,7 +1383,7 @@ private fun AudioCategoryContent(
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = audioItem.title,
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
@@ -1394,7 +1391,7 @@ private fun AudioCategoryContent(
                             )
                             Text(
                                 text = audioItem.artist,
-                                color = AddSlateText,
+                                color = palette.textMuted,
                                 fontSize = 10.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1414,6 +1411,7 @@ private fun AudioCategoryContent(
 private fun ShapeCategoryContent(
     onSelectShape: (ShapeType) -> Unit
 ) {
+    val palette = studioPalette()
     val shapes = remember {
         listOf(
             ShapeType.CIRCLE,
@@ -1453,7 +1451,8 @@ private fun ShapeCategoryContent(
         items(shapes, key = { it.name }) { shapeType ->
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = AddCardTileBg,
+                color = palette.cardBg,
+                border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.92f)
@@ -1476,7 +1475,7 @@ private fun ShapeCategoryContent(
                             drawVectorShapeGeometry(
                                 type = shapeType,
                                 shapeSize = size.minDimension * 0.78f,
-                                fillColor = Color(0xFFD5DBE2),
+                                fillColor = palette.textPrimary,
                                 strokeColor = Color.Transparent,
                                 strokeWidth = 0f
                             )
@@ -1485,7 +1484,7 @@ private fun ShapeCategoryContent(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = shapeType.label,
-                        color = AddSlateText,
+                        color = palette.textSecondary,
                         fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1988,6 +1987,7 @@ private fun TemplatesCategoryContent(
         )
     }
 
+    val palette = studioPalette()
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -2009,13 +2009,13 @@ private fun TemplatesCategoryContent(
                 ) {
                     Text(
                         text = tpl.title,
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
                         text = tpl.categoryTag,
-                        color = AddEmerald,
+                        color = palette.accentPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -2023,12 +2023,12 @@ private fun TemplatesCategoryContent(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = tpl.description,
-                    color = AddSlateText,
+                    color = palette.textMuted,
                     fontSize = 12.sp,
                     lineHeight = 17.sp
                 )
             }
-            HorizontalDivider(color = AddDividerColor.copy(alpha = 0.6f), thickness = 1.dp)
+            HorizontalDivider(color = palette.divider.copy(alpha = 0.6f), thickness = 1.dp)
         }
     }
 }
@@ -2038,6 +2038,7 @@ private fun InlineTextCreatorPane(
     currentTimeMs: Long,
     onAddTextClip: (ClipItem) -> Unit
 ) {
+    val palette = studioPalette()
     var textValue by remember { mutableStateOf("MOTION CUT") }
     var chosenColor by remember { mutableLongStateOf(0xFFFFFFFFL) }
     var chosenFont by remember { mutableStateOf(TextFontChoice.BEBAS_NEUE) }
@@ -2050,7 +2051,7 @@ private fun InlineTextCreatorPane(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Kinetic Text Layer", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text("Kinetic Text Layer", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         OutlinedTextField(
             value = textValue,
             onValueChange = { textValue = it },
@@ -2058,10 +2059,12 @@ private fun InlineTextCreatorPane(
             maxLines = 4,
             label = { Text("Caption / Title Text") },
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = AddEmerald,
-                unfocusedBorderColor = AddDividerColor,
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White
+                focusedBorderColor = palette.accentPrimary,
+                unfocusedBorderColor = palette.border,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary,
+                focusedLabelColor = palette.accentPrimary,
+                unfocusedLabelColor = palette.textMuted
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -2071,16 +2074,16 @@ private fun InlineTextCreatorPane(
             items(TextFontChoice.entries) { font ->
                 val selected = font == chosenFont
                 Surface(
-                    color = if (selected) AddEmerald.copy(alpha = 0.22f) else AddCardTileBg,
+                    color = if (selected) palette.accentContainer else palette.cardBg,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (selected) AddEmerald else AddDividerColor),
+                    border = BorderStroke(1.dp, if (selected) palette.accentPrimary else palette.border),
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { chosenFont = font }
                 ) {
                     Text(
                         text = font.displayName,
-                        color = if (selected) AddEmerald else Color.White,
+                        color = if (selected) palette.onAccentContainer else palette.textPrimary,
                         fontFamily = TextStyleRegistry.composeFontFamily(font),
                         fontSize = 11.sp,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -2092,16 +2095,16 @@ private fun InlineTextCreatorPane(
             items(TextAnimationType.entries) { anim ->
                 val selected = anim == chosenAnimation
                 Surface(
-                    color = if (selected) MotionCyan.copy(alpha = 0.22f) else AddCardTileBg,
+                    color = if (selected) palette.accentContainer else palette.cardBg,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (selected) MotionCyan else AddDividerColor),
+                    border = BorderStroke(1.dp, if (selected) palette.accentPrimary else palette.border),
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { chosenAnimation = anim }
                 ) {
                     Text(
                         text = anim.label,
-                        color = if (selected) MotionCyan else AddSlateText,
+                        color = if (selected) palette.onAccentContainer else palette.textSecondary,
                         fontSize = 10.sp,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
@@ -2113,7 +2116,7 @@ private fun InlineTextCreatorPane(
                 Surface(
                     shape = CircleShape,
                     color = Color(col),
-                    border = if (chosenColor == col) BorderStroke(2.dp, Color.White) else null,
+                    border = BorderStroke(if (chosenColor == col) 2.dp else 1.dp, if (chosenColor == col) palette.accentPrimary else palette.border),
                     modifier = Modifier
                         .size(28.dp)
                         .clickable { chosenColor = col }
@@ -2146,7 +2149,7 @@ private fun InlineTextCreatorPane(
                 .fillMaxWidth()
                 .height(44.dp)
                 .testTag("confirm_inline_text_button"),
-            colors = ButtonDefaults.buttonColors(containerColor = AddEmerald, contentColor = Color.Black),
+            colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccentPrimary),
             shape = RoundedCornerShape(10.dp)
         ) {
             Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -2161,6 +2164,7 @@ private fun InlineDrawCreatorPane(
     currentTimeMs: Long,
     onAddDrawClip: (ClipItem) -> Unit
 ) {
+    val palette = studioPalette()
     var brushColor by remember { mutableLongStateOf(0xFF10E878L) }
 
     Column(
@@ -2170,10 +2174,10 @@ private fun InlineDrawCreatorPane(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Vector Draw Overlay", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text("Vector Draw Overlay", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
         Text(
             text = "Creates an editable vector stroke overlay positioned above your active video frame.",
-            color = AddSlateText,
+            color = palette.textMuted,
             fontSize = 12.sp
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2181,7 +2185,7 @@ private fun InlineDrawCreatorPane(
                 Surface(
                     shape = CircleShape,
                     color = Color(col),
-                    border = if (brushColor == col) BorderStroke(2.dp, Color.White) else null,
+                    border = BorderStroke(if (brushColor == col) 2.dp else 1.dp, if (brushColor == col) palette.accentPrimary else palette.border),
                     modifier = Modifier
                         .size(32.dp)
                         .clickable { brushColor = col }
@@ -2210,7 +2214,7 @@ private fun InlineDrawCreatorPane(
                 .fillMaxWidth()
                 .height(44.dp)
                 .testTag("confirm_inline_draw_button"),
-            colors = ButtonDefaults.buttonColors(containerColor = AddEmerald, contentColor = Color.Black),
+            colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccentPrimary),
             shape = RoundedCornerShape(10.dp)
         ) {
             Icon(Icons.Default.Draw, contentDescription = null, modifier = Modifier.size(18.dp))

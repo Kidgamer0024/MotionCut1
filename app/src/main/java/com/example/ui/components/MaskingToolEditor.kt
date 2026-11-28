@@ -59,13 +59,7 @@ import com.example.model.ClipItem
 import com.example.model.MaskConfig
 import com.example.model.MaskShapeType
 import com.example.model.MaskVertex
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 import java.util.Locale
 
 @Composable
@@ -78,6 +72,7 @@ fun MaskingToolEditor(
     onToggleMaskKeyframe: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     var selectedMaskId by remember(clip.id, clip.masks.size) {
         mutableStateOf(clip.masks.firstOrNull()?.id)
     }
@@ -89,7 +84,7 @@ fun MaskingToolEditor(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
             .padding(10.dp)
     ) {
         // Top row: Mask selector & "+ New Mask" action
@@ -105,16 +100,16 @@ fun MaskingToolEditor(
                 Text(
                     text = "Clip Masks (${clip.masks.size})",
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.Bold
                 )
 
                 // Keyframe diamond indicator for animated mask
                 if (selectedMask != null) {
                     Surface(
-                        color = if (hasMaskKeyframe) KeyframeViolet else KeyframeViolet.copy(alpha = 0.2f),
+                        color = if (hasMaskKeyframe) palette.accentPrimary else palette.accentContainer,
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, if (hasMaskKeyframe) Color.White else KeyframeViolet),
+                        border = BorderStroke(1.dp, palette.accentPrimary),
                         modifier = Modifier
                             .clickable { onToggleMaskKeyframe(selectedMask.id) }
                             .testTag("mask_keyframe_button")
@@ -124,11 +119,16 @@ fun MaskingToolEditor(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Default.Diamond, contentDescription = null, tint = if (hasMaskKeyframe) Color.White else KeyframeViolet, modifier = Modifier.size(13.dp))
+                            Icon(
+                                Icons.Default.Diamond,
+                                contentDescription = null,
+                                tint = if (hasMaskKeyframe) palette.onAccentPrimary else palette.onAccentContainer,
+                                modifier = Modifier.size(13.dp)
+                            )
                             Text(
                                 text = if (hasMaskKeyframe) "Mask KF ●" else "+ Mask KF",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (hasMaskKeyframe) Color.White else KeyframeViolet,
+                                color = if (hasMaskKeyframe) palette.onAccentPrimary else palette.onAccentContainer,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -139,9 +139,9 @@ fun MaskingToolEditor(
 
             // Add Mask button
             Surface(
-                color = MotionCyan.copy(alpha = 0.2f),
+                color = palette.accentContainer,
                 shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MotionCyan),
+                border = BorderStroke(1.dp, palette.accentPrimary),
                 modifier = Modifier.clickable {
                     val newMask = MaskConfig(name = "Mask ${clip.masks.size + 1}")
                     onAddMask(newMask)
@@ -153,8 +153,8 @@ fun MaskingToolEditor(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(14.dp))
-                    Text("Add Mask", style = MaterialTheme.typography.labelSmall, color = MotionCyan, fontSize = 11.sp)
+                    Icon(Icons.Default.Add, contentDescription = null, tint = palette.onAccentContainer, modifier = Modifier.size(14.dp))
+                    Text("Add Mask", style = MaterialTheme.typography.labelSmall, color = palette.onAccentContainer, fontSize = 11.sp)
                 }
             }
         }
@@ -166,20 +166,20 @@ fun MaskingToolEditor(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(180.dp)
-                    .background(StudioSurfaceVariant, RoundedCornerShape(8.dp)),
+                    .background(palette.surfaceVariant, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         text = "No masks applied to this clip",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.LightGray
+                        color = palette.textSecondary
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "Tap '+ Add Mask' to draw shapes, apply feathering, and keyframe paths",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray,
+                        color = palette.textMuted,
                         fontSize = 11.sp
                     )
                 }
@@ -195,9 +195,9 @@ fun MaskingToolEditor(
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, if (isSel) MotionCyan else StudioBorder, RoundedCornerShape(8.dp))
+                            .border(1.dp, if (isSel) palette.accentPrimary else palette.border, RoundedCornerShape(8.dp))
                             .clickable { selectedMaskId = mask.id },
-                        color = if (isSel) MotionCyan.copy(alpha = 0.25f) else StudioSurfaceVariant
+                        color = if (isSel) palette.accentContainer else palette.surfaceVariant
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -207,12 +207,12 @@ fun MaskingToolEditor(
                             Text(
                                 text = mask.name,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isSel) MotionCyan else Color.White,
+                                color = if (isSel) palette.onAccentContainer else palette.textPrimary,
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
                                 fontSize = 11.sp
                             )
                             if (mask.isAnimated) {
-                                Icon(Icons.Default.Timeline, contentDescription = "Animated", tint = KeyframeViolet, modifier = Modifier.size(12.dp))
+                                Icon(Icons.Default.Timeline, contentDescription = "Animated", tint = palette.accentPrimary, modifier = Modifier.size(12.dp))
                             }
                         }
                     }
@@ -231,9 +231,9 @@ fun MaskingToolEditor(
                     Surface(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .border(1.dp, if (isSel) MotionCyan else StudioBorder, RoundedCornerShape(6.dp))
+                            .border(1.dp, if (isSel) palette.accentPrimary else palette.border, RoundedCornerShape(6.dp))
                             .clickable { onUpdateMask(selectedMask.copy(shapeType = shapeType)) },
-                        color = if (isSel) MotionCyan.copy(alpha = 0.2f) else StudioSurfaceVariant
+                        color = if (isSel) palette.accentContainer else palette.surfaceVariant
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -247,11 +247,11 @@ fun MaskingToolEditor(
                                 MaskShapeType.RADIAL_VIGNETTE -> Icons.Default.RadioButtonUnchecked
                                 else -> Icons.Default.Polyline
                             }
-                            Icon(icon, contentDescription = null, tint = if (isSel) MotionCyan else Color.Gray, modifier = Modifier.size(14.dp))
+                            Icon(icon, contentDescription = null, tint = if (isSel) palette.onAccentContainer else palette.textMuted, modifier = Modifier.size(14.dp))
                             Text(
                                 text = shapeType.displayName,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isSel) Color.White else Color.LightGray,
+                                color = if (isSel) palette.onAccentContainer else palette.textSecondary,
                                 fontSize = 10.sp
                             )
                         }
@@ -281,21 +281,21 @@ fun MaskingToolEditor(
                                 checked = selectedMask.isInverted,
                                 onCheckedChange = { onUpdateMask(selectedMask.copy(isInverted = it)) },
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MotionCyan,
-                                    checkedTrackColor = MotionCyan.copy(alpha = 0.3f),
-                                    uncheckedThumbColor = Color.DarkGray,
-                                    uncheckedTrackColor = StudioDarkBg
+                                    checkedThumbColor = palette.onAccentPrimary,
+                                    checkedTrackColor = palette.accentPrimary,
+                                    uncheckedThumbColor = palette.textMuted,
+                                    uncheckedTrackColor = palette.surface
                                 ),
                                 modifier = Modifier.size(width = 40.dp, height = 24.dp)
                             )
-                            Text("Invert Mask", style = MaterialTheme.typography.labelSmall, color = Color.White)
+                            Text("Invert Mask", style = MaterialTheme.typography.labelSmall, color = palette.textPrimary)
                         }
 
                         IconButton(
                             onClick = { onDeleteMask(selectedMask.id) },
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete Mask", tint = CutRose, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Delete, contentDescription = "Delete Mask", tint = palette.danger, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -422,7 +422,7 @@ fun MaskingToolEditor(
                         Text(
                             text = "Stroke",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.LightGray,
+                            color = palette.textSecondary,
                             fontSize = 11.sp,
                             modifier = Modifier.width(65.dp)
                         )
@@ -431,7 +431,7 @@ fun MaskingToolEditor(
                             Surface(
                                 shape = CircleShape,
                                 color = Color(hex),
-                                border = if (selectedColor) BorderStroke(2.dp, MotionCyan) else BorderStroke(1.dp, StudioBorder),
+                                border = if (selectedColor) BorderStroke(2.dp, palette.accentPrimary) else BorderStroke(1.dp, palette.border),
                                 modifier = Modifier
                                     .size(20.dp)
                                     .clip(CircleShape)
@@ -464,7 +464,7 @@ fun MaskingToolEditor(
                             Text(
                                 text = "Polygon Vertices (${selectedMask.vertices.size} points)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MotionCyan,
+                                color = palette.accentPrimary,
                                 fontSize = 11.sp
                             )
                             Button(
@@ -476,7 +476,7 @@ fun MaskingToolEditor(
                                     onUpdateMask(selectedMask.copy(vertices = selectedMask.vertices + newVertex))
                                 },
                                 modifier = Modifier.height(28.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = StudioSurfaceVariant, contentColor = MotionCyan),
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accentContainer, contentColor = palette.onAccentContainer),
                                 shape = RoundedCornerShape(4.dp),
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                             ) {
@@ -498,6 +498,7 @@ private fun MaskSliderRow(
     unit: String,
     onValueChange: (Float) -> Unit
 ) {
+    val palette = studioPalette()
     Row(
         modifier = Modifier.fillMaxWidth().height(34.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -506,7 +507,7 @@ private fun MaskSliderRow(
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color.LightGray,
+            color = palette.textSecondary,
             modifier = Modifier.size(width = 65.dp, height = 18.dp),
             fontSize = 11.sp
         )
@@ -515,9 +516,9 @@ private fun MaskSliderRow(
             onValueChange = onValueChange,
             valueRange = valueRange,
             colors = SliderDefaults.colors(
-                thumbColor = MotionCyan,
-                activeTrackColor = MotionCyan,
-                inactiveTrackColor = StudioBorder
+                thumbColor = palette.accentPrimary,
+                activeTrackColor = palette.accentPrimary,
+                inactiveTrackColor = palette.border
             ),
             modifier = Modifier.weight(1f)
         )
@@ -529,7 +530,7 @@ private fun MaskSliderRow(
         Text(
             text = formatted,
             style = MaterialTheme.typography.labelSmall,
-            color = MotionCyan,
+            color = palette.accentPrimary,
             modifier = Modifier.size(width = 44.dp, height = 18.dp),
             fontSize = 11.sp
         )

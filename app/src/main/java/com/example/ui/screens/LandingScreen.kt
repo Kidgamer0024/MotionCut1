@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Videocam
@@ -88,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.StudioSettingsManager
 import com.example.data.local.ProjectEntity
 import com.example.data.local.ProjectMappers
 import com.example.model.AspectRatio
@@ -97,18 +99,8 @@ import com.example.ui.CloudSyncState
 import com.example.ui.EditorViewModel
 import com.example.ui.ProjectSortMode
 import com.example.ui.components.ExportRenderDialog
+import com.example.ui.components.SettingsDialog
 import com.example.ui.components.ThemePickerDialog
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioDivider
-import com.example.ui.theme.StudioSurface
-import com.example.ui.theme.StudioSurfaceVariant
-import com.example.ui.theme.SuccessEmerald
 import com.example.ui.theme.ThemeManager
 import com.example.ui.theme.studioPalette
 
@@ -130,6 +122,7 @@ fun LandingScreen(
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
     val currentProject by viewModel.currentProject.collectAsStateWithLifecycle()
     val currentTheme by ThemeManager.currentTheme.collectAsStateWithLifecycle()
+    val activeThemeName by ThemeManager.activeThemeName.collectAsStateWithLifecycle()
     val palette = studioPalette()
 
     // Dialog States
@@ -139,6 +132,7 @@ fun LandingScreen(
     var projectIdToExport by remember { mutableStateOf<String?>(null) }
     var showNewProjectDialog by remember { mutableStateOf(false) }
     var showThemePickerDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -174,10 +168,11 @@ fun LandingScreen(
                     totalProjects = allProjectsCount.size,
                     userDisplayName = userDisplayName,
                     userEmail = userEmail,
-                    themeName = currentTheme.displayName,
+                    themeName = activeThemeName,
                     onSignOutClicked = onSignOutClicked,
                     onSignInClicked = onSignInClicked,
                     onThemePickerClicked = { showThemePickerDialog = true },
+                    onSettingsClicked = { showSettingsDialog = true },
                     onNewProjectClicked = { showNewProjectDialog = true }
                 )
             }
@@ -233,10 +228,10 @@ fun LandingScreen(
                     }
 
                     val (syncLabel, syncTint, syncIcon) = when (cloudSyncState) {
-                        is CloudSyncState.Synced -> Triple("Cloud Firestore + Room", SuccessEmerald, Icons.Default.CloudDone)
-                        is CloudSyncState.Syncing -> Triple("Syncing Cloud...", MotionCyan, Icons.Default.CloudSync)
-                        is CloudSyncState.Error -> Triple("Cloud Sync Error", CutRose, Icons.Default.CloudOff)
-                        CloudSyncState.LocalOnly -> Triple("Room Local Database", Color.Gray, Icons.Default.Storage)
+                        is CloudSyncState.Synced -> Triple("Cloud Firestore + Room", palette.success, Icons.Default.CloudDone)
+                        is CloudSyncState.Syncing -> Triple("Syncing Cloud...", palette.accentPrimary, Icons.Default.CloudSync)
+                        is CloudSyncState.Error -> Triple("Cloud Sync Error", palette.danger, Icons.Default.CloudOff)
+                        CloudSyncState.LocalOnly -> Triple("Room Local Database", palette.textMuted, Icons.Default.Storage)
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -261,9 +256,9 @@ fun LandingScreen(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     val errMsg = (cloudSyncState as CloudSyncState.Error).message
                     Surface(
-                        color = CutRose.copy(alpha = 0.14f),
+                        color = palette.danger.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(10.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CutRose.copy(alpha = 0.55f)),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.danger.copy(alpha = 0.55f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("cloud_sync_error_banner")
@@ -277,7 +272,7 @@ fun LandingScreen(
                         ) {
                             Text(
                                 text = errMsg,
-                                color = CutRose,
+                                color = palette.danger,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontSize = 11.sp,
                                 maxLines = 2,
@@ -287,12 +282,12 @@ fun LandingScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             OutlinedButton(
                                 onClick = { viewModel.retryCloudSync() },
-                                border = androidx.compose.foundation.BorderStroke(1.dp, CutRose),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, palette.danger),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .testTag("retry_cloud_sync_button")
                             ) {
-                                Text("Retry Sync", color = CutRose, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("Retry Sync", color = palette.danger, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -342,7 +337,7 @@ fun LandingScreen(
         AlertDialog(
             onDismissRequest = { projectToRename = null },
             modifier = Modifier.testTag("rename_project_dialog"),
-            containerColor = StudioDarkBg,
+            containerColor = palette.darkBg,
             title = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -351,11 +346,11 @@ fun LandingScreen(
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = null,
-                        tint = MotionCyan
+                        tint = palette.accentPrimary
                     )
                     Text(
                         text = "Rename Project",
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleMedium
                     )
@@ -365,7 +360,7 @@ fun LandingScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Enter a new name for your video project:",
-                        color = Color.LightGray,
+                        color = palette.textSecondary,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
@@ -373,14 +368,14 @@ fun LandingScreen(
                         value = renameInputText,
                         onValueChange = { renameInputText = it },
                         singleLine = true,
-                        placeholder = { Text("Project Title") },
+                        placeholder = { Text("Project Title", color = palette.textMuted) },
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MotionCyan,
-                            unfocusedBorderColor = StudioBorder,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White,
-                            focusedContainerColor = StudioSurface,
-                            unfocusedContainerColor = StudioSurface
+                            focusedBorderColor = palette.accentPrimary,
+                            unfocusedBorderColor = palette.border,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary,
+                            focusedContainerColor = palette.surface,
+                            unfocusedContainerColor = palette.surface
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -399,8 +394,8 @@ fun LandingScreen(
                     },
                     enabled = renameInputText.trim().isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MotionCyan,
-                        contentColor = Color.Black
+                        containerColor = palette.accentPrimary,
+                        contentColor = palette.onAccentPrimary
                     ),
                     modifier = Modifier.testTag("save_rename_button")
                 ) {
@@ -412,7 +407,7 @@ fun LandingScreen(
                     onClick = { projectToRename = null },
                     modifier = Modifier.testTag("cancel_rename_button")
                 ) {
-                    Text("Cancel", color = Color.Gray)
+                    Text("Cancel", color = palette.textMuted)
                 }
             }
         )
@@ -423,7 +418,7 @@ fun LandingScreen(
         AlertDialog(
             onDismissRequest = { projectToDelete = null },
             modifier = Modifier.testTag("delete_project_dialog"),
-            containerColor = StudioDarkBg,
+            containerColor = palette.darkBg,
             title = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -432,11 +427,11 @@ fun LandingScreen(
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = null,
-                        tint = CutRose
+                        tint = palette.danger
                     )
                     Text(
                         text = "Delete Project?",
-                        color = CutRose,
+                        color = palette.danger,
                         fontWeight = FontWeight.Bold,
                         style = MaterialTheme.typography.titleMedium
                     )
@@ -446,14 +441,14 @@ fun LandingScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Are you sure you want to permanently delete \"${project.title}\"?",
-                        color = Color.White,
+                        color = palette.textPrimary,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "This will remove all video clips, keyframe tracks, audio, and color gradings from your local Room database. This action cannot be undone.",
-                        color = Color.LightGray,
+                        color = palette.textSecondary,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -465,7 +460,7 @@ fun LandingScreen(
                         projectToDelete = null
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = CutRose,
+                        containerColor = palette.danger,
                         contentColor = Color.White
                     ),
                     modifier = Modifier.testTag("confirm_delete_button")
@@ -478,7 +473,7 @@ fun LandingScreen(
                     onClick = { projectToDelete = null },
                     modifier = Modifier.testTag("cancel_delete_button")
                 ) {
-                    Text("Cancel", color = Color.Gray)
+                    Text("Cancel", color = palette.textMuted)
                 }
             }
         )
@@ -512,6 +507,14 @@ fun LandingScreen(
             onDismiss = { showThemePickerDialog = false }
         )
     }
+
+    if (showSettingsDialog) {
+        SettingsDialog(
+            viewModel = viewModel,
+            onOpenThemePicker = { showThemePickerDialog = true },
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -523,6 +526,7 @@ private fun LandingHeader(
     onSignOutClicked: (() -> Unit)?,
     onSignInClicked: (() -> Unit)?,
     onThemePickerClicked: () -> Unit,
+    onSettingsClicked: () -> Unit,
     onNewProjectClicked: () -> Unit
 ) {
     val palette = studioPalette()
@@ -548,7 +552,7 @@ private fun LandingHeader(
                         )
                     )
                 )
-                .padding(20.dp)
+                .padding(16.dp)
         ) {
             Column {
                 Row(
@@ -559,7 +563,9 @@ private fun LandingHeader(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -572,18 +578,21 @@ private fun LandingHeader(
                                     imageVector = Icons.Default.Videocam,
                                     contentDescription = null,
                                     tint = palette.accentPrimary,
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         }
 
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
                                     text = "MotionCut",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = palette.textPrimary
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Surface(
@@ -597,6 +606,8 @@ private fun LandingHeader(
                                         color = palette.onAccentContainer,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 9.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                     )
                                 }
@@ -618,61 +629,21 @@ private fun LandingHeader(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = palette.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+                        IconButton(
+                            onClick = onSettingsClicked,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { onThemePickerClicked() }
-                                .testTag("landing_theme_button")
+                                .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+                                .background(palette.surfaceVariant)
+                                .testTag("landing_settings_button")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Palette,
-                                    contentDescription = "Theme: $themeName",
-                                    tint = palette.accentPrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = themeName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-
-                        // Total project counter pill
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = palette.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.border)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Storage,
-                                    contentDescription = null,
-                                    tint = palette.accentTertiary,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "$totalProjects",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.textSecondary,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 11.sp
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Studio Settings",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
 
                         if (onSignOutClicked != null) {
@@ -705,13 +676,15 @@ private fun LandingHeader(
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
                                     Text(
                                         text = "Sign In",
                                         color = palette.accentPrimary,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 11.sp
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -719,7 +692,78 @@ private fun LandingHeader(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = palette.surfaceVariant,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onThemePickerClicked() }
+                            .testTag("landing_theme_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = "Theme: $themeName",
+                                tint = palette.accentPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = themeName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Total project counter pill
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = palette.surfaceVariant,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.border)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Storage,
+                                contentDescription = null,
+                                tint = palette.accentTertiary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "$totalProjects Saved",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Hero New Project Banner Button
                 Button(
@@ -859,16 +903,17 @@ fun VideoProjectCard(
     onDeleteRequested: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     var menuExpanded by remember { mutableStateOf(false) }
 
     Card(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, StudioBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .testTag("project_card_${project.id}"),
-        colors = CardDefaults.cardColors(containerColor = StudioCardBg),
+        colors = CardDefaults.cardColors(containerColor = palette.cardBg),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -895,7 +940,7 @@ fun VideoProjectCard(
                                 Brush.linearGradient(
                                     colors = listOf(
                                         Color(project.thumbnailColorHex),
-                                        StudioSurface
+                                        palette.surface
                                     )
                                 )
                             ),
@@ -937,7 +982,7 @@ fun VideoProjectCard(
                     Text(
                         text = project.aspectRatioRatioText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MotionCyan,
+                        color = palette.accentPrimary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1011,7 +1056,7 @@ fun VideoProjectCard(
                     Text(
                         text = project.title,
                         style = MaterialTheme.typography.titleSmall,
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1024,24 +1069,24 @@ fun VideoProjectCard(
                         Icon(
                             imageVector = Icons.Default.Schedule,
                             contentDescription = null,
-                            tint = Color.Gray,
+                            tint = palette.textMuted,
                             modifier = Modifier.size(11.dp)
                         )
                         Text(
                             text = "Edited ${ProjectMappers.formatProjectTimestamp(project.updatedAt)}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.LightGray,
+                            color = palette.textSecondary,
                             fontSize = 10.sp
                         )
                         Text(
                             text = "•",
-                            color = Color.Gray,
+                            color = palette.textMuted,
                             fontSize = 10.sp
                         )
                         Text(
                             text = project.resolutionLabel,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.Gray,
+                            color = palette.textMuted,
                             fontSize = 10.sp
                         )
                     }
@@ -1061,7 +1106,7 @@ fun VideoProjectCard(
                         Icon(
                             imageVector = Icons.Default.Download,
                             contentDescription = "Export ${project.title}",
-                            tint = MotionCyan,
+                            tint = palette.accentPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1076,7 +1121,7 @@ fun VideoProjectCard(
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
                                 contentDescription = "Project options",
-                                tint = Color.LightGray,
+                                tint = palette.textSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1085,13 +1130,13 @@ fun VideoProjectCard(
                             expanded = menuExpanded,
                             onDismissRequest = { menuExpanded = false },
                             modifier = Modifier
-                                .background(StudioSurface)
-                                .border(1.dp, StudioBorder, RoundedCornerShape(8.dp))
+                                .background(palette.surface)
+                                .border(1.dp, palette.border, RoundedCornerShape(8.dp))
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Open in Editor", color = Color.White) },
+                                text = { Text("Open in Editor", color = palette.textPrimary) },
                                 leadingIcon = {
-                                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = MotionCyan)
+                                    Icon(Icons.Default.OpenInNew, contentDescription = null, tint = palette.accentPrimary)
                                 },
                                 onClick = {
                                     menuExpanded = false
@@ -1100,9 +1145,9 @@ fun VideoProjectCard(
                             )
 
                             DropdownMenuItem(
-                                text = { Text("Export Video", color = MotionCyan, fontWeight = FontWeight.SemiBold) },
+                                text = { Text("Export Video", color = palette.accentPrimary, fontWeight = FontWeight.SemiBold) },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Download, contentDescription = null, tint = MotionCyan)
+                                    Icon(Icons.Default.Download, contentDescription = null, tint = palette.accentPrimary)
                                 },
                                 onClick = {
                                     menuExpanded = false
@@ -1112,9 +1157,9 @@ fun VideoProjectCard(
                             )
 
                             DropdownMenuItem(
-                                text = { Text("Rename", color = Color.White) },
+                                text = { Text("Rename", color = palette.textPrimary) },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Edit, contentDescription = null, tint = PlayheadAmber)
+                                    Icon(Icons.Default.Edit, contentDescription = null, tint = palette.accentTertiary)
                                 },
                                 onClick = {
                                     menuExpanded = false
@@ -1123,22 +1168,22 @@ fun VideoProjectCard(
                                 modifier = Modifier.testTag("option_rename_${project.id}")
                             )
 
-                        DropdownMenuItem(
-                            text = { Text("Duplicate", color = Color.White) },
-                            leadingIcon = {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, tint = KeyframeViolet)
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onDuplicateRequested()
-                            },
-                            modifier = Modifier.testTag("option_duplicate_${project.id}")
-                        )
+                            DropdownMenuItem(
+                                text = { Text("Duplicate", color = palette.textPrimary) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, tint = palette.accentSecondary)
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDuplicateRequested()
+                                },
+                                modifier = Modifier.testTag("option_duplicate_${project.id}")
+                            )
 
                             DropdownMenuItem(
-                                text = { Text("Delete", color = CutRose) },
+                                text = { Text("Delete", color = palette.danger) },
                                 leadingIcon = {
-                                    Icon(Icons.Default.Delete, contentDescription = null, tint = CutRose)
+                                    Icon(Icons.Default.Delete, contentDescription = null, tint = palette.danger)
                                 },
                                 onClick = {
                                     menuExpanded = false
@@ -1160,12 +1205,13 @@ private fun EmptyProjectsState(
     onClearSearch: () -> Unit,
     onCreateProject: () -> Unit
 ) {
+    val palette = studioPalette()
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, StudioBorder, RoundedCornerShape(16.dp)),
-        color = StudioSurface
+            .border(1.dp, palette.border, RoundedCornerShape(16.dp)),
+        color = palette.surface
     ) {
         Column(
             modifier = Modifier.padding(32.dp),
@@ -1175,34 +1221,35 @@ private fun EmptyProjectsState(
             Icon(
                 imageVector = if (isSearching) Icons.Default.Search else Icons.Default.Folder,
                 contentDescription = null,
-                tint = Color.Gray,
+                tint = palette.textMuted,
                 modifier = Modifier.size(48.dp)
             )
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = if (isSearching) "No matching projects" else "No projects saved yet",
                 style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
+                color = palette.textPrimary,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = if (isSearching) "Try a different search query" else "Create your first cinematic video project to get started",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color.Gray
+                color = palette.textMuted
             )
             Spacer(modifier = Modifier.height(16.dp))
             if (isSearching) {
                 OutlinedButton(
                     onClick = onClearSearch,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary),
                     shape = RoundedCornerShape(8.dp)
                 ) {
-                    Text("Clear Search", color = MotionCyan)
+                    Text("Clear Search", color = palette.accentPrimary)
                 }
             } else {
                 Button(
                     onClick = onCreateProject,
-                    colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccentPrimary),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text("Create New Project", fontWeight = FontWeight.Bold)
@@ -1217,22 +1264,24 @@ private fun NewProjectDialog(
     onDismiss: () -> Unit,
     onCreate: (String, AspectRatio, FrameRate, ExportResolution) -> Unit
 ) {
+    val palette = studioPalette()
+    val studioDefaults by StudioSettingsManager.settings.collectAsStateWithLifecycle()
     var title by remember { mutableStateOf("New Cinematic Edit") }
-    var selectedAspect by remember { mutableStateOf(AspectRatio.PORTRAIT_9_16) }
-    var selectedFps by remember { mutableStateOf(FrameRate.FPS_60) }
-    var selectedRes by remember { mutableStateOf(ExportResolution.FHD_1080P) }
+    var selectedAspect by remember(studioDefaults.defaultAspectRatio) { mutableStateOf(studioDefaults.defaultAspectRatio) }
+    var selectedFps by remember(studioDefaults.defaultFrameRate) { mutableStateOf(studioDefaults.defaultFrameRate) }
+    var selectedRes by remember(studioDefaults.defaultExportResolution) { mutableStateOf(studioDefaults.defaultExportResolution) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("new_project_dialog"),
-        containerColor = StudioDarkBg,
+        containerColor = palette.darkBg,
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Default.Videocam, contentDescription = null, tint = MotionCyan)
-                Text("Create Video Project", color = Color.White, fontWeight = FontWeight.Bold)
+                Icon(Icons.Default.Videocam, contentDescription = null, tint = palette.accentPrimary)
+                Text("Create Video Project", color = palette.textPrimary, fontWeight = FontWeight.Bold)
             }
         },
         text = {
@@ -1246,17 +1295,19 @@ private fun NewProjectDialog(
                     label = { Text("Project Title") },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MotionCyan,
-                        unfocusedBorderColor = StudioBorder,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedContainerColor = StudioSurface,
-                        unfocusedContainerColor = StudioSurface
+                        focusedBorderColor = palette.accentPrimary,
+                        unfocusedBorderColor = palette.border,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        focusedContainerColor = palette.surface,
+                        unfocusedContainerColor = palette.surface,
+                        focusedLabelColor = palette.accentPrimary,
+                        unfocusedLabelColor = palette.textMuted
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("Aspect Ratio", style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
+                Text("Aspect Ratio", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1272,14 +1323,14 @@ private fun NewProjectDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(6.dp))
-                                .border(1.dp, if (isSel) MotionCyan else StudioBorder, RoundedCornerShape(6.dp))
+                                .border(1.dp, if (isSel) palette.accentPrimary else palette.border, RoundedCornerShape(6.dp))
                                 .clickable { selectedAspect = ratio },
-                            color = if (isSel) MotionCyan.copy(alpha = 0.2f) else StudioSurface
+                            color = if (isSel) palette.accentContainer else palette.surface
                         ) {
                             Text(
                                 text = ratio.ratioText,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isSel) MotionCyan else Color.White,
+                                color = if (isSel) palette.onAccentContainer else palette.textPrimary,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(vertical = 8.dp),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -1288,7 +1339,7 @@ private fun NewProjectDialog(
                     }
                 }
 
-                Text("Framerate", style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
+                Text("Framerate", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1299,14 +1350,45 @@ private fun NewProjectDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(6.dp))
-                                .border(1.dp, if (isSel) MotionCyan else StudioBorder, RoundedCornerShape(6.dp))
+                                .border(1.dp, if (isSel) palette.accentPrimary else palette.border, RoundedCornerShape(6.dp))
                                 .clickable { selectedFps = fps },
-                            color = if (isSel) MotionCyan.copy(alpha = 0.2f) else StudioSurface
+                            color = if (isSel) palette.accentContainer else palette.surface
                         ) {
                             Text(
                                 text = "${fps.fps} fps",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isSel) MotionCyan else Color.White,
+                                color = if (isSel) palette.onAccentContainer else palette.textPrimary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                Text("Resolution", style = MaterialTheme.typography.labelSmall, color = palette.textSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ExportResolution.entries.forEach { res ->
+                        val isSel = selectedRes == res
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(1.dp, if (isSel) palette.accentPrimary else palette.border, RoundedCornerShape(6.dp))
+                                .clickable { selectedRes = res },
+                            color = if (isSel) palette.accentContainer else palette.surface
+                        ) {
+                            Text(
+                                text = when (res) {
+                                    ExportResolution.HD_720P -> "720p"
+                                    ExportResolution.FHD_1080P -> "1080p"
+                                    ExportResolution.UHD_4K -> "4K"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isSel) palette.onAccentContainer else palette.textPrimary,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(vertical = 8.dp),
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -1322,7 +1404,7 @@ private fun NewProjectDialog(
                     val finalTitle = title.trim().ifEmpty { "Untitled Project" }
                     onCreate(finalTitle, selectedAspect, selectedFps, selectedRes)
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccentPrimary),
                 modifier = Modifier.testTag("confirm_create_project_button")
             ) {
                 Text("Create Project", fontWeight = FontWeight.Bold)
@@ -1330,7 +1412,7 @@ private fun NewProjectDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color.Gray)
+                Text("Cancel", color = palette.textMuted)
             }
         }
     )

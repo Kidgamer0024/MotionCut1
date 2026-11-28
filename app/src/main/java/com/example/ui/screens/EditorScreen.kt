@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,6 +75,7 @@ import com.example.ui.EditorViewModel
 import com.example.ui.components.Add3DModelDialog
 import com.example.ui.components.AddLayerDialog
 import com.example.ui.components.AddLayerTab
+import com.example.ui.components.AiStudioModal
 import com.example.ui.components.BeatMarkersDialog
 import com.example.ui.components.CameraTrackerPanel
 import com.example.ui.components.ClipAnimationsDialog
@@ -88,6 +90,7 @@ import com.example.ui.components.KeyframeGraphEditor
 import com.example.ui.components.LayoutConfigDialog
 import com.example.ui.components.Model3DEditorPanel
 import com.example.ui.components.ScopesVisualizer
+import com.example.ui.components.SettingsDialog
 import com.example.ui.components.SplitIntoPartsDialog
 import com.example.ui.components.TextEditorPanel
 import com.example.ui.components.ThemePickerDialog
@@ -96,16 +99,6 @@ import com.example.ui.components.TransitionsPanelDialog
 import com.example.ui.components.UpscaleResolutionDialog
 import com.example.ui.components.VideoMonitorCanvas
 import com.example.ui.components.VoiceOverRecordSheet
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioDivider
-import com.example.ui.theme.StudioSurface
-import com.example.ui.theme.StudioSurfaceVariant
 import com.example.ui.theme.ThemeManager
 import com.example.ui.theme.studioPalette
 
@@ -141,6 +134,9 @@ fun EditorScreen(
 
     val isAiProcessing by viewModel.isAiProcessing.collectAsState()
     val aiStatusMessage by viewModel.aiStatusMessage.collectAsState()
+    val aiSuccessFeedback by viewModel.aiSuccessFeedback.collectAsState()
+    val showAiStudioModal by viewModel.showAiStudioModal.collectAsState()
+    val aiStudioInitialTab by viewModel.aiStudioInitialTab.collectAsState()
 
     val showEffectLibrarySheet by viewModel.showEffectLibrarySheet.collectAsState()
     val initialEffectCategory by viewModel.initialEffectCategory.collectAsState()
@@ -154,9 +150,11 @@ fun EditorScreen(
 
     var showAdd3DModelDialog by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
 
     val showVoiceOverSheet by viewModel.showVoiceOverSheet.collectAsState()
     val currentTheme by ThemeManager.currentTheme.collectAsStateWithLifecycle()
+    val activeThemeName by ThemeManager.activeThemeName.collectAsStateWithLifecycle()
     val palette = studioPalette()
 
     val canUndo by viewModel.canUndo.collectAsState()
@@ -226,12 +224,11 @@ fun EditorScreen(
                         EditorDockOption.SPLIT_PARTS -> viewModel.setShowSplitPartsDialog(true)
                         EditorDockOption.UPSCALE -> viewModel.setShowUpscaleDialog(true)
                         EditorDockOption.COLORIZE -> viewModel.setToolTab(EditorToolTab.COLOR_GRADING)
-                        EditorDockOption.DEPTH_CLOUD -> viewModel.applyCloudDepthPass()
+                        EditorDockOption.DEPTH_CLOUD -> viewModel.applyCloudDepthPass(context)
                         EditorDockOption.EDIT -> viewModel.setToolTab(EditorToolTab.TIMELINE)
                         EditorDockOption.EFFECTS -> viewModel.openEffectLibraryCategory("All")
-                        EditorDockOption.CAPTIONS -> viewModel.autoCaptionFromAudioTracks()
+                        EditorDockOption.CAPTIONS -> viewModel.autoCaptionFromAudioTracks(context = context)
                         EditorDockOption.FILTERS -> viewModel.openEffectLibraryCategory("Filters")
-                        EditorDockOption.ADJUST -> viewModel.setToolTab(EditorToolTab.COLOR_GRADING)
 
                         // Clip-selected dock actions
                         EditorDockOption.CLIP_SPLIT -> viewModel.splitActiveClipAtPlayhead()
@@ -305,7 +302,9 @@ fun EditorScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = palette.textPrimary,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                 }
@@ -405,8 +404,29 @@ fun EditorScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Palette,
-                                        contentDescription = "App Theme: ${currentTheme.displayName}",
+                                        contentDescription = "App Theme: $activeThemeName",
                                         tint = palette.accentPrimary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = palette.surfaceVariant,
+                                shape = RoundedCornerShape(6.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+                                modifier = Modifier
+                                    .clickable { showSettingsDialog = true }
+                                    .testTag("editor_settings_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = "Studio Settings",
+                                        tint = palette.textPrimary,
                                         modifier = Modifier.size(15.dp)
                                     )
                                 }
@@ -426,7 +446,7 @@ fun EditorScreen(
                             ) {
                                 Icon(Icons.Default.Download, contentDescription = "Export Video", modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Export", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                                Text("Export", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -617,7 +637,7 @@ fun EditorScreen(
                                 Text(
                                     text = "Select a clip on the timeline to edit keyframe curves",
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.Gray
+                                    color = palette.textMuted
                                 )
                             }
                         }
@@ -658,6 +678,7 @@ fun EditorScreen(
                         ColorGradingMainPanel(
                             settings = activeGrading,
                             onUpdateSettings = { viewModel.updateColorGrading(it) },
+                            onOpenAiColorist = { viewModel.openAiStudioAtTab(1) },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -688,8 +709,8 @@ fun EditorScreen(
                 if (undoToastMessage != null) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = StudioCardBg.copy(alpha = 0.95f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MotionCyan.copy(alpha = 0.6f)),
+                        color = palette.cardBg.copy(alpha = 0.95f),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.6f)),
                         shadowElevation = 8.dp
                     ) {
                         Row(
@@ -702,13 +723,13 @@ fun EditorScreen(
                             Icon(
                                 imageVector = if (undoToastMessage!!.startsWith("Undone")) Icons.AutoMirrored.Filled.Undo else Icons.AutoMirrored.Filled.Redo,
                                 contentDescription = null,
-                                tint = MotionCyan,
+                                tint = palette.accentPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
                                 text = undoToastMessage!!,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp
                             )
@@ -728,8 +749,8 @@ fun EditorScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = StudioCardBg.copy(alpha = 0.96f),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, KeyframeViolet),
+                    color = palette.cardBg.copy(alpha = 0.96f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentSecondary),
                     shadowElevation = 8.dp
                 ) {
                     Row(
@@ -740,12 +761,12 @@ fun EditorScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(14.dp),
                             strokeWidth = 2.dp,
-                            color = MotionCyan
+                            color = palette.accentPrimary
                         )
                         Text(
                             text = aiStatusMessage ?: "Processing effect...",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -798,7 +819,7 @@ fun EditorScreen(
                 },
                 onAutoCaptionAudio = {
                     viewModel.setShowAddLayer(false)
-                    viewModel.autoCaptionFromAudioTracks()
+                    viewModel.autoCaptionFromAudioTracks(context = context)
                 }
             )
         }
@@ -834,6 +855,14 @@ fun EditorScreen(
                 currentTheme = currentTheme,
                 onSelectTheme = { showThemePicker = false },
                 onDismiss = { showThemePicker = false }
+            )
+        }
+
+        if (showSettingsDialog) {
+            SettingsDialog(
+                viewModel = viewModel,
+                onOpenThemePicker = { showThemePicker = true },
+                onDismiss = { showSettingsDialog = false }
             )
         }
 
@@ -874,8 +903,29 @@ fun EditorScreen(
                 currentResolution = project.resolution,
                 isProcessing = isAiProcessing,
                 statusMessage = aiStatusMessage,
-                onApplyUpscale = { targetRes -> viewModel.applyAiUpscale(targetRes) },
+                onApplyUpscale = { targetRes -> viewModel.applyAiUpscale(targetRes, context) },
                 onDismiss = { viewModel.setShowUpscaleDialog(false) }
+            )
+        }
+
+        if (showAiStudioModal) {
+            AiStudioModal(
+                selectedClip = selectedClip ?: resolvedTargetClip,
+                isProcessing = isAiProcessing,
+                statusMessage = aiStatusMessage,
+                successFeedback = aiSuccessFeedback,
+                onApplyCutout = { clipId, subject, mode, feather, expansion ->
+                    viewModel.applyAiCutout(clipId, subject, mode, feather, expansion, context)
+                },
+                onApplyColorGrade = { clipId, moodPrompt ->
+                    viewModel.applyAiColorGrade(clipId, moodPrompt, context)
+                },
+                onApplyCaptions = { sceneDesc, styleTheme ->
+                    viewModel.applyAiCaptions(sceneDesc, styleTheme, context)
+                },
+                onClearFeedback = { viewModel.clearAiFeedback() },
+                onDismiss = { viewModel.setShowAiStudioModal(false) },
+                initialTab = aiStudioInitialTab
             )
         }
 
@@ -934,8 +984,11 @@ fun EditorScreen(
             if (beatsTarget != null) {
                 BeatMarkersDialog(
                     clip = beatsTarget,
-                    onAddBeatAtPlayhead = { viewModel.addBeatAtPlayheadForSelectedClip() },
-                    onAutoBeatBpm = { bpm -> viewModel.autoGenerateBeatsForSelectedClip(bpm) },
+                    currentTimeMs = currentTimeMs,
+                    onAddBeatAtPlayhead = { withPulse -> viewModel.addBeatAtPlayheadForSelectedClip(withPulse) },
+                    onAutoBeatBpm = { bpm, withPulse -> viewModel.autoGenerateBeatsForSelectedClip(bpm, withPulse) },
+                    onRemoveBeatMarker = { relMs -> viewModel.removeBeatMarkerForSelectedClip(relMs) },
+                    onSeekToMarker = { absMs -> viewModel.seek(absMs) },
                     onClearBeats = { viewModel.clearBeatsForSelectedClip() },
                     onDismiss = { viewModel.setShowBeatsDialog(false) }
                 )
@@ -954,19 +1007,20 @@ private fun ProjectListDialog(
     onCreateProject: (String, AspectRatio) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = com.example.ui.theme.studioPalette()
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, StudioBorder, RoundedCornerShape(16.dp)),
-            color = StudioDarkBg
+                .border(1.dp, palette.border, RoundedCornerShape(16.dp)),
+            color = palette.darkBg
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
                     text = "MotionCut Projects",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = palette.textPrimary,
                     fontWeight = FontWeight.Bold
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -975,7 +1029,7 @@ private fun ProjectListDialog(
                     Text(
                         text = "No saved projects yet. Create one below to start editing.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray,
+                        color = palette.textMuted,
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
                 } else {
@@ -992,9 +1046,9 @@ private fun ProjectListDialog(
                                     .fillMaxWidth()
                                     .padding(vertical = 4.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, if (isSel) MotionCyan else StudioBorder, RoundedCornerShape(8.dp))
+                                    .border(1.dp, if (isSel) palette.accentPrimary else palette.border, RoundedCornerShape(8.dp))
                                     .clickable { onSelectProject(proj.id) },
-                                color = if (isSel) MotionCyan.copy(alpha = 0.2f) else StudioSurfaceVariant
+                                color = if (isSel) palette.accentPrimary.copy(alpha = 0.2f) else palette.surfaceVariant
                             ) {
                                 Row(
                                     modifier = Modifier.padding(10.dp),
@@ -1005,13 +1059,13 @@ private fun ProjectListDialog(
                                         Text(
                                             text = proj.title,
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = if (isSel) MotionCyan else Color.White,
+                                            color = if (isSel) palette.accentPrimary else palette.textPrimary,
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
                                             text = "${proj.aspectRatio.ratioText} • ${proj.durationMs / 1000}s • ${proj.tracks.size} Tracks",
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = Color.Gray,
+                                            color = palette.textMuted,
                                             fontSize = 10.sp
                                         )
                                     }
@@ -1025,10 +1079,16 @@ private fun ProjectListDialog(
 
                 Button(
                     onClick = {
-                        onCreateProject("New Cinematic Edit", AspectRatio.PORTRAIT_9_16)
+                        onCreateProject(
+                            "New Cinematic Edit",
+                            com.example.data.StudioSettingsManager.settings.value.defaultAspectRatio
+                        )
                     },
                     modifier = Modifier.fillMaxWidth().height(42.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accentPrimary,
+                        contentColor = palette.onAccentPrimary
+                    ),
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text("+ Create New Project", fontWeight = FontWeight.Bold)

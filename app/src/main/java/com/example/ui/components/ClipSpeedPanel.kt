@@ -50,15 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.local.ProjectMappers
 import com.example.model.ClipItem
 import com.example.model.ClipType
-import com.example.ui.theme.CutRose
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurfaceVariant
-import com.example.ui.theme.SuccessEmerald
+import com.example.ui.theme.studioPalette
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
@@ -127,11 +119,12 @@ fun ClipSpeedPanel(
     onApplySpeedRamp: (List<SpeedRampPoint>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val palette = studioPalette()
     if (selectedClip == null) {
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .background(StudioDarkBg)
+                .background(palette.darkBg)
                 .padding(16.dp)
                 .testTag("clip_speed_empty_state"),
             contentAlignment = Alignment.Center
@@ -143,12 +136,12 @@ fun ClipSpeedPanel(
                 Icon(
                     imageVector = Icons.Default.Speed,
                     contentDescription = "Clip Speed",
-                    tint = MotionCyan,
+                    tint = palette.accentPrimary,
                     modifier = Modifier.size(34.dp)
                 )
                 Text(
                     text = "Select any clip (video, audio, text, 3D) to customize playback speed",
-                    color = Color.LightGray,
+                    color = palette.textSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -183,16 +176,16 @@ fun ClipSpeedPanel(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .background(StudioDarkBg)
+            .background(palette.darkBg)
             .padding(10.dp)
             .testTag("clip_speed_panel"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Header & Live Duration Readout
         Surface(
-            color = StudioCardBg,
+            color = palette.cardBg,
             shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, StudioBorder),
+            border = BorderStroke(1.dp, palette.border),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -210,12 +203,12 @@ fun ClipSpeedPanel(
                         Icon(
                             imageVector = if (hasAudioStream) Icons.Default.Audiotrack else Icons.Default.Speed,
                             contentDescription = null,
-                            tint = if (hasAudioStream) SuccessEmerald else MotionCyan,
+                            tint = if (hasAudioStream) palette.success else palette.accentPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = selectedClip.title,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.sp,
                             maxLines = 1,
@@ -228,7 +221,7 @@ fun ClipSpeedPanel(
                         } else {
                             "${selectedClip.type.label} • Layer Timing & Motion Speed"
                         },
-                        color = if (hasAudioStream) SuccessEmerald else MotionCyan,
+                        color = if (hasAudioStream) palette.success else palette.accentPrimary,
                         fontSize = 10.sp
                     )
                 }
@@ -236,13 +229,13 @@ fun ClipSpeedPanel(
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
                         text = String.format(Locale.US, "%.2fx", safeNewSpeed),
-                        color = PlayheadAmber,
+                        color = palette.accentTertiary,
                         fontWeight = FontWeight.ExtraBold,
                         fontSize = 16.sp
                     )
                     Text(
                         text = "${ProjectMappers.formatDuration(selectedClip.durationMs)} -> ${ProjectMappers.formatDuration(projectedDurationMs)}",
-                        color = Color.LightGray,
+                        color = palette.textSecondary,
                         fontSize = 10.sp
                     )
                 }
@@ -250,7 +243,7 @@ fun ClipSpeedPanel(
         }
 
         // Preset Multiplier Chips
-        Text("Speed Presets", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text("Speed Presets", color = palette.textSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -258,9 +251,9 @@ fun ClipSpeedPanel(
             SPEED_PRESETS.forEach { preset ->
                 val isSelected = abs(draftSpeed - preset.speed) < 0.02f
                 Surface(
-                    color = if (isSelected) MotionCyan.copy(alpha = 0.22f) else StudioSurfaceVariant,
+                    color = if (isSelected) palette.accentContainer else palette.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, if (isSelected) MotionCyan else StudioBorder),
+                    border = BorderStroke(1.dp, if (isSelected) palette.accentPrimary else palette.border),
                     modifier = Modifier
                         .height(36.dp)
                         .clip(RoundedCornerShape(8.dp))
@@ -276,7 +269,7 @@ fun ClipSpeedPanel(
                     ) {
                         Text(
                             text = preset.label,
-                            color = if (isSelected) MotionCyan else Color.White,
+                            color = if (isSelected) palette.onAccentContainer else palette.textPrimary,
                             fontSize = 11.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                         )
@@ -291,15 +284,15 @@ fun ClipSpeedPanel(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("Speed", color = Color.LightGray, fontSize = 11.sp, modifier = Modifier.width(46.dp))
+            Text("Speed", color = palette.textSecondary, fontSize = 11.sp, modifier = Modifier.width(46.dp))
             Slider(
                 value = draftSpeed,
                 onValueChange = { draftSpeed = ((it * 20f).toInt() / 20f).coerceIn(0.25f, 4.0f) },
                 valueRange = 0.25f..4.0f,
                 colors = SliderDefaults.colors(
-                    thumbColor = MotionCyan,
-                    activeTrackColor = MotionCyan,
-                    inactiveTrackColor = StudioBorder
+                    thumbColor = palette.accentPrimary,
+                    activeTrackColor = palette.accentPrimary,
+                    inactiveTrackColor = palette.border
                 ),
                 modifier = Modifier
                     .weight(1f)
@@ -307,7 +300,7 @@ fun ClipSpeedPanel(
             )
             Text(
                 text = String.format(Locale.US, "%.2fx", draftSpeed),
-                color = MotionCyan,
+                color = palette.accentPrimary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.width(42.dp)
@@ -324,7 +317,7 @@ fun ClipSpeedPanel(
                     "Saved with clip audio metadata"
                 },
                 checked = preservePitch,
-                accentColor = SuccessEmerald,
+                accentColor = palette.accentPrimary,
                 testTag = "preserve_pitch_switch",
                 onCheckedChange = {
                     preservePitch = it
@@ -335,7 +328,7 @@ fun ClipSpeedPanel(
                 title = "Reverse Playback",
                 subtitle = "Plays frames, animations, and audio backward",
                 checked = isReversed,
-                accentColor = CutRose,
+                accentColor = palette.danger,
                 testTag = "reverse_clip_switch",
                 onCheckedChange = {
                     isReversed = it
@@ -346,7 +339,7 @@ fun ClipSpeedPanel(
                 title = "Auto-Adjust Clip Duration",
                 subtitle = "Scales timeline clip length inversely with speed",
                 checked = adjustDuration,
-                accentColor = KeyframeViolet,
+                accentColor = palette.accentPrimary,
                 testTag = "adjust_duration_switch",
                 onCheckedChange = { adjustDuration = it }
             )
@@ -356,8 +349,8 @@ fun ClipSpeedPanel(
         Button(
             onClick = { onApplySpeed(draftSpeed, preservePitch, isReversed, adjustDuration) },
             colors = ButtonDefaults.buttonColors(
-                containerColor = MotionCyan,
-                contentColor = Color.Black
+                containerColor = palette.accentPrimary,
+                contentColor = palette.onAccentPrimary
             ),
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
@@ -387,9 +380,9 @@ fun ClipSpeedPanel(
         val endSpeed = rampPoints.lastOrNull()?.speed ?: 1f
 
         Surface(
-            color = StudioCardBg,
+            color = palette.cardBg,
             shape = RoundedCornerShape(10.dp),
-            border = BorderStroke(1.dp, StudioBorder),
+            border = BorderStroke(1.dp, palette.border),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("speed_ramp_section")
@@ -405,13 +398,13 @@ fun ClipSpeedPanel(
                 ) {
                     Text(
                         text = "Speed Ramping Curve",
-                        color = PlayheadAmber,
+                        color = palette.accentTertiary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
                     )
                     Text(
                         text = if (selectedClip.speedRampPoints.size >= 2) "Ramp Active" else "Linear 1.0x",
-                        color = if (selectedClip.speedRampPoints.size >= 2) MotionCyan else Color.Gray,
+                        color = if (selectedClip.speedRampPoints.size >= 2) palette.accentPrimary else palette.textMuted,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -423,7 +416,7 @@ fun ClipSpeedPanel(
                         .fillMaxWidth()
                         .height(84.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF070A0F))
+                        .background(palette.panelBg)
                         .padding(10.dp)
                         .testTag("speed_ramp_canvas")
                 ) {
@@ -431,7 +424,7 @@ fun ClipSpeedPanel(
                     val h = size.height
                     val baselineY = h - ((1f - 0.2f) / 3.8f) * h
                     drawLine(
-                        color = Color(0x44FFFFFF),
+                        color = palette.textMuted.copy(alpha = 0.35f),
                         start = Offset(0f, baselineY),
                         end = Offset(w, baselineY),
                         strokeWidth = 1.5f,
@@ -446,12 +439,12 @@ fun ClipSpeedPanel(
                         val sy = h - ((spd - 0.2f) / 3.8f) * h
                         if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
                     }
-                    drawPath(path, color = PlayheadAmber, style = Stroke(width = 3.dp.toPx()))
+                    drawPath(path, color = palette.accentTertiary, style = Stroke(width = 3.dp.toPx()))
                     rampPoints.forEach { pt ->
                         val sx = pt.positionFraction.coerceIn(0f, 1f) * w
                         val sy = h - ((pt.speed.coerceIn(0.2f, 4.0f) - 0.2f) / 3.8f) * h
-                        drawCircle(Color.White, 5.dp.toPx(), Offset(sx, sy))
-                        drawCircle(MotionCyan, 5.dp.toPx(), Offset(sx, sy), style = Stroke(2.dp.toPx()))
+                        drawCircle(palette.surface, 5.dp.toPx(), Offset(sx, sy))
+                        drawCircle(palette.accentPrimary, 5.dp.toPx(), Offset(sx, sy), style = Stroke(2.dp.toPx()))
                     }
                 }
 
@@ -462,9 +455,9 @@ fun ClipSpeedPanel(
                 ) {
                     SPEED_RAMP_PRESETS.forEach { preset ->
                         Surface(
-                            color = StudioSurfaceVariant,
+                            color = palette.surfaceVariant,
                             shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, PlayheadAmber.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, palette.border),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable {
@@ -477,7 +470,7 @@ fun ClipSpeedPanel(
                         ) {
                             Text(
                                 text = preset.label,
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
@@ -522,21 +515,21 @@ fun ClipSpeedPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(label, color = Color.LightGray, fontSize = 10.sp, modifier = Modifier.width(34.dp))
+                        Text(label, color = palette.textSecondary, fontSize = 10.sp, modifier = Modifier.width(34.dp))
                         Slider(
                             value = valSpeed.coerceIn(0.25f, 4.0f),
                             onValueChange = onSlide,
                             valueRange = 0.25f..4.0f,
                             colors = SliderDefaults.colors(
-                                thumbColor = PlayheadAmber,
-                                activeTrackColor = PlayheadAmber,
-                                inactiveTrackColor = StudioBorder
+                                thumbColor = palette.accentPrimary,
+                                activeTrackColor = palette.accentPrimary,
+                                inactiveTrackColor = palette.border
                             ),
                             modifier = Modifier.weight(1f).testTag(tag)
                         )
                         Text(
                             text = String.format(Locale.US, "%.2fx", valSpeed),
-                            color = PlayheadAmber,
+                            color = palette.accentPrimary,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.width(36.dp)
@@ -557,10 +550,11 @@ private fun SpeedToggleRow(
     testTag: String,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val palette = studioPalette()
     Surface(
-        color = StudioSurfaceVariant,
+        color = palette.surfaceVariant,
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, StudioBorder),
+        border = BorderStroke(1.dp, palette.border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -571,13 +565,18 @@ private fun SpeedToggleRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text(title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(subtitle, color = Color.Gray, fontSize = 10.sp)
+                Text(title, color = palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, color = palette.textMuted, fontSize = 10.sp)
             }
             Switch(
                 checked = checked,
                 onCheckedChange = onCheckedChange,
-                colors = SwitchDefaults.colors(checkedThumbColor = accentColor),
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = palette.onAccentPrimary,
+                    checkedTrackColor = accentColor,
+                    uncheckedThumbColor = palette.textMuted,
+                    uncheckedTrackColor = palette.surface
+                ),
                 modifier = Modifier.testTag(testTag)
             )
         }

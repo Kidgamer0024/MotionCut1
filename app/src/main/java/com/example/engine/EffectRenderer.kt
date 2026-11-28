@@ -35,7 +35,14 @@ object EffectRenderer {
         val intensity = effect.intensity.coerceIn(0f, 1f)
         val timePhase = (currentTimeMs / 1000f) * effect.speed + effect.paramB * 6.28f
         val detail = effect.paramA.coerceIn(0.05f, 1f)
+        val softness = effect.paramC.coerceIn(0f, 1f)
         val fxColor = Color(effect.colorHex)
+        val secondaryFxColor = if (effect.supportsSecondaryColor && effect.secondaryColorHex != 0L) {
+            Color(effect.secondaryColorHex)
+        } else {
+            fxColor
+        }
+        val altMode = effect.variantEnabled
 
         when (effect.effectiveKernel) {
             EffectKernel.SCANLINES -> {
@@ -905,6 +912,382 @@ object EffectRenderer {
                                 size = Size(cellSize, cellSize)
                             )
                         }
+                    }
+                }
+            }
+
+            EffectKernel.HOLOGRAM_SCAN -> {
+                val bandCount = (6 + (detail * 10).toInt()).coerceIn(5, 16)
+                val barThick = (1.5f + softness * 5f).dp.toPx()
+                val drift = ((timePhase * 0.55f) % 1f)
+                if (!altMode) {
+                    for (i in 0 until bandCount) {
+                        val frac = ((i / bandCount.toFloat()) + drift) % 1f
+                        val yPos = -canvasH / 2f + frac * canvasH
+                        val flicker = 0.45f + 0.55f * kotlin.math.abs(sin(timePhase * 4.2f + i * 1.3f))
+                        val lineCol = if (i % 2 == 0) fxColor else secondaryFxColor
+                        drawLine(
+                            color = lineCol.copy(alpha = (0.36f * flicker * intensity).coerceIn(0f, 0.9f)),
+                            start = Offset(-canvasW / 2f, yPos),
+                            end = Offset(canvasW / 2f, yPos),
+                            strokeWidth = barThick
+                        )
+                    }
+                } else {
+                    for (i in 0 until bandCount) {
+                        val frac = ((i / bandCount.toFloat()) + drift) % 1f
+                        val xPos = -canvasW / 2f + frac * canvasW
+                        val flicker = 0.45f + 0.55f * kotlin.math.abs(cos(timePhase * 4.0f + i * 1.1f))
+                        val lineCol = if (i % 2 == 0) fxColor else secondaryFxColor
+                        drawLine(
+                            color = lineCol.copy(alpha = (0.34f * flicker * intensity).coerceIn(0f, 0.9f)),
+                            start = Offset(xPos, -canvasH / 2f),
+                            end = Offset(xPos, canvasH / 2f),
+                            strokeWidth = barThick
+                        )
+                    }
+                }
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            fxColor.copy(alpha = 0.16f * intensity),
+                            Color.Transparent,
+                            secondaryFxColor.copy(alpha = 0.16f * intensity)
+                        )
+                    ),
+                    topLeft = Offset(-canvasW / 2f, -canvasH / 2f),
+                    size = Size(canvasW, canvasH)
+                )
+            }
+
+            EffectKernel.WATER_RIPPLE -> {
+                val ripples = (4 + (detail * 6).toInt()).coerceIn(3, 10)
+                val maxR = minOf(canvasW, canvasH) * 0.56f
+                val phaseLoop = (timePhase * 0.45f) % 1f
+                val strokeW = (1.5f + softness * 4.5f).dp.toPx()
+                val centers = if (altMode) {
+                    listOf(
+                        Offset(-canvasW * 0.14f, -canvasH * 0.08f),
+                        Offset(canvasW * 0.14f, canvasH * 0.08f)
+                    )
+                } else {
+                    listOf(Offset.Zero)
+                }
+                centers.forEachIndexed { cIdx, centerPt ->
+                    val ringTint = if (cIdx == 0) fxColor else secondaryFxColor
+                    for (i in 0 until ripples) {
+                        val frac = ((i / ripples.toFloat()) + phaseLoop) % 1f
+                        val r = (frac * maxR).coerceAtLeast(4f)
+                        val fade = (1f - frac) * 0.55f * intensity
+                        drawCircle(
+                            color = ringTint.copy(alpha = fade.coerceIn(0f, 0.85f)),
+                            radius = r,
+                            center = centerPt,
+                            style = Stroke(width = strokeW * (1.1f - frac * 0.5f).coerceAtLeast(0.4f))
+                        )
+                    }
+                }
+            }
+
+            EffectKernel.HEX_PIXELATE -> {
+                val cellR = (14f + (1f - detail) * 28f).dp.toPx().coerceAtLeast(10f)
+                val dxStep = cellR * 1.65f
+                val dyStep = cellR * 1.45f
+                val cols = ((canvasW / dxStep).toInt() + 2).coerceAtMost(18)
+                val rows = ((canvasH / dyStep).toInt() + 2).coerceAtMost(18)
+                val startX = -canvasW / 2f
+                val startY = -canvasH / 2f
+                for (r in 0 until rows) {
+                    val xOffset = if (r % 2 == 1) dxStep * 0.5f else 0f
+                    for (c in 0 until cols) {
+                        val cx = startX + c * dxStep + xOffset
+                        val cy = startY + r * dyStep
+                        val wave = 0.5f + 0.5f * sin(timePhase + r * 0.7f + c * 0.5f)
+                        val cellColor = if ((r + c) % 2 == 0) fxColor else secondaryFxColor
+                        val hexPath = Path().apply {
+                            for (k in 0 until 6) {
+                                val a = (PI / 3.0 * k + PI / 6.0).toFloat()
+                                val px = cx + cos(a) * cellR * (0.72f + (1f - softness) * 0.18f)
+                                val py = cy + sin(a) * cellR * (0.72f + (1f - softness) * 0.18f)
+                                if (k == 0) moveTo(px, py) else lineTo(px, py)
+                            }
+                            close()
+                        }
+                        if (altMode) {
+                            drawPath(
+                                path = hexPath,
+                                color = cellColor.copy(alpha = (0.14f + 0.18f * wave) * intensity)
+                            )
+                        } else {
+                            drawPath(
+                                path = hexPath,
+                                color = cellColor.copy(alpha = (0.24f + 0.22f * wave) * intensity),
+                                style = Stroke(width = (1f + softness * 1.5f).dp.toPx())
+                            )
+                        }
+                    }
+                }
+            }
+
+            EffectKernel.HALATION_RING -> {
+                val baseR = minOf(canvasW, canvasH) * (0.28f + detail * 0.20f)
+                val feather = (14f + softness * 34f).dp.toPx()
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            fxColor.copy(alpha = 0.42f * intensity),
+                            secondaryFxColor.copy(alpha = 0.22f * intensity),
+                            Color.Transparent
+                        ),
+                        center = Offset.Zero,
+                        radius = baseR + feather
+                    ),
+                    radius = baseR + feather,
+                    center = Offset.Zero
+                )
+                drawCircle(
+                    color = fxColor.copy(alpha = 0.48f * intensity),
+                    radius = baseR,
+                    center = Offset.Zero,
+                    style = Stroke(width = (2f + softness * 4f).dp.toPx())
+                )
+                if (altMode) {
+                    drawCircle(
+                        color = secondaryFxColor.copy(alpha = 0.30f * intensity),
+                        radius = baseR * 0.68f,
+                        center = Offset.Zero,
+                        style = Stroke(width = 1.5.dp.toPx())
+                    )
+                }
+            }
+
+            EffectKernel.SPARKLE_GLITTER -> {
+                val count = (12 + (detail * 20).toInt()).coerceIn(10, 32)
+                val flareSize = (6f + softness * 14f).dp.toPx()
+                for (i in 0 until count) {
+                    val normX = sin(i * 12.9898f) * 0.44f
+                    val normY = cos(i * 78.233f) * 0.44f
+                    val sx = normX * canvasW
+                    val sy = normY * canvasH
+                    val twinkle = kotlin.math.abs(sin(timePhase * 2.4f + i * 0.9f))
+                    val sLen = flareSize * (0.4f + 0.8f * twinkle)
+                    val tint = if (i % 3 == 0) secondaryFxColor else fxColor
+                    val alpha = (0.85f * twinkle * intensity).coerceIn(0f, 1f)
+                    if (altMode) {
+                        val diamond = Path().apply {
+                            moveTo(sx, sy - sLen)
+                            lineTo(sx + sLen * 0.35f, sy)
+                            lineTo(sx, sy + sLen)
+                            lineTo(sx - sLen * 0.35f, sy)
+                            close()
+                        }
+                        drawPath(path = diamond, color = tint.copy(alpha = alpha))
+                    } else {
+                        drawLine(
+                            color = tint.copy(alpha = alpha),
+                            start = Offset(sx - sLen, sy),
+                            end = Offset(sx + sLen, sy),
+                            strokeWidth = 1.5.dp.toPx()
+                        )
+                        drawLine(
+                            color = tint.copy(alpha = alpha),
+                            start = Offset(sx, sy - sLen),
+                            end = Offset(sx, sy + sLen),
+                            strokeWidth = 1.5.dp.toPx()
+                        )
+                    }
+                    drawCircle(
+                        color = Color.White.copy(alpha = alpha * 0.7f),
+                        radius = (1.8f + softness * 2.2f).dp.toPx(),
+                        center = Offset(sx, sy)
+                    )
+                }
+            }
+
+            EffectKernel.VHS_CHROMA_SHIFT -> {
+                val bands = (4 + (detail * 7).toInt()).coerceIn(3, 12)
+                val bandH = (canvasH * (0.025f + softness * 0.045f)).coerceAtLeast(4f)
+                for (i in 0 until bands) {
+                    val yFrac = ((i * 0.19f + timePhase * 0.22f) % 1f) - 0.5f
+                    val yPos = yFrac * canvasH
+                    val shift = sin(timePhase * 5f + i * 2.1f) * 14.dp.toPx() * intensity
+                    drawRect(
+                        color = fxColor.copy(alpha = 0.28f * intensity),
+                        topLeft = Offset(-canvasW / 2f + shift, yPos),
+                        size = Size(canvasW, bandH)
+                    )
+                    drawRect(
+                        color = secondaryFxColor.copy(alpha = 0.22f * intensity),
+                        topLeft = Offset(-canvasW / 2f - shift, yPos + bandH * 0.4f),
+                        size = Size(canvasW, bandH * 0.65f)
+                    )
+                }
+                if (altMode) {
+                    val jitterY = (sin(timePhase * 9f) * 0.42f) * canvasH
+                    drawRect(
+                        color = Color.White.copy(alpha = 0.26f * intensity),
+                        topLeft = Offset(-canvasW / 2f, jitterY),
+                        size = Size(canvasW, 3.dp.toPx())
+                    )
+                }
+            }
+
+            EffectKernel.TARGET_RETICLE -> {
+                val rOuter = minOf(canvasW, canvasH) * (0.24f + detail * 0.18f)
+                val rotDeg = if (altMode) timePhase * 28f else 0f
+                val strokeW = (1.5f + softness * 1.8f).dp.toPx()
+                rotate(degrees = rotDeg) {
+                    for (q in 0 until 4) {
+                        drawArc(
+                            color = fxColor.copy(alpha = 0.65f * intensity),
+                            startAngle = q * 90f + 12f,
+                            sweepAngle = 52f + softness * 16f,
+                            useCenter = false,
+                            topLeft = Offset(-rOuter, -rOuter),
+                            size = Size(rOuter * 2f, rOuter * 2f),
+                            style = Stroke(width = strokeW)
+                        )
+                    }
+                    val tick = 10.dp.toPx()
+                    drawLine(
+                        color = secondaryFxColor.copy(alpha = 0.72f * intensity),
+                        start = Offset(-rOuter - tick, 0f),
+                        end = Offset(-rOuter + tick, 0f),
+                        strokeWidth = strokeW
+                    )
+                    drawLine(
+                        color = secondaryFxColor.copy(alpha = 0.72f * intensity),
+                        start = Offset(rOuter - tick, 0f),
+                        end = Offset(rOuter + tick, 0f),
+                        strokeWidth = strokeW
+                    )
+                    drawLine(
+                        color = secondaryFxColor.copy(alpha = 0.72f * intensity),
+                        start = Offset(0f, -rOuter - tick),
+                        end = Offset(0f, -rOuter + tick),
+                        strokeWidth = strokeW
+                    )
+                    drawLine(
+                        color = secondaryFxColor.copy(alpha = 0.72f * intensity),
+                        start = Offset(0f, rOuter - tick),
+                        end = Offset(0f, rOuter + tick),
+                        strokeWidth = strokeW
+                    )
+                }
+                drawCircle(
+                    color = fxColor.copy(alpha = 0.80f * intensity),
+                    radius = 2.5.dp.toPx(),
+                    center = Offset.Zero
+                )
+            }
+
+            EffectKernel.FILM_BURN -> {
+                val pulse = 0.75f + 0.25f * sin(timePhase * 1.4f)
+                val anchorX = if (altMode) canvasW * 0.42f else -canvasW * 0.42f
+                val anchorY = if (altMode) canvasH * 0.36f else -canvasH * 0.36f
+                val rad = maxOf(canvasW, canvasH) * (0.48f + detail * 0.35f + softness * 0.16f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            secondaryFxColor.copy(alpha = (0.58f * intensity * pulse).coerceIn(0f, 0.9f)),
+                            fxColor.copy(alpha = (0.38f * intensity * pulse).coerceIn(0f, 0.75f)),
+                            Color.Transparent
+                        ),
+                        center = Offset(anchorX, anchorY),
+                        radius = rad
+                    ),
+                    radius = rad,
+                    center = Offset(anchorX, anchorY)
+                )
+            }
+
+            EffectKernel.ORTON_DIFFUSION -> {
+                val glowR = maxOf(canvasW, canvasH) * (0.42f + softness * 0.34f)
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            fxColor.copy(alpha = (0.28f + detail * 0.14f) * intensity),
+                            secondaryFxColor.copy(alpha = 0.14f * intensity),
+                            if (altMode) Color.Black.copy(alpha = 0.28f * intensity) else Color.Transparent
+                        ),
+                        center = Offset.Zero,
+                        radius = glowR
+                    ),
+                    topLeft = Offset(-canvasW / 2f, -canvasH / 2f),
+                    size = Size(canvasW, canvasH)
+                )
+            }
+
+            EffectKernel.VORTEX_SWIRL -> {
+                val arms = (5 + (detail * 7).toInt()).coerceIn(4, 12)
+                val dir = if (altMode) -1f else 1f
+                val baseRot = dir * timePhase * 42f
+                val maxR = minOf(canvasW, canvasH) * 0.48f
+                val strokeW = (2f + softness * 3f).dp.toPx()
+                for (i in 0 until arms) {
+                    val frac = (i + 1) / arms.toFloat()
+                    val r = maxR * frac
+                    val tint = if (i % 2 == 0) fxColor else secondaryFxColor
+                    drawArc(
+                        color = tint.copy(alpha = (0.45f * (1.1f - frac * 0.4f) * intensity).coerceIn(0f, 0.85f)),
+                        startAngle = baseRot + i * 32f,
+                        sweepAngle = 115f + softness * 95f,
+                        useCenter = false,
+                        topLeft = Offset(-r, -r),
+                        size = Size(r * 2f, r * 2f),
+                        style = Stroke(width = strokeW)
+                    )
+                }
+            }
+
+            EffectKernel.COMIC_INK_DOTS -> {
+                val step = (20f + (1f - detail) * 26f).dp.toPx().coerceAtLeast(14f)
+                val cols = ((canvasW / step).toInt() + 1).coerceAtMost(20)
+                val rows = ((canvasH / step).toInt() + 1).coerceAtMost(20)
+                val startX = -canvasW / 2f + step * 0.5f
+                val startY = -canvasH / 2f + step * 0.5f
+                val maxDist = kotlin.math.hypot(canvasW * 0.5f, canvasH * 0.5f).coerceAtLeast(1f)
+                for (r in 0 until rows) {
+                    for (c in 0 until cols) {
+                        val px = startX + c * step
+                        val py = startY + r * step
+                        val edgeFactor = (kotlin.math.hypot(px, py) / maxDist).coerceIn(0f, 1f)
+                        val weight = if (altMode) (1f - edgeFactor) else edgeFactor
+                        val dotR = step * (0.12f + weight * (0.28f + softness * 0.12f)) * intensity
+                        val dotTint = if ((r + c) % 2 == 0) fxColor else secondaryFxColor
+                        drawCircle(
+                            color = dotTint.copy(alpha = (0.42f * weight * intensity).coerceIn(0f, 0.85f)),
+                            radius = dotR.coerceAtLeast(1f),
+                            center = Offset(px, py)
+                        )
+                    }
+                }
+            }
+
+            EffectKernel.PRISM_BEAM -> {
+                val beamCount = (3 + (detail * 4).toInt()).coerceIn(3, 7)
+                val beamW = canvasW * (0.08f + softness * 0.14f)
+                val baseDeg = if (altMode) -28f else 28f
+                for (i in 0 until beamCount) {
+                    val angle = baseDeg + (i - beamCount / 2f) * (if (altMode) 11f else 5f) + sin(timePhase + i) * 4f
+                    val xOff = (i - beamCount / 2f) * beamW * 0.85f
+                    val tint = if (i % 2 == 0) fxColor else secondaryFxColor
+                    rotate(degrees = angle) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    tint.copy(alpha = 0.28f * intensity),
+                                    Color.White.copy(alpha = 0.16f * intensity),
+                                    Color.Transparent
+                                ),
+                                startX = xOff - beamW / 2f,
+                                endX = xOff + beamW / 2f
+                            ),
+                            topLeft = Offset(xOff - beamW / 2f, -canvasH),
+                            size = Size(beamW, canvasH * 2f)
+                        )
                     }
                 }
             }

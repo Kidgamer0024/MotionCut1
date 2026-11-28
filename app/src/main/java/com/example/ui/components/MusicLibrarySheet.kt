@@ -55,12 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.model.MusicCategory
 import com.example.model.MusicTrack
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurface
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
 
 @Composable
 fun MusicLibrarySheet(
@@ -73,6 +68,7 @@ fun MusicLibrarySheet(
     onImportTrack: (MusicTrack) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = studioPalette()
     var selectedCategory by remember { mutableStateOf(MusicCategory.ALL) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -95,8 +91,8 @@ fun MusicLibrarySheet(
                 .fillMaxWidth()
                 .height(580.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, StudioBorder, RoundedCornerShape(16.dp)),
-            color = StudioDarkBg
+                .border(1.dp, palette.border, RoundedCornerShape(16.dp)),
+            color = palette.darkBg
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 // Header
@@ -109,18 +105,18 @@ fun MusicLibrarySheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(22.dp))
                         Column {
                             Text(
                                 text = "Royalty-Free Music Library",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color.White,
+                                color = palette.textPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "Preview & import soundtrack directly to timeline",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = Color.Gray,
+                                color = palette.textMuted,
                                 fontSize = 10.sp
                             )
                         }
@@ -133,7 +129,7 @@ fun MusicLibrarySheet(
                         },
                         modifier = Modifier.size(28.dp)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.Gray)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textMuted)
                     }
                 }
 
@@ -143,13 +139,13 @@ fun MusicLibrarySheet(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search by title, artist, genre...", fontSize = 12.sp, color = Color.Gray) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(16.dp)) },
+                    placeholder = { Text("Search by title, artist, genre...", fontSize = 12.sp, color = palette.textMuted) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = palette.textMuted, modifier = Modifier.size(16.dp)) },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MotionCyan,
-                        unfocusedBorderColor = StudioBorder,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
+                        focusedBorderColor = palette.accentPrimary,
+                        unfocusedBorderColor = palette.border,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
                     ),
                     modifier = Modifier.fillMaxWidth().height(46.dp),
                     singleLine = true
@@ -167,15 +163,15 @@ fun MusicLibrarySheet(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSel) MotionCyan.copy(alpha = 0.25f) else StudioSurfaceVariant)
-                                .border(1.dp, if (isSel) MotionCyan else Color.Transparent, RoundedCornerShape(8.dp))
+                                .background(if (isSel) palette.accentContainer else palette.surfaceVariant)
+                                .border(1.dp, if (isSel) palette.accentPrimary else palette.border, RoundedCornerShape(8.dp))
                                 .clickable { selectedCategory = cat }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = cat.label,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isSel) MotionCyan else Color.LightGray,
+                                color = if (isSel) palette.onAccentContainer else palette.textSecondary,
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
                                 fontSize = 11.sp
                             )
@@ -218,12 +214,13 @@ private fun TrackListItem(
     onPlayPause: () -> Unit,
     onImport: () -> Unit
 ) {
+    val palette = studioPalette()
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .border(1.dp, if (isPlaying) MotionCyan else StudioBorder, RoundedCornerShape(10.dp)),
-        color = StudioSurfaceVariant
+            .border(1.dp, if (isPlaying) palette.accentPrimary else palette.border, RoundedCornerShape(10.dp)),
+        color = palette.surfaceVariant
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             Row(
@@ -236,13 +233,13 @@ private fun TrackListItem(
                     onClick = onPlayPause,
                     modifier = Modifier
                         .size(36.dp)
-                        .background(if (isPlaying) MotionCyan else StudioDarkBg, CircleShape)
+                        .background(if (isPlaying) palette.accentPrimary else palette.darkBg, CircleShape)
                         .testTag("play_music_${track.id}")
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Pause Preview" else "Play Preview",
-                        tint = if (isPlaying) Color.Black else Color.White,
+                        tint = if (isPlaying) palette.onAccentPrimary else palette.textPrimary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -254,7 +251,7 @@ private fun TrackListItem(
                     Text(
                         text = track.title,
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color.White,
+                        color = palette.textPrimary,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         fontSize = 12.sp
@@ -262,7 +259,7 @@ private fun TrackListItem(
                     Text(
                         text = "${track.artist} • ${track.category.label} • ${track.bpm} BPM",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.Gray,
+                        color = palette.textMuted,
                         fontSize = 10.sp
                     )
                 }
@@ -273,7 +270,7 @@ private fun TrackListItem(
                 Button(
                     onClick = onImport,
                     modifier = Modifier.height(30.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = MotionCyan.copy(alpha = 0.2f), contentColor = MotionCyan),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accentContainer, contentColor = palette.onAccentContainer),
                     shape = RoundedCornerShape(6.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                 ) {
@@ -290,7 +287,7 @@ private fun TrackListItem(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(24.dp)
-                    .background(Color(0xFF070A0F), RoundedCornerShape(4.dp))
+                    .background(palette.surface, RoundedCornerShape(4.dp))
                     .padding(horizontal = 6.dp, vertical = 3.dp)
             ) {
                 val w = size.width
@@ -307,7 +304,7 @@ private fun TrackListItem(
                     val progressFraction = i.toFloat() / samples.size
 
                     val isPlayed = isPlaying && (progressFraction <= playbackProgress)
-                    val barColor = if (isPlayed) MotionCyan else Color(track.coverColorHex).copy(alpha = 0.7f)
+                    val barColor = if (isPlayed) palette.accentPrimary else palette.textMuted.copy(alpha = 0.65f)
 
                     drawRoundRect(
                         color = barColor,
@@ -328,13 +325,13 @@ private fun TrackListItem(
                 Text(
                     text = "Key: ${track.musicalKey}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.DarkGray,
+                    color = palette.textMuted,
                     fontSize = 9.sp
                 )
                 Text(
                     text = track.durationFormatted,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.LightGray,
+                    color = palette.textSecondary,
                     fontSize = 10.sp
                 )
             }

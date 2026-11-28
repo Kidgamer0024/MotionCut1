@@ -41,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -51,14 +50,8 @@ import com.example.model.AspectRatio
 import com.example.model.ClipItem
 import com.example.model.ClipType
 import com.example.model.ExportResolution
-import com.example.ui.theme.KeyframeViolet
-import com.example.ui.theme.MotionCyan
-import com.example.ui.theme.PlayheadAmber
-import com.example.ui.theme.StudioBorder
-import com.example.ui.theme.StudioCardBg
-import com.example.ui.theme.StudioDarkBg
-import com.example.ui.theme.StudioSurface
-import com.example.ui.theme.StudioSurfaceVariant
+import com.example.ui.theme.studioPalette
+import java.util.Locale
 import java.util.UUID
 
 private data class LayoutFramePreset(
@@ -79,15 +72,16 @@ fun LibraryHubDialog(
     onInsertStockClip: (ClipItem) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = studioPalette()
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .testTag("library_hub_dialog"),
-            color = StudioDarkBg,
+            color = palette.darkBg,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, StudioBorder)
+            border = BorderStroke(1.dp, palette.border)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -102,35 +96,34 @@ fun LibraryHubDialog(
                         Icon(
                             imageVector = Icons.Default.CloudDownload,
                             contentDescription = null,
-                            tint = MotionCyan,
+                            tint = palette.accentPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = "Creator Asset Library",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.LightGray)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textSecondary)
                     }
                 }
 
                 Text(
                     text = "Import templates, LUT presets, royalty-free tracks, or instant stock B-roll.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray,
+                    color = palette.textMuted,
                     fontSize = 11.sp
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Marketplace card
                 Surface(
-                    color = StudioSurfaceVariant,
+                    color = palette.surfaceVariant,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, KeyframeViolet.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, palette.accentSecondary.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
@@ -145,21 +138,20 @@ fun LibraryHubDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Default.Storefront, contentDescription = null, tint = KeyframeViolet)
+                        Icon(Icons.Default.Storefront, contentDescription = null, tint = palette.accentSecondary)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Templates & LUT Marketplace", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text("Transitions, color packs, and community templates", color = Color.LightGray, fontSize = 11.sp)
+                            Text("Templates & LUT Marketplace", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Transitions, color packs, and community templates", color = palette.textSecondary, fontSize = 11.sp)
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Curated Effects Library card
                 Surface(
-                    color = StudioSurfaceVariant,
+                    color = palette.surfaceVariant,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MotionCyan.copy(alpha = 0.7f)),
+                    border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.7f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
@@ -174,21 +166,20 @@ fun LibraryHubDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MotionCyan)
+                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = palette.accentPrimary)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Effects Library (${com.example.data.EffectCatalog.allPresets.size} FX)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text("Filters, blur, lighting, glitch, retro, motion & framing", color = Color.LightGray, fontSize = 11.sp)
+                            Text("Effects Library (${com.example.data.EffectCatalog.allPresets.size} FX)", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Filters, blur, lighting, glitch, retro, motion & framing", color = palette.textSecondary, fontSize = 11.sp)
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Music & SFX card
                 Surface(
-                    color = StudioSurfaceVariant,
+                    color = palette.surfaceVariant,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, PlayheadAmber.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, palette.accentTertiary.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
@@ -203,21 +194,20 @@ fun LibraryHubDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = PlayheadAmber)
+                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = palette.accentTertiary)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Music & Soundtracks", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text("Preview & drop beat-synced audio stems onto timeline", color = Color.LightGray, fontSize = 11.sp)
+                            Text("Music & Soundtracks", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Preview & drop beat-synced audio stems onto timeline", color = palette.textSecondary, fontSize = 11.sp)
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Quick Stock Backdrop B-Roll card
                 Surface(
-                    color = StudioSurfaceVariant,
+                    color = palette.surfaceVariant,
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MotionCyan.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
@@ -242,10 +232,10 @@ fun LibraryHubDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(Icons.Default.Layers, contentDescription = null, tint = MotionCyan)
+                        Icon(Icons.Default.Layers, contentDescription = null, tint = palette.accentPrimary)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Insert Studio Stock Backdrop", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text("Drops a 3.0s studio backdrop layer at playhead", color = Color.LightGray, fontSize = 11.sp)
+                            Text("Insert Studio Stock Backdrop", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Drops a 3.0s studio backdrop layer at playhead", color = palette.textSecondary, fontSize = 11.sp)
                         }
                     }
                 }
@@ -262,6 +252,7 @@ fun LayoutConfigDialog(
     onApplyLayout: (AspectRatio, String, Float, Float, Float) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = studioPalette()
     var chosenRatio by remember { mutableStateOf(currentAspectRatio) }
     val presets = remember {
         listOf(
@@ -280,9 +271,9 @@ fun LayoutConfigDialog(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .testTag("layout_config_dialog"),
-            color = StudioDarkBg,
+            color = palette.darkBg,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, StudioBorder)
+            border = BorderStroke(1.dp, palette.border)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -294,21 +285,21 @@ fun LayoutConfigDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.AspectRatio, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.AspectRatio, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(20.dp))
                         Text(
                             text = "Canvas Layout & Framing",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.LightGray)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textSecondary)
                     }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                Text("ASPECT RATIO", color = MotionCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("ASPECT RATIO", color = palette.accentPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
 
                 FlowRow(
@@ -319,8 +310,8 @@ fun LayoutConfigDialog(
                         val isSel = chosenRatio == ratio
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSel) MotionCyan.copy(alpha = 0.22f) else StudioSurface,
-                            border = BorderStroke(1.dp, if (isSel) MotionCyan else StudioBorder),
+                            color = if (isSel) palette.accentPrimary.copy(alpha = 0.22f) else palette.surface,
+                            border = BorderStroke(1.dp, if (isSel) palette.accentPrimary else palette.border),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { chosenRatio = ratio }
@@ -328,7 +319,7 @@ fun LayoutConfigDialog(
                         ) {
                             Text(
                                 text = ratio.ratioText,
-                                color = if (isSel) MotionCyan else Color.White,
+                                color = if (isSel) palette.accentPrimary else palette.textPrimary,
                                 fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -340,7 +331,7 @@ fun LayoutConfigDialog(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
                     text = "CLIP FRAME PRESET (${selectedClipTitle ?: "Canvas"})",
-                    color = MotionCyan,
+                    color = palette.accentPrimary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -351,8 +342,8 @@ fun LayoutConfigDialog(
                         val isSel = chosenPreset.label == preset.label
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (isSel) KeyframeViolet.copy(alpha = 0.22f) else StudioSurfaceVariant,
-                            border = BorderStroke(1.dp, if (isSel) KeyframeViolet else StudioBorder),
+                            color = if (isSel) palette.accentSecondary.copy(alpha = 0.22f) else palette.surfaceVariant,
+                            border = BorderStroke(1.dp, if (isSel) palette.accentSecondary else palette.border),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
@@ -363,8 +354,8 @@ fun LayoutConfigDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(preset.label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                Text(preset.subtitle, color = if (isSel) KeyframeViolet else Color.Gray, fontSize = 11.sp)
+                                Text(preset.label, color = palette.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text(preset.subtitle, color = if (isSel) palette.accentSecondary else palette.textMuted, fontSize = 11.sp)
                             }
                         }
                     }
@@ -385,7 +376,10 @@ fun LayoutConfigDialog(
                         .fillMaxWidth()
                         .height(44.dp)
                         .testTag("apply_layout_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accentPrimary,
+                        contentColor = palette.onAccentPrimary
+                    ),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text("Apply Layout (${chosenRatio.ratioText})", fontWeight = FontWeight.Bold)
@@ -403,15 +397,16 @@ fun SplitIntoPartsDialog(
     onSplitIntoParts: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = studioPalette()
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .testTag("split_parts_dialog"),
-            color = StudioDarkBg,
+            color = palette.darkBg,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, StudioBorder)
+            border = BorderStroke(1.dp, palette.border)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -423,16 +418,16 @@ fun SplitIntoPartsDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.ViewQuilt, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.ViewQuilt, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(20.dp))
                         Text(
                             text = "Split Into Parts",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.LightGray)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textSecondary)
                     }
                 }
 
@@ -443,16 +438,16 @@ fun SplitIntoPartsDialog(
                         "No clip selected on timeline"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray,
+                    color = palette.textMuted,
                     fontSize = 11.sp
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Surface(
-                    color = StudioSurfaceVariant,
+                    color = palette.surfaceVariant,
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MotionCyan.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.6f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
@@ -464,16 +459,16 @@ fun SplitIntoPartsDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Default.ContentCut, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.ContentCut, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(18.dp))
                         Column {
-                            Text("Split at Playhead", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text("Cut into 2 segments at the current timeline position", color = Color.LightGray, fontSize = 11.sp)
+                            Text("Split at Playhead", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Cut into 2 segments at the current timeline position", color = palette.textSecondary, fontSize = 11.sp)
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
-                Text("EQUAL SEGMENT CUTS", color = MotionCyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("EQUAL SEGMENT CUTS", color = palette.accentPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Row(
@@ -482,9 +477,9 @@ fun SplitIntoPartsDialog(
                 ) {
                     listOf(2, 3, 4).forEach { count ->
                         Surface(
-                            color = StudioCardBg,
+                            color = palette.cardBg,
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, StudioBorder),
+                            border = BorderStroke(1.dp, palette.border),
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
@@ -495,12 +490,12 @@ fun SplitIntoPartsDialog(
                                 modifier = Modifier.padding(vertical = 12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("$count Parts", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Text("$count Parts", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 if (targetClipDurationMs != null && targetClipDurationMs >= count * 200L) {
                                     val eachSec = (targetClipDurationMs / count) / 1000f
                                     Text(
-                                        text = String.format("%.1fs ea", eachSec),
-                                        color = MotionCyan,
+                                        text = String.format(Locale.US, "%.1fs ea", eachSec),
+                                        color = palette.accentPrimary,
                                         fontSize = 10.sp
                                     )
                                 }
@@ -521,6 +516,7 @@ fun UpscaleResolutionDialog(
     onApplyUpscale: (ExportResolution) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = studioPalette()
     var selectedRes by remember {
         mutableStateOf(
             if (currentResolution == ExportResolution.UHD_4K) ExportResolution.UHD_4K
@@ -534,9 +530,9 @@ fun UpscaleResolutionDialog(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
                 .testTag("upscale_resolution_dialog"),
-            color = StudioDarkBg,
+            color = palette.darkBg,
             shape = RoundedCornerShape(18.dp),
-            border = BorderStroke(1.dp, StudioBorder)
+            border = BorderStroke(1.dp, palette.border)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
@@ -548,23 +544,23 @@ fun UpscaleResolutionDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Hd, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Default.Hd, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(22.dp))
                         Text(
                             text = "HD / 4K Output Resolution",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = palette.textPrimary,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     IconButton(onClick = onDismiss, enabled = !isProcessing, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.LightGray)
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = palette.textSecondary)
                     }
                 }
 
                 Text(
                     text = "Current output: ${currentResolution.label} (${currentResolution.width}x${currentResolution.height})",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray,
+                    color = palette.textMuted,
                     fontSize = 11.sp
                 )
 
@@ -574,9 +570,9 @@ fun UpscaleResolutionDialog(
                     ExportResolution.values().forEach { res ->
                         val isSel = selectedRes == res
                         Surface(
-                            color = if (isSel) MotionCyan.copy(alpha = 0.2f) else StudioSurfaceVariant,
+                            color = if (isSel) palette.accentPrimary.copy(alpha = 0.2f) else palette.surfaceVariant,
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (isSel) MotionCyan else StudioBorder),
+                            border = BorderStroke(1.dp, if (isSel) palette.accentPrimary else palette.border),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
@@ -589,11 +585,11 @@ fun UpscaleResolutionDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column {
-                                    Text(res.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Text("${res.width} x ${res.height} • ${res.bitrateMbps} Mbps", color = Color.LightGray, fontSize = 11.sp)
+                                    Text(res.label, color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Text("${res.width} x ${res.height} • ${res.bitrateMbps} Mbps", color = palette.textSecondary, fontSize = 11.sp)
                                 }
                                 if (isSel) {
-                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MotionCyan, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -604,14 +600,22 @@ fun UpscaleResolutionDialog(
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = statusMessage ?: "Updating output resolution...",
-                        color = MotionCyan,
+                        color = palette.accentPrimary,
                         fontSize = 11.sp
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth().height(4.dp),
-                        color = MotionCyan,
-                        trackColor = StudioBorder
+                        color = palette.accentPrimary,
+                        trackColor = palette.border
+                    )
+                } else if (!statusMessage.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = statusMessage,
+                        color = palette.danger,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
                     )
                 }
 
@@ -623,7 +627,10 @@ fun UpscaleResolutionDialog(
                         .fillMaxWidth()
                         .height(44.dp)
                         .testTag("run_upscale_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = MotionCyan, contentColor = Color.Black),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.accentPrimary,
+                        contentColor = palette.onAccentPrimary
+                    ),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(Icons.Default.Hd, contentDescription = null, modifier = Modifier.size(18.dp))
