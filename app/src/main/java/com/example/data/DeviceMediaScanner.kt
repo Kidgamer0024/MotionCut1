@@ -357,6 +357,14 @@ object DeviceMediaScanner {
         prefs.edit().putStringSet(KEY_TREE_URIS, existing).apply()
     }
 
+    fun isGifUri(context: Context, uriString: String): Boolean {
+        val lower = uriString.lowercase(Locale.US)
+        val ext = lower.substringBefore('?').substringAfterLast('.', "")
+        if (ext == "gif") return true
+        val mime = runCatching { context.contentResolver.getType(Uri.parse(uriString)) }.getOrNull().orEmpty()
+        return mime.equals("image/gif", ignoreCase = true)
+    }
+
     fun isVideoUri(context: Context, uriString: String, isVideoHint: Boolean = true): Boolean {
         val lower = uriString.lowercase(Locale.US)
         val ext = lower.substringBefore('?').substringAfterLast('.', "")
@@ -374,6 +382,28 @@ object DeviceMediaScanner {
             inPreferredConfig = Bitmap.Config.ARGB_8888
             inPremultiplied = true
         }
+    }
+
+    fun applyExifOrientation(context: Context, uri: Uri, bitmap: Bitmap): Bitmap {
+        val orientation = runCatching {
+            if (uri.scheme == "file" && uri.path != null) {
+                android.media.ExifInterface(uri.path!!)
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { android.media.ExifInterface(it) }
+            }?.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)
+        }.getOrNull() ?: android.media.ExifInterface.ORIENTATION_NORMAL
+
+        val degrees = when (orientation) {
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+        if (degrees == 0f) return bitmap
+        val matrix = android.graphics.Matrix().apply { postRotate(degrees) }
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) bitmap.recycle()
+        return rotated
     }
 
     private fun decodeAndroidBitmapFromUri(context: Context, uri: Uri, sampleSize: Int): Bitmap? {
@@ -395,7 +425,7 @@ object DeviceMediaScanner {
                 }
             }.getOrNull()
             if (decoded != null) {
-                return if (decoded.config != Bitmap.Config.ARGB_8888) {
+                val argb = if (decoded.config != Bitmap.Config.ARGB_8888) {
                     decoded.copy(Bitmap.Config.ARGB_8888, false)?.also {
                         it.setHasAlpha(true)
                         decoded.recycle()
@@ -403,6 +433,7 @@ object DeviceMediaScanner {
                 } else {
                     decoded.also { runCatching { it.setHasAlpha(true) } }
                 }
+                return applyExifOrientation(context, uri, argb)
             }
         }
 
@@ -415,7 +446,7 @@ object DeviceMediaScanner {
             }
         } ?: return null
 
-        return if (decoded.config != Bitmap.Config.ARGB_8888) {
+        val argb = if (decoded.config != Bitmap.Config.ARGB_8888) {
             decoded.copy(Bitmap.Config.ARGB_8888, false)?.also {
                 it.setHasAlpha(true)
                 decoded.recycle()
@@ -423,6 +454,7 @@ object DeviceMediaScanner {
         } else {
             decoded.also { runCatching { it.setHasAlpha(true) } }
         }
+        return applyExifOrientation(context, uri, argb)
     }
 
     suspend fun loadThumbnailBitmap(context: Context, uriString: String, isVideo: Boolean): ImageBitmap? =
@@ -778,24 +810,42 @@ object DeviceMediaScanner {
         }.getOrNull()
     }
 
-    private fun buildMediaItemFromUri(context: Context, uri: Uri): DeviceMediaItem? {
+    fun readGifDurationMs(context: Context, uri: Uri): Long {
+        return runCatching {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            if (bytes != null && bytes.isNotEmpty()) {
+                val movie = android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size)
+                val d = movie?.duration()?.toLong() ?: 0L
+                if (d > 0L) d else 5000L
+            } else 5000L
+        }.getOrNull() ?: 5000L
+    }
+
+    fun buildMediaItemFromUri(context: Context, uri: Uri): DeviceMediaItem? {
         val mime = context.contentResolver.getType(uri) ?: "video/mp4"
-        val isVideo = mime.startsWith("video/")
-        val name = queryDisplayName(context, uri) ?: (if (isVideo) "Device Video" else "Device Image")
-        val duration = if (isVideo) readDurationMsFromUri(context, uri) else 5000L
+        val isVideo = isVideoUri(context, uri.toString(), mime.startsWith("video/"))
+        val isGif = !isVideo && isGifUri(context, uri.toString())
+        val name = queryDisplayName(context, uri) ?: (if (isVideo) "Device Video" else if (isGif) "GIF Animation" else "Device Image")
+        val duration = if (isVideo) {
+            readDurationMsFromUri(context, uri)
+        } else if (isGif) {
+            readGifDurationMs(context, uri)
+        } else {
+            5000L
+        }
         return DeviceMediaItem(
             id = "picked_${uri.toString().hashCode()}",
             title = name,
             uriString = uri.toString(),
             isVideo = isVideo,
             durationMs = duration,
-            mimeType = mime,
+            mimeType = if (isGif) "image/gif" else mime,
             isDeviceFile = true,
-            folderName = if (isVideo) "Videos" else "Photos"
+            folderName = if (isVideo) "Videos" else if (isGif) "GIFs" else "Photos"
         )
     }
 
-    private fun buildAudioItemFromUri(context: Context, uri: Uri): DeviceAudioItem? {
+    fun buildAudioItemFromUri(context: Context, uri: Uri): DeviceAudioItem? {
         val name = queryDisplayName(context, uri) ?: "Device Audio"
         val duration = readDurationMsFromUri(context, uri)
         return DeviceAudioItem(

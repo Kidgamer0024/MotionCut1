@@ -209,7 +209,26 @@ fun AddLayerDialog(
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
             DeviceMediaScanner.persistPickedMediaUris(context, uris)
-            refreshTrigger++
+            var currentStart = currentTimeMs
+            for (uri in uris) {
+                val item = DeviceMediaScanner.buildMediaItemFromUri(context, uri)
+                if (item != null) {
+                    val clipDuration = item.durationMs.coerceIn(2000L, 15_000L)
+                    onAddClip(
+                        ClipItem(
+                            title = item.title,
+                            type = ClipType.VIDEO_SAMPLE,
+                            assetResId = item.sampleResId,
+                            mediaUri = item.uriString,
+                            colorHex = item.colorHex,
+                            startTimeMs = currentStart,
+                            durationMs = clipDuration
+                        )
+                    )
+                    currentStart += clipDuration
+                }
+            }
+            onDismiss()
         }
     }
 
@@ -219,7 +238,27 @@ fun AddLayerDialog(
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
             DeviceMediaScanner.persistPickedAudioUris(context, uris)
-            refreshTrigger++
+            var currentStart = currentTimeMs
+            for (uri in uris) {
+                val audio = DeviceMediaScanner.buildAudioItemFromUri(context, uri)
+                if (audio != null) {
+                    val dur = audio.durationMs.coerceIn(2000L, 15_000L)
+                    onAddClip(
+                        ClipItem(
+                            title = audio.title,
+                            type = ClipType.AUDIO,
+                            mediaUri = audio.uriString,
+                            colorHex = audio.accentColorHex,
+                            startTimeMs = currentStart,
+                            durationMs = dur,
+                            waveformSamples = audio.waveformSamples
+                        )
+                    )
+                    currentStart += dur
+                }
+            }
+            audioSynthesizerEngine?.stop()
+            onDismiss()
         }
     }
 
@@ -229,7 +268,21 @@ fun AddLayerDialog(
     ) { uri: Uri? ->
         if (uri != null) {
             DeviceMediaScanner.persistPickedMediaUris(context, listOf(uri))
-            refreshTrigger++
+            val item = DeviceMediaScanner.buildMediaItemFromUri(context, uri)
+            if (item != null) {
+                onAddClip(
+                    ClipItem(
+                        title = item.title,
+                        type = ClipType.VIDEO_SAMPLE,
+                        assetResId = item.sampleResId,
+                        mediaUri = item.uriString,
+                        colorHex = item.colorHex,
+                        startTimeMs = currentTimeMs,
+                        durationMs = item.durationMs.coerceIn(2000L, 15_000L)
+                    )
+                )
+            }
+            onDismiss()
         }
     }
 

@@ -182,10 +182,10 @@ class GpuShaderProgram(
 
         // x, y, u, v
         private val QUAD_VERTICES = floatArrayOf(
-            -1f, -1f, 0f, 1f,
-             1f, -1f, 1f, 1f,
-            -1f,  1f, 0f, 0f,
-             1f,  1f, 1f, 0f
+            -1f, -1f, 0f, 0f,
+             1f, -1f, 1f, 0f,
+            -1f,  1f, 0f, 1f,
+             1f,  1f, 1f, 1f
         )
 
         private const val VERTEX_SHADER = """
