@@ -3,6 +3,8 @@ package com.example.engine.gpu
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.opengl.GLSurfaceView
+import android.os.Looper
+import android.view.Choreographer
 import android.view.TextureView
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.egl.EGL10
@@ -14,14 +16,28 @@ import javax.microedition.khronos.opengles.GL10
 
 /**
  * Hardware-composited TextureView backed by an EGL10 OpenGL ES 2.0 render thread.
- * Unlike GLSurfaceView (which punches a hole behind Compose layers and breaks under
- * Compose clip/graphicsLayer transforms on some devices), GLTextureView composites cleanly
- * inside Compose's RenderNode hierarchy with transparent alpha support.
+ * Supports on-demand renders (paused/scrubbing) and hardware VSync Choreographer pacing
+ * during active playback so GL frames never wait on Compose Main-Thread recompositions.
  */
 class GLTextureView(context: Context) : TextureView(context), TextureView.SurfaceTextureListener {
 
     private var renderer: GLSurfaceView.Renderer? = null
     private var glThread: GLThread? = null
+
+    @Volatile
+    private var continuousRender = false
+    private var vsyncScheduled = false
+
+    private val vsyncCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!continuousRender || !isAvailable || glThread == null) {
+                vsyncScheduled = false
+                return
+            }
+            glThread?.requestRender()
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
 
     init {
         isOpaque = false
@@ -36,8 +52,38 @@ class GLTextureView(context: Context) : TextureView(context), TextureView.Surfac
         }
     }
 
+    fun setContinuousRender(enabled: Boolean) {
+        if (continuousRender == enabled) return
+        continuousRender = enabled
+        val updateSchedule = Runnable {
+            runCatching {
+                val choreographer = Choreographer.getInstance()
+                if (enabled && isAvailable && glThread != null) {
+                    if (!vsyncScheduled) {
+                        vsyncScheduled = true
+                        choreographer.postFrameCallback(vsyncCallback)
+                    }
+                } else {
+                    vsyncScheduled = false
+                    choreographer.removeFrameCallback(vsyncCallback)
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            updateSchedule.run()
+        } else {
+            post(updateSchedule)
+        }
+    }
+
     fun requestRender() {
         glThread?.requestRender()
+    }
+
+    fun requestRenderIfIdle() {
+        if (!continuousRender) {
+            glThread?.requestRender()
+        }
     }
 
     fun queueEvent(runnable: Runnable) {
@@ -45,6 +91,7 @@ class GLTextureView(context: Context) : TextureView(context), TextureView.Surfac
     }
 
     fun shutdown() {
+        setContinuousRender(false)
         glThread?.requestExitAndWait()
         glThread = null
     }
@@ -52,6 +99,16 @@ class GLTextureView(context: Context) : TextureView(context), TextureView.Surfac
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         if (renderer != null) {
             startThread(surface, width, height)
+            if (continuousRender) {
+                post {
+                    runCatching {
+                        if (continuousRender && !vsyncScheduled && glThread != null) {
+                            vsyncScheduled = true
+                            Choreographer.getInstance().postFrameCallback(vsyncCallback)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -60,6 +117,7 @@ class GLTextureView(context: Context) : TextureView(context), TextureView.Surfac
     }
 
     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        setContinuousRender(false)
         glThread?.requestExitAndWait()
         glThread = null
         return true

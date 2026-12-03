@@ -3006,5 +3006,116 @@ class MotionCutTest {
         assertEquals(2, scaledSeq.frames.size)
         pipeline.release()
     }
+
+    @Test
+    fun testSmoothPlaybackPipelineTrackOrderGifPriorityAndLiveRenderer() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.engine.GifFrameDecoder.clearCache()
+        com.example.engine.gpu.GpuTexturePool.clearAll()
+
+        val pipeline = com.example.engine.gpu.HardwareRenderPipeline()
+        pipeline.markGlSurfaceState(true)
+
+        // Even when TEXT_STICKER appears before MAIN_VIDEO in project.tracks, MAIN_VIDEO must stay bottom z-order for GL base pass
+        val textTrack = com.example.model.Track(
+            id = "t_text",
+            name = "Overlay Text",
+            type = com.example.model.TrackType.TEXT_STICKER,
+            clips = listOf(
+                com.example.model.ClipItem(
+                    id = "c_text",
+                    trackId = "t_text",
+                    title = "Title",
+                    type = com.example.model.ClipType.TEXT,
+                    startTimeMs = 0L,
+                    durationMs = 3000L
+                )
+            )
+        )
+        val mainTrack = com.example.model.Track(
+            id = "t_main",
+            name = "Main Video",
+            type = com.example.model.TrackType.MAIN_VIDEO,
+            clips = listOf(
+                com.example.model.ClipItem(
+                    id = "c_vid",
+                    trackId = "t_main",
+                    title = "Clip60fps.mp4",
+                    type = com.example.model.ClipType.VIDEO_SAMPLE,
+                    mediaUri = "file:///tmp/smooth_60.mp4",
+                    startTimeMs = 0L,
+                    durationMs = 3000L
+                )
+            )
+        )
+        val project = com.example.model.Project(
+            id = "p_zorder",
+            title = "ZOrder Test",
+            tracks = listOf(textTrack, mainTrack)
+        )
+
+        val plan = pipeline.buildFramePlan(project, currentTimeMs = 500L)
+        assertEquals(2, plan.layers.size)
+        assertEquals("c_vid", plan.layers[0].clip.id)
+        assertTrue(plan.layers[0].isRenderableByGlBasePass)
+        assertEquals("c_text", plan.layers[1].clip.id)
+        assertFalse(plan.layers[1].isRenderableByGlBasePass)
+
+        // Verify live GpuTimelineRenderer submission with live time provider & GLTextureView idle guard
+        var liveTime = 500L
+        val renderer = com.example.engine.gpu.GpuTimelineRenderer(
+            context = context,
+            pipeline = pipeline,
+            useProxiesProvider = { false },
+            currentTimeMsProvider = { liveTime }
+        )
+        renderer.submitFramePlan(
+            plan = plan,
+            isPlaying = true,
+            playbackSpeed = 1.0f,
+            project = project,
+            selectedClipId = "c_vid"
+        )
+        liveTime = 750L
+        // Calling requestRenderIfIdle & onDrawFrame pre-surface must never throw
+        val glView = com.example.engine.gpu.GLTextureView(context)
+        glView.setContinuousRender(true)
+        glView.requestRenderIfIdle()
+        glView.setContinuousRender(false)
+        renderer.onDrawFrame(null)
+        renderer.releaseOnGlThread()
+
+        // Verify GifFrameDecoder resident sequence takes priority over stale bucket cache
+        val gif2Frames = byteArrayOf(
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
+            0x02, 0x00, 0x02, 0x00, 0x91.toByte(), 0x00, 0x00,
+            0x00, 0x00, 0x00,
+            0xFF.toByte(), 0x00, 0x00, // Index 1: RED
+            0x00, 0x00, 0xFF.toByte(), // Index 2: BLUE
+            0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+            // Frame 0: 3cs (30ms), RED
+            0x21, 0xF9.toByte(), 0x04, 0x04, 0x03, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x8C.toByte(), 0x53, 0x00,
+            // Frame 1: 3cs (30ms), BLUE
+            0x21, 0xF9.toByte(), 0x04, 0x04, 0x03, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x94.toByte(), 0x55, 0x00,
+            0x3B
+        )
+        val seq = com.example.engine.GifFrameDecoder.getOrDecodeSequence("file:///tmp/priority.gif", gif2Frames, 540)
+        assertNotNull(seq)
+        // Even if caller passes coarse bucket=0L, sourceTimeMs=35L must resolve Frame 1 (BLUE), not stale frame 0!
+        val frameAt35 = com.example.engine.gpu.GpuTexturePool.getBestCachedPreviewFrame(
+            uriString = "file:///tmp/priority.gif",
+            timeBucketMs = 0L,
+            maxEdgePx = 540,
+            sourceTimeMs = 35L
+        )
+        assertNotNull(frameAt35)
+        assertEquals(android.graphics.Color.BLUE, frameAt35!!.second.getPixel(0, 0))
+        pipeline.release()
+    }
 }
+
 

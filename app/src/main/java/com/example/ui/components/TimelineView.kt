@@ -44,13 +44,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +67,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
@@ -78,6 +77,7 @@ import com.example.R
 import com.example.engine.gpu.GpuTexturePool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import com.example.model.AnimatableProperty
 import com.example.model.ClipItem
@@ -93,7 +93,8 @@ import kotlin.math.roundToLong
 @Composable
 fun TimelineView(
     project: Project,
-    currentTimeMs: Long,
+    currentTimeMs: Long = 0L,
+    currentTimeMsFlow: StateFlow<Long>? = null,
     selectedClipId: String?,
     activeProperty: AnimatableProperty,
     isPlaying: Boolean = false,
@@ -121,29 +122,12 @@ fun TimelineView(
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
-    var showPropMenu by remember { mutableStateOf(false) }
     var snapGuideTimeMs by remember { mutableStateOf<Long?>(null) }
     val pxPerSecond = 80f // 80dp per second zoom level
     val totalWidthDp = (project.durationMs / 1000f * pxPerSecond).coerceAtLeast(360f).dp
-
     val selectedClip = selectedClipId?.let { project.findClip(it) }
-    val isMoveActive = activeProperty == AnimatableProperty.POSITION_X || activeProperty == AnimatableProperty.POSITION_Y
-    val isPivotActive = activeProperty == AnimatableProperty.PIVOT_X || activeProperty == AnimatableProperty.PIVOT_Y
-    val activePropertyLabel = when {
-        isMoveActive -> "Move"
-        isPivotActive -> "Pivot"
-        else -> activeProperty.displayName
-    }
-    val hasKeyframeAtPlayhead = when {
-        isMoveActive -> {
-            selectedClip?.hasKeyframeAt(AnimatableProperty.POSITION_X, currentTimeMs) == true ||
-                selectedClip?.hasKeyframeAt(AnimatableProperty.POSITION_Y, currentTimeMs) == true
-        }
-        isPivotActive -> {
-            selectedClip?.hasKeyframeAt(AnimatableProperty.PIVOT_X, currentTimeMs) == true ||
-                selectedClip?.hasKeyframeAt(AnimatableProperty.PIVOT_Y, currentTimeMs) == true
-        }
-        else -> selectedClip?.hasKeyframeAt(activeProperty, currentTimeMs) == true
+    val playheadTimeProvider: () -> Long = remember(currentTimeMsFlow, currentTimeMs) {
+        { currentTimeMsFlow?.value ?: currentTimeMs }
     }
 
     // Collect all snap points (playhead + whole seconds + clip start/end edges)
@@ -185,25 +169,13 @@ fun TimelineView(
                     .fillMaxSize()
                     .padding(horizontal = 10.dp)
             ) {
-                // Left: Minimalist Timecode
-                val curSec = (currentTimeMs / 1000f).coerceAtLeast(0f)
-                val totSec = (project.durationMs / 1000f).coerceAtLeast(0.1f)
-                val curMin = (curSec / 60).toInt()
-                val curRemSec = (curSec % 60).toInt()
-                val totMin = (totSec / 60).toInt()
-                val totRemSec = (totSec % 60).toInt()
-                val timecodeText = String.format(java.util.Locale.US, "%02d:%02d / %02d:%02d", curMin, curRemSec, totMin, totRemSec)
-
-                Text(
-                    text = timecodeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.dockForeground.copy(alpha = 0.72f),
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 10.sp,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .testTag("timeline_timecode_display")
+                // Left: Isolated 1Hz Timecode display (never triggers 60fps TimelineView recompositions)
+                TimelineTimecodeDisplay(
+                    timeMsFlow = currentTimeMsFlow,
+                    fallbackTimeMs = currentTimeMs,
+                    totalDurationMs = project.durationMs,
+                    textColor = palette.dockForeground.copy(alpha = 0.72f),
+                    modifier = Modifier.align(Alignment.CenterStart)
                 )
 
                 // Center: Minimalist Play/Pause button + Keyframe Diamond button to its right
@@ -230,95 +202,15 @@ fun TimelineView(
                         }
                     }
 
-                    Box {
-                        Surface(
-                            onClick = {
-                                if (selectedClipId != null) {
-                                    onToggleKeyframe(selectedClipId)
-                                }
-                            },
-                            enabled = selectedClipId != null,
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (hasKeyframeAtPlayhead) palette.accentSecondary
-                                   else if (selectedClipId != null) palette.accentSecondary.copy(alpha = 0.14f)
-                                   else Color.Transparent,
-                            border = if (selectedClipId != null) BorderStroke(
-                                1.dp,
-                                if (hasKeyframeAtPlayhead) palette.accentSecondary else palette.accentSecondary.copy(alpha = 0.45f)
-                            ) else BorderStroke(1.dp, palette.border.copy(alpha = 0.3f)),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .testTag("keyframe_diamond_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ic_keyframe_custom),
-                                    contentDescription = "Add or Remove Keyframe",
-                                    colorFilter = ColorFilter.tint(
-                                        if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f)
-                                        else if (hasKeyframeAtPlayhead) palette.onAccentPrimary
-                                        else palette.accentSecondary
-                                    ),
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = if (hasKeyframeAtPlayhead) "$activePropertyLabel ●" else "+ $activePropertyLabel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f)
-                                            else if (hasKeyframeAtPlayhead) palette.onAccentPrimary else palette.accentSecondary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.sp
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "Choose Keyframe Property",
-                                    tint = if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f) else palette.accentSecondary,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable(enabled = selectedClipId != null) { showPropMenu = true }
-                                        .testTag("timeline_keyframe_property_button")
-                                )
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = showPropMenu,
-                            onDismissRequest = { showPropMenu = false }
-                        ) {
-                            AnimatableProperty.entries
-                                .filter { it != AnimatableProperty.POSITION_Y && it != AnimatableProperty.PIVOT_Y }
-                                .forEach { prop ->
-                                    val label = when (prop) {
-                                        AnimatableProperty.POSITION_X -> "Move (X/Y)"
-                                        AnimatableProperty.PIVOT_X -> "Pivot (X/Y)"
-                                        else -> prop.displayName
-                                    }
-                                    val isCur = when (prop) {
-                                        AnimatableProperty.POSITION_X -> isMoveActive
-                                        AnimatableProperty.PIVOT_X -> isPivotActive
-                                        else -> prop == activeProperty
-                                    }
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = label,
-                                                fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (isCur) palette.accentSecondary else Color.Unspecified
-                                            )
-                                        },
-                                        onClick = {
-                                            onSelectProperty(prop)
-                                            showPropMenu = false
-                                        }
-                                    )
-                                }
-                        }
-                    }
+                    TimelineKeyframeButton(
+                        selectedClipId = selectedClipId,
+                        selectedClip = selectedClip,
+                        activeProperty = activeProperty,
+                        timeMsFlow = currentTimeMsFlow,
+                        fallbackTimeMs = currentTimeMs,
+                        onToggleKeyframe = onToggleKeyframe,
+                        onSelectProperty = onSelectProperty
+                    )
                 }
 
                 // Right: Live RAM usage toggle
@@ -521,7 +413,9 @@ fun TimelineView(
                     TrackRow(
                         track = track,
                         projectDurationMs = project.durationMs,
-                        currentTimeMs = currentTimeMs,
+                        currentTimeMsFlow = currentTimeMsFlow,
+                        fallbackTimeMs = currentTimeMs,
+                        playheadTimeProvider = playheadTimeProvider,
                         activeProperty = activeProperty,
                         pxPerSecond = pxPerSecond,
                         selectedClipId = selectedClipId,
@@ -538,8 +432,6 @@ fun TimelineView(
                 }
             }
 
-            val latestTimeMs by rememberUpdatedState(currentTimeMs)
-
             // Active Magnetic Snap Guide Line (GPU graphicsLayer translation — zero layout pass)
             val activeSnap = snapGuideTimeMs
             if (activeSnap != null) {
@@ -554,46 +446,249 @@ fun TimelineView(
                 )
             }
 
-            // 3. Playhead Indicator Line (GPU graphicsLayer translation — smooth 60fps scrubbing)
-            Box(
-                modifier = Modifier
-                    .graphicsLayer {
-                        translationX = (currentTimeMs / 1000f * pxPerSecond).dp.toPx() - 7.dp.toPx()
-                    }
-                    .width(14.dp)
-                    .fillMaxHeight()
-                    .pointerInput(project.durationMs) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            val deltaMs = (dragAmount.x / (pxPerSecond * density) * 1000f).toLong()
-                            onSeek((latestTimeMs + deltaMs).coerceIn(0L, project.durationMs))
-                        }
-                    }
-            ) {
-                Canvas(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .align(Alignment.TopCenter)
-                ) {
-                    val path = Path().apply {
-                        moveTo(size.width / 2f, 0f)
-                        lineTo(size.width, size.height / 2f)
-                        lineTo(size.width / 2f, size.height)
-                        lineTo(0f, size.height / 2f)
-                        close()
-                    }
-                    drawPath(path, color = palette.accentTertiary)
-                }
+            // 3. Playhead Indicator Line (Isolated layer-phase graphicsLayer translation — zero Compose recomposition)
+            TimelinePlayheadOverlay(
+                timeMsFlow = currentTimeMsFlow,
+                fallbackTimeMs = currentTimeMs,
+                projectDurationMs = project.durationMs,
+                pxPerSecond = pxPerSecond,
+                accentColor = palette.accentTertiary,
+                onSeek = onSeek
+            )
+        }
+    }
+}
 
-                Box(
+@Composable
+private fun TimelineTimecodeDisplay(
+    timeMsFlow: StateFlow<Long>?,
+    fallbackTimeMs: Long,
+    totalDurationMs: Long,
+    textColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val curWholeSecState = remember { mutableLongStateOf((fallbackTimeMs / 1000L).coerceAtLeast(0L)) }
+    if (timeMsFlow != null) {
+        LaunchedEffect(timeMsFlow) {
+            timeMsFlow.collect { t ->
+                val sec = (t / 1000L).coerceAtLeast(0L)
+                if (curWholeSecState.longValue != sec) {
+                    curWholeSecState.longValue = sec
+                }
+            }
+        }
+    } else {
+        curWholeSecState.longValue = (fallbackTimeMs / 1000L).coerceAtLeast(0L)
+    }
+    val curSec = curWholeSecState.longValue
+    val totSec = (totalDurationMs / 1000L).coerceAtLeast(1L)
+    val timecodeText = String.format(
+        java.util.Locale.US,
+        "%02d:%02d / %02d:%02d",
+        (curSec / 60L).toInt(),
+        (curSec % 60L).toInt(),
+        (totSec / 60L).toInt(),
+        (totSec % 60L).toInt()
+    )
+    Text(
+        text = timecodeText,
+        style = MaterialTheme.typography.labelSmall,
+        color = textColor,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Medium,
+        fontSize = 10.sp,
+        modifier = modifier.testTag("timeline_timecode_display")
+    )
+}
+
+@Composable
+private fun TimelineKeyframeButton(
+    selectedClipId: String?,
+    selectedClip: ClipItem?,
+    activeProperty: AnimatableProperty,
+    timeMsFlow: StateFlow<Long>?,
+    fallbackTimeMs: Long,
+    onToggleKeyframe: (String) -> Unit,
+    onSelectProperty: (AnimatableProperty) -> Unit
+) {
+    val palette = studioPalette()
+    var showPropMenu by remember { mutableStateOf(false) }
+    val isMoveActive = activeProperty == AnimatableProperty.POSITION_X || activeProperty == AnimatableProperty.POSITION_Y
+    val isPivotActive = activeProperty == AnimatableProperty.PIVOT_X || activeProperty == AnimatableProperty.PIVOT_Y
+    val activePropertyLabel = when {
+        isMoveActive -> "Move"
+        isPivotActive -> "Pivot"
+        else -> activeProperty.displayName
+    }
+    val hasAnyKeyframes = selectedClip != null && selectedClip.keyframeTracks.isNotEmpty()
+    val sampledTimeMs = if (hasAnyKeyframes && timeMsFlow != null) {
+        timeMsFlow.collectAsState().value
+    } else {
+        fallbackTimeMs
+    }
+    val hasKeyframeAtPlayhead = if (!hasAnyKeyframes) {
+        false
+    } else {
+        when {
+            isMoveActive -> {
+                selectedClip?.hasKeyframeAt(AnimatableProperty.POSITION_X, sampledTimeMs) == true ||
+                    selectedClip?.hasKeyframeAt(AnimatableProperty.POSITION_Y, sampledTimeMs) == true
+            }
+            isPivotActive -> {
+                selectedClip?.hasKeyframeAt(AnimatableProperty.PIVOT_X, sampledTimeMs) == true ||
+                    selectedClip?.hasKeyframeAt(AnimatableProperty.PIVOT_Y, sampledTimeMs) == true
+            }
+            else -> selectedClip?.hasKeyframeAt(activeProperty, sampledTimeMs) == true
+        }
+    }
+
+    Box {
+        Surface(
+            onClick = {
+                if (selectedClipId != null) {
+                    onToggleKeyframe(selectedClipId)
+                }
+            },
+            enabled = selectedClipId != null,
+            shape = RoundedCornerShape(16.dp),
+            color = if (hasKeyframeAtPlayhead) palette.accentSecondary
+            else if (selectedClipId != null) palette.accentSecondary.copy(alpha = 0.14f)
+            else Color.Transparent,
+            border = if (selectedClipId != null) BorderStroke(
+                1.dp,
+                if (hasKeyframeAtPlayhead) palette.accentSecondary else palette.accentSecondary.copy(alpha = 0.45f)
+            ) else BorderStroke(1.dp, palette.border.copy(alpha = 0.3f)),
+            modifier = Modifier
+                .height(32.dp)
+                .testTag("keyframe_diamond_button")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.ic_keyframe_custom),
+                    contentDescription = "Add or Remove Keyframe",
+                    colorFilter = ColorFilter.tint(
+                        if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f)
+                        else if (hasKeyframeAtPlayhead) palette.onAccentPrimary
+                        else palette.accentSecondary
+                    ),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (hasKeyframeAtPlayhead) "$activePropertyLabel ●" else "+ $activePropertyLabel",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f)
+                    else if (hasKeyframeAtPlayhead) palette.onAccentPrimary else palette.accentSecondary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp
+                )
+                Icon(
+                    imageVector = Icons.Default.ArrowDropDown,
+                    contentDescription = "Choose Keyframe Property",
+                    tint = if (selectedClipId == null) palette.dockForeground.copy(alpha = 0.3f) else palette.accentSecondary,
                     modifier = Modifier
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .align(Alignment.TopCenter)
-                        .background(palette.accentTertiary)
+                        .size(16.dp)
+                        .clickable(enabled = selectedClipId != null) { showPropMenu = true }
+                        .testTag("timeline_keyframe_property_button")
                 )
             }
         }
+
+        DropdownMenu(
+            expanded = showPropMenu,
+            onDismissRequest = { showPropMenu = false }
+        ) {
+            AnimatableProperty.entries
+                .filter { it != AnimatableProperty.POSITION_Y && it != AnimatableProperty.PIVOT_Y }
+                .forEach { prop ->
+                    val label = when (prop) {
+                        AnimatableProperty.POSITION_X -> "Move (X/Y)"
+                        AnimatableProperty.PIVOT_X -> "Pivot (X/Y)"
+                        else -> prop.displayName
+                    }
+                    val isCur = when (prop) {
+                        AnimatableProperty.POSITION_X -> isMoveActive
+                        AnimatableProperty.PIVOT_X -> isPivotActive
+                        else -> prop == activeProperty
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = label,
+                                fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isCur) palette.accentSecondary else Color.Unspecified
+                            )
+                        },
+                        onClick = {
+                            onSelectProperty(prop)
+                            showPropMenu = false
+                        }
+                    )
+                }
+        }
+    }
+}
+
+@Composable
+private fun TimelinePlayheadOverlay(
+    timeMsFlow: StateFlow<Long>?,
+    fallbackTimeMs: Long,
+    projectDurationMs: Long,
+    pxPerSecond: Float,
+    accentColor: Color,
+    onSeek: (Long) -> Unit
+) {
+    val playheadState = remember { mutableLongStateOf(fallbackTimeMs) }
+    if (timeMsFlow != null) {
+        LaunchedEffect(timeMsFlow) {
+            timeMsFlow.collect { playheadState.longValue = it }
+        }
+    } else {
+        playheadState.longValue = fallbackTimeMs
+    }
+
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                translationX = (playheadState.longValue / 1000f * pxPerSecond).dp.toPx() - 7.dp.toPx()
+            }
+            .width(14.dp)
+            .fillMaxHeight()
+            .pointerInput(projectDurationMs) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    val deltaMs = (dragAmount.x / (pxPerSecond * density) * 1000f).toLong()
+                    val cur = timeMsFlow?.value ?: playheadState.longValue
+                    onSeek((cur + deltaMs).coerceIn(0L, projectDurationMs))
+                }
+            }
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(14.dp)
+                .align(Alignment.TopCenter)
+        ) {
+            val path = Path().apply {
+                moveTo(size.width / 2f, 0f)
+                lineTo(size.width, size.height / 2f)
+                lineTo(size.width / 2f, size.height)
+                lineTo(0f, size.height / 2f)
+                close()
+            }
+            drawPath(path, color = accentColor)
+        }
+
+        Box(
+            modifier = Modifier
+                .width(2.dp)
+                .fillMaxHeight()
+                .align(Alignment.TopCenter)
+                .background(accentColor)
+        )
     }
 }
 
@@ -650,7 +745,9 @@ internal fun computeMagneticSnapTime(
 private fun TrackRow(
     track: Track,
     projectDurationMs: Long,
-    currentTimeMs: Long,
+    currentTimeMsFlow: StateFlow<Long>?,
+    fallbackTimeMs: Long,
+    playheadTimeProvider: () -> Long,
     activeProperty: AnimatableProperty,
     pxPerSecond: Float,
     selectedClipId: String?,
@@ -724,7 +821,7 @@ private fun TrackRow(
                             color = if (isDragging) palette.accentTertiary else if (isSelected) palette.accentPrimary else Color(track.type.colorHex),
                             shape = RoundedCornerShape(6.dp)
                         )
-                        .pointerInput(clip.id, clip.startTimeMs, isMagneticSnapEnabled, currentTimeMs, allClipEdges) {
+                        .pointerInput(clip.id, clip.startTimeMs, isMagneticSnapEnabled, allClipEdges) {
                             var accumMs = 0f
                             detectDragGestures(
                                 onDragStart = {
@@ -754,7 +851,7 @@ private fun TrackRow(
                                         rawStartMs = rawStart,
                                         clipDurationMs = clip.durationMs,
                                         clipId = clip.id,
-                                        playheadTimeMs = currentTimeMs,
+                                        playheadTimeMs = playheadTimeProvider(),
                                         projectDurationMs = projectDurationMs,
                                         allClipEdges = allClipEdges,
                                         enabled = isMagneticSnapEnabled
@@ -903,7 +1000,7 @@ private fun TrackRow(
                             modifier = Modifier.align(Alignment.BottomStart)
                         )
 
-                        // Consolidated single-Canvas Keyframe Diamonds & Beat Marker Flags
+                        // Consolidated single-Canvas Keyframe Diamonds & Beat Marker Flags (zero TrackRow recomposition)
                         val keyframeMarkers = remember(clip.keyframeTracks) {
                             clip.keyframeTracks.entries.flatMap { (prop, kTrack) ->
                                 kTrack.keyframes.map { kf -> prop to kf.timeMs }
@@ -911,83 +1008,22 @@ private fun TrackRow(
                         }
                         val beatMarkers = clip.beatMarkersMs
                         if (keyframeMarkers.isNotEmpty() || beatMarkers.isNotEmpty()) {
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .pointerInput(clip.id, clip.startTimeMs, keyframeMarkers, beatMarkers) {
-                                        detectTapGestures { tapOffset ->
-                                            val pxSec = pxPerSecond * density
-                                            val kfHit = keyframeMarkers.minByOrNull { (_, relMs) ->
-                                                val x = (relMs / 1000f) * pxSec
-                                                abs(tapOffset.x - x)
-                                            }
-                                            val beatHit = beatMarkers.minByOrNull { relMs ->
-                                                val x = (relMs / 1000f) * pxSec
-                                                abs(tapOffset.x - x)
-                                            }
-                                            val kfDist = kfHit?.let { abs(tapOffset.x - (it.second / 1000f) * pxSec) } ?: Float.MAX_VALUE
-                                            val beatDist = beatHit?.let { abs(tapOffset.x - (it / 1000f) * pxSec) } ?: Float.MAX_VALUE
-                                            val hitThreshold = 18.dp.toPx()
-                                            when {
-                                                beatHit != null && beatDist <= hitThreshold && beatDist <= kfDist -> {
-                                                    onSelectClip(clip.id)
-                                                    onSeek(clip.startTimeMs + beatHit)
-                                                }
-                                                kfHit != null && kfDist <= hitThreshold -> {
-                                                    onSelectClip(clip.id)
-                                                    onSelectProperty(kfHit.first)
-                                                    onSeek(clip.startTimeMs + kfHit.second)
-                                                }
-                                                else -> {
-                                                    onSelectClip(if (isSelected) null else clip.id)
-                                                }
-                                            }
-                                        }
-                                    }
-                            ) {
-                                val cy = size.height / 2f
-                                val r = 5.5.dp.toPx()
-                                val pxSec = pxPerSecond * density
-                                beatMarkers.forEach { relBeatMs ->
-                                    val bx = (relBeatMs / 1000f) * pxSec
-                                    drawLine(
-                                        color = palette.accentTertiary.copy(alpha = 0.85f),
-                                        start = Offset(bx, 0f),
-                                        end = Offset(bx, size.height),
-                                        strokeWidth = 1.5.dp.toPx()
-                                    )
-                                    val flag = Path().apply {
-                                        moveTo(bx - 4.dp.toPx(), 0f)
-                                        lineTo(bx + 4.dp.toPx(), 0f)
-                                        lineTo(bx, 6.dp.toPx())
-                                        close()
-                                    }
-                                    drawPath(flag, color = palette.accentTertiary)
-                                }
-                                keyframeMarkers.forEach { (prop, relTimeMs) ->
-                                    val cx = (relTimeMs / 1000f) * pxSec
-                                    val kfAbsTime = clip.startTimeMs + relTimeMs
-                                    val isAtPlayhead = abs(kfAbsTime - currentTimeMs) <= 160L
-                                    val diamondColor = when {
-                                        isAtPlayhead -> palette.accentTertiary
-                                        prop == activeProperty -> Color.White
-                                        else -> palette.accentSecondary
-                                    }
-                                    val path = Path().apply {
-                                        moveTo(cx, cy - r)
-                                        lineTo(cx + r, cy)
-                                        lineTo(cx, cy + r)
-                                        lineTo(cx - r, cy)
-                                        close()
-                                    }
-                                    drawPath(path, color = diamondColor)
-                                    drawPath(
-                                        path = path,
-                                        color = Color.Black.copy(alpha = 0.55f),
-                                        style = Stroke(width = 1.dp.toPx())
-                                    )
-                                }
-                            }
+                            TrackClipKeyframeOverlay(
+                                clipId = clip.id,
+                                clipStartTimeMs = clip.startTimeMs,
+                                isSelected = isSelected,
+                                activeProperty = activeProperty,
+                                pxPerSecond = pxPerSecond,
+                                keyframeMarkers = keyframeMarkers,
+                                beatMarkers = beatMarkers,
+                                currentTimeMsFlow = currentTimeMsFlow,
+                                fallbackTimeMs = fallbackTimeMs,
+                                accentTertiary = palette.accentTertiary,
+                                accentSecondary = palette.accentSecondary,
+                                onSelectClip = onSelectClip,
+                                onSelectProperty = onSelectProperty,
+                                onSeek = onSeek
+                            )
                         }
 
                         // Trim handles if selected
@@ -1013,3 +1049,112 @@ private fun TrackRow(
         }
     }
 }
+
+@Composable
+private fun TrackClipKeyframeOverlay(
+    clipId: String,
+    clipStartTimeMs: Long,
+    isSelected: Boolean,
+    activeProperty: AnimatableProperty,
+    pxPerSecond: Float,
+    keyframeMarkers: List<Pair<AnimatableProperty, Long>>,
+    beatMarkers: List<Long>,
+    currentTimeMsFlow: StateFlow<Long>?,
+    fallbackTimeMs: Long,
+    accentTertiary: Color,
+    accentSecondary: Color,
+    onSelectClip: (String?) -> Unit,
+    onSelectProperty: (AnimatableProperty) -> Unit,
+    onSeek: (Long) -> Unit
+) {
+    val kfPlayheadState = remember { mutableLongStateOf(fallbackTimeMs) }
+    if (keyframeMarkers.isNotEmpty() && currentTimeMsFlow != null) {
+        LaunchedEffect(currentTimeMsFlow, clipId) {
+            currentTimeMsFlow.collect { t ->
+                kfPlayheadState.longValue = t
+            }
+        }
+    } else {
+        kfPlayheadState.longValue = fallbackTimeMs
+    }
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(clipId, clipStartTimeMs, keyframeMarkers, beatMarkers) {
+                detectTapGestures { tapOffset ->
+                    val pxSec = pxPerSecond * density
+                    val kfHit = keyframeMarkers.minByOrNull { (_, relMs) ->
+                        val x = (relMs / 1000f) * pxSec
+                        abs(tapOffset.x - x)
+                    }
+                    val beatHit = beatMarkers.minByOrNull { relMs ->
+                        val x = (relMs / 1000f) * pxSec
+                        abs(tapOffset.x - x)
+                    }
+                    val kfDist = kfHit?.let { abs(tapOffset.x - (it.second / 1000f) * pxSec) } ?: Float.MAX_VALUE
+                    val beatDist = beatHit?.let { abs(tapOffset.x - (it / 1000f) * pxSec) } ?: Float.MAX_VALUE
+                    val hitThreshold = 18.dp.toPx()
+                    when {
+                        beatHit != null && beatDist <= hitThreshold && beatDist <= kfDist -> {
+                            onSelectClip(clipId)
+                            onSeek(clipStartTimeMs + beatHit)
+                        }
+                        kfHit != null && kfDist <= hitThreshold -> {
+                            onSelectClip(clipId)
+                            onSelectProperty(kfHit.first)
+                            onSeek(clipStartTimeMs + kfHit.second)
+                        }
+                        else -> {
+                            onSelectClip(if (isSelected) null else clipId)
+                        }
+                    }
+                }
+            }
+    ) {
+        val kfPlayheadMs = kfPlayheadState.longValue
+        val cy = size.height / 2f
+        val r = 5.5.dp.toPx()
+        val pxSec = pxPerSecond * density
+        beatMarkers.forEach { relBeatMs ->
+            val bx = (relBeatMs / 1000f) * pxSec
+            drawLine(
+                color = accentTertiary.copy(alpha = 0.85f),
+                start = Offset(bx, 0f),
+                end = Offset(bx, size.height),
+                strokeWidth = 1.5.dp.toPx()
+            )
+            val flag = Path().apply {
+                moveTo(bx - 4.dp.toPx(), 0f)
+                lineTo(bx + 4.dp.toPx(), 0f)
+                lineTo(bx, 6.dp.toPx())
+                close()
+            }
+            drawPath(flag, color = accentTertiary)
+        }
+        keyframeMarkers.forEach { (prop, relTimeMs) ->
+            val cx = (relTimeMs / 1000f) * pxSec
+            val kfAbsTime = clipStartTimeMs + relTimeMs
+            val isAtPlayhead = abs(kfAbsTime - kfPlayheadMs) <= 160L
+            val diamondColor = when {
+                isAtPlayhead -> accentTertiary
+                prop == activeProperty -> Color.White
+                else -> accentSecondary
+            }
+            val path = Path().apply {
+                moveTo(cx, cy - r)
+                lineTo(cx + r, cy)
+                lineTo(cx, cy + r)
+                lineTo(cx - r, cy)
+                close()
+            }
+            drawPath(path, color = diamondColor)
+            drawPath(
+                path = path,
+                color = Color.Black.copy(alpha = 0.55f),
+                style = Stroke(width = 1.dp.toPx())
+            )
+        }
+    }
+}
+

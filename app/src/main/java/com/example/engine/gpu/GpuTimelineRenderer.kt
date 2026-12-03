@@ -6,11 +6,14 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
 import com.example.data.DeviceMediaScanner
+import com.example.engine.GifFrameDecoder
 import com.example.model.ClipBlendMode
 import com.example.model.ClipType
 import com.example.model.LightConfig
 import com.example.model.LightType
+import com.example.model.Project
 import com.example.model.ProxyStatus
+import com.example.model.TransformState
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -25,11 +28,15 @@ class GpuTimelineRenderer(
     private val context: Context,
     private val pipeline: HardwareRenderPipeline,
     private val useProxiesProvider: () -> Boolean,
-    private val onRequestRender: () -> Unit = {}
+    private val onRequestRender: () -> Unit = {},
+    private val currentTimeMsProvider: (() -> Long)? = null
 ) : GLSurfaceView.Renderer {
 
     private data class SubmittedState(
         val plan: RenderFramePlan,
+        val project: Project? = null,
+        val selectedClipId: String? = null,
+        val cachedTransformLookup: ((Long, String) -> TransformState?)? = null,
         val isPlaying: Boolean,
         val playbackSpeed: Float
     )
@@ -50,9 +57,21 @@ class GpuTimelineRenderer(
     fun submitFramePlan(
         plan: RenderFramePlan,
         isPlaying: Boolean = false,
-        playbackSpeed: Float = 1.0f
+        playbackSpeed: Float = 1.0f,
+        project: Project? = null,
+        selectedClipId: String? = null,
+        cachedTransformLookup: ((Long, String) -> TransformState?)? = null
     ) {
-        latestState.set(SubmittedState(plan, isPlaying, playbackSpeed))
+        latestState.set(
+            SubmittedState(
+                plan = plan,
+                project = project,
+                selectedClipId = selectedClipId,
+                cachedTransformLookup = cachedTransformLookup,
+                isPlaying = isPlaying,
+                playbackSpeed = playbackSpeed
+            )
+        )
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -76,7 +95,21 @@ class GpuTimelineRenderer(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
         val submitted = latestState.get() ?: return
-        val plan = submitted.plan
+        val liveTimeMs = currentTimeMsProvider?.invoke() ?: submitted.plan.timeMs
+        val plan = if (submitted.isPlaying &&
+            submitted.project != null &&
+            kotlin.math.abs(liveTimeMs - submitted.plan.timeMs) >= 1L
+        ) {
+            val lookup = submitted.cachedTransformLookup
+            pipeline.buildFramePlan(
+                project = submitted.project,
+                currentTimeMs = liveTimeMs,
+                selectedClipId = submitted.selectedClipId,
+                cachedTransformLookup = if (lookup != null) { cid -> lookup(liveTimeMs, cid) } else null
+            )
+        } else {
+            submitted.plan
+        }
         val program2d = shader2d ?: return
         val programOes = shaderOes ?: program2d
         val w = viewportW.toFloat()

@@ -66,6 +66,8 @@ object SequentialVideoDecoder {
     }
     private val callbackHandler: Handler by lazy { Handler(callbackThread.looper) }
 
+    fun getCachedMetadata(uriString: String): VideoMetadataInfo? = metadataCache[uriString]
+
     fun probeVideoMetadata(context: Context, uriString: String): VideoMetadataInfo? {
         metadataCache[uriString]?.let { return it }
         val appCtx = context.applicationContext

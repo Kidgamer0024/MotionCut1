@@ -109,18 +109,17 @@ object GpuTexturePool {
         maxEdgePx: Int,
         sourceTimeMs: Long = timeBucketMs
     ): Pair<Long, Bitmap>? {
+        // Check resident animated GIF sequence first so exact cumulative frame delays take priority over coarse buckets
+        GifFrameDecoder.getCachedFrameAt(uriString, maxEdgePx, sourceTimeMs)?.let { gifBmp ->
+            if (!gifBmp.isRecycled) {
+                latestFrameByUriScale["$uriString@$maxEdgePx"] = timeBucketMs to gifBmp
+                return timeBucketMs to gifBmp
+            }
+        }
         val exactKey = cacheKey(uriString, timeBucketMs, maxEdgePx)
         previewFrameCache.get(exactKey)?.let { bmp ->
             if (!bmp.isRecycled) {
                 return timeBucketMs to bmp
-            }
-        }
-        // If this clip is a decoded animated GIF already resident in RAM, return its exact frame immediately
-        GifFrameDecoder.getCachedFrameAt(uriString, maxEdgePx, sourceTimeMs)?.let { gifBmp ->
-            if (!gifBmp.isRecycled) {
-                previewFrameCache.put(exactKey, gifBmp)
-                latestFrameByUriScale["$uriString@$maxEdgePx"] = timeBucketMs to gifBmp
-                return timeBucketMs to gifBmp
             }
         }
         latestFrameByUriScale["$uriString@$maxEdgePx"]?.let { pair ->
@@ -171,6 +170,16 @@ object GpuTexturePool {
     ): Bitmap? {
         val isVideo = DeviceMediaScanner.isVideoUri(context, uriString, isVideoHint)
         val isGif = !isVideo && DeviceMediaScanner.isGifUri(context, uriString)
+        val maxEdge = previewScale.maxEdgePx
+        if (isGif) {
+            GifFrameDecoder.getCachedFrameAt(uriString, maxEdge, sourceTimeMs)?.let { gifBmp ->
+                if (!gifBmp.isRecycled) {
+                    hits.incrementAndGet()
+                    latestFrameByUriScale["$uriString@$maxEdge"] = sourceTimeMs to gifBmp
+                    return gifBmp
+                }
+            }
+        }
         val effectiveBucketMs = when {
             frameBucketMs > 0L -> frameBucketMs.coerceAtLeast(8L)
             isVideo || isGif -> getClipFrameIntervalMs(context, uriString, isVideo)
@@ -181,7 +190,6 @@ object GpuTexturePool {
         } else {
             0L
         }
-        val maxEdge = previewScale.maxEdgePx
         val key = cacheKey(uriString, bucket, maxEdge)
 
         previewFrameCache.get(key)?.let { cached ->

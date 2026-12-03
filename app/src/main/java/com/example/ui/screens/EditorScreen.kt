@@ -115,7 +115,6 @@ fun EditorScreen(
     }
     val project by viewModel.currentProject.collectAsState()
     val allProjects by viewModel.allProjects.collectAsState()
-    val currentTimeMs by viewModel.playbackEngine.currentTimeMs.collectAsState()
     val isPlaying by viewModel.playbackEngine.isPlaying.collectAsState()
 
     val selectedClipId by viewModel.selectedClipId.collectAsState()
@@ -184,13 +183,27 @@ fun EditorScreen(
             timelineAudioPlayer.shutdown()
         }
     }
-    LaunchedEffect(isPlaying, currentTimeMs / 50L, project, playbackSpeed) {
-        timelineAudioPlayer.syncAsync(
-            project = project,
-            isPlaying = isPlaying,
-            currentTimeMs = currentTimeMs,
-            globalSpeed = playbackSpeed
-        )
+    LaunchedEffect(timelineAudioPlayer, isPlaying, project, playbackSpeed) {
+        if (isPlaying) {
+            while (true) {
+                timelineAudioPlayer.syncAsync(
+                    project = project,
+                    isPlaying = true,
+                    currentTimeMs = viewModel.playbackEngine.currentTimeMs.value,
+                    globalSpeed = playbackSpeed
+                )
+                kotlinx.coroutines.delay(90L)
+            }
+        } else {
+            viewModel.playbackEngine.currentTimeMs.collect { pausedTimeMs ->
+                timelineAudioPlayer.syncAsync(
+                    project = project,
+                    isPlaying = false,
+                    currentTimeMs = pausedTimeMs,
+                    globalSpeed = playbackSpeed
+                )
+            }
+        }
     }
 
     val resolvedTargetClipId = viewModel.resolveTargetClipId()
@@ -459,7 +472,7 @@ fun EditorScreen(
             ) {
                 VideoMonitorCanvas(
                     project = project,
-                    currentTimeMs = currentTimeMs,
+                    currentTimeMsFlow = viewModel.playbackEngine.currentTimeMs,
                     selectedClipId = selectedClipId,
                     isPlaying = isPlaying,
                     showScopes = showScopes,
@@ -475,7 +488,7 @@ fun EditorScreen(
                     hardwareAccelerationEnabled = hardwareAccelerationEnabled,
                     previewRenderScale = previewRenderScale,
                     playbackSpeed = playbackSpeed,
-                    cachedTransformLookup = { clipId -> viewModel.getCachedRamTransform(currentTimeMs, clipId) },
+                    ramTransformLookup = { timeMs, clipId -> viewModel.getCachedRamTransform(timeMs, clipId) },
                     onCyclePreviewScale = { viewModel.cyclePreviewRenderScale() },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -548,7 +561,7 @@ fun EditorScreen(
                     EditorToolTab.TIMELINE -> {
                         TimelineView(
                             project = project,
-                            currentTimeMs = currentTimeMs,
+                            currentTimeMsFlow = viewModel.playbackEngine.currentTimeMs,
                             selectedClipId = selectedClipId,
                             activeProperty = activeProperty,
                             isPlaying = isPlaying,
@@ -586,9 +599,10 @@ fun EditorScreen(
                     }
                     EditorToolTab.KEYFRAMES -> {
                         if (selectedClip != null) {
+                            val kfTimeMs by viewModel.playbackEngine.currentTimeMs.collectAsState()
                             KeyframeGraphEditor(
                                 clip = selectedClip,
-                                currentTimeMs = currentTimeMs,
+                                currentTimeMs = kfTimeMs,
                                 selectedProperty = activeProperty,
                                 onSelectProperty = { viewModel.setActiveProperty(it) },
                                 onToggleKeyframe = { viewModel.toggleKeyframeOnSelectedClip() },
@@ -682,9 +696,10 @@ fun EditorScreen(
                         )
                     }
                     EditorToolTab.MODEL_3D -> {
+                        val modelTimeMs by viewModel.playbackEngine.currentTimeMs.collectAsState()
                         Model3DEditorPanel(
                             selectedClip = selectedClip,
-                            currentTimeMs = currentTimeMs,
+                            currentTimeMs = modelTimeMs,
                             onUpdateModel3D = { clipId, cfg -> viewModel.updateClipModel3D(clipId, cfg) },
                             onUpdateKeyframeProperty = { prop, newVal -> viewModel.updatePropertyValue(prop, newVal) },
                             onToggleKeyframeProperty = { prop -> viewModel.toggleKeyframeForProperty(prop) },
@@ -796,7 +811,7 @@ fun EditorScreen(
 
         if (showAddLayerDialog) {
             AddLayerDialog(
-                currentTimeMs = currentTimeMs,
+                currentTimeMs = viewModel.playbackEngine.currentTimeMs.value,
                 initialTab = initialAddLayerTab,
                 onAddClip = { clip ->
                     viewModel.onAddLayerClipConfirmed(clip)
@@ -870,7 +885,7 @@ fun EditorScreen(
 
         if (showAdd3DModelDialog) {
             Add3DModelDialog(
-                currentTimeMs = currentTimeMs,
+                currentTimeMs = viewModel.playbackEngine.currentTimeMs.value,
                 onCreate3DClip = { clip3d ->
                     viewModel.addClip(clip3d)
                     showAdd3DModelDialog = false
@@ -934,7 +949,7 @@ fun EditorScreen(
         if (showVoiceOverSheet) {
             VoiceOverRecordSheet(
                 recorderEngine = viewModel.voiceOverRecorderEngine,
-                playheadTimeMs = currentTimeMs,
+                playheadTimeMs = viewModel.playbackEngine.currentTimeMs.value,
                 onImportVoiceOver = { voiceOver ->
                     viewModel.importRecordedVoiceOverToTimeline(voiceOver)
                 },
@@ -984,9 +999,10 @@ fun EditorScreen(
         if (showBeatsDialog) {
             val beatsTarget = selectedClip ?: resolvedTargetClip
             if (beatsTarget != null) {
+                val beatsTimeMs by viewModel.playbackEngine.currentTimeMs.collectAsState()
                 BeatMarkersDialog(
                     clip = beatsTarget,
-                    currentTimeMs = currentTimeMs,
+                    currentTimeMs = beatsTimeMs,
                     onAddBeatAtPlayhead = { withPulse -> viewModel.addBeatAtPlayheadForSelectedClip(withPulse) },
                     onAutoBeatBpm = { bpm, withPulse -> viewModel.autoGenerateBeatsForSelectedClip(bpm, withPulse) },
                     onRemoveBeatMarker = { relMs -> viewModel.removeBeatMarkerForSelectedClip(relMs) },

@@ -77,10 +77,12 @@ object GifFrameDecoder {
             value.totalByteSize.coerceAtLeast(1024)
     }
     private val latestSequenceByUri = ConcurrentHashMap<String, DecodedGifSequence>()
+    private val decodeLocks = ConcurrentHashMap<String, Any>()
 
     fun clearCache() {
         sequenceCache.evictAll()
         latestSequenceByUri.clear()
+        decodeLocks.clear()
     }
 
     fun isGifHeader(bytes: ByteArray, length: Int = bytes.size): Boolean {
@@ -203,27 +205,53 @@ object GifFrameDecoder {
                 return existing
             }
         }
-        val meta = parseMetadata(bytes)
-        val effectiveMaxEdge = if (meta != null && meta.frameCount > 0 && meta.width > 0 && meta.height > 0) {
-            val cappedCount = meta.frameCount.coerceAtMost(MAX_DECODED_FRAMES)
-            val maxPixelsPerFrame = (MAX_SINGLE_SEQUENCE_BYTES / (4L * cappedCount)).coerceAtLeast(160L * 160L)
-            val rawMaxDim = maxOf(meta.width, meta.height)
-            val aspectScale = sqrt(maxPixelsPerFrame.toDouble() / (meta.width.toDouble() * meta.height.toDouble()))
-            val budgetEdge = (rawMaxDim * aspectScale).roundToInt().coerceIn(160, maxEdgePx.coerceAtLeast(160))
-            val multiFrameCap = if (meta.frameCount > 24) 540 else maxEdgePx
-            min(min(maxEdgePx, multiFrameCap), budgetEdge)
-        } else {
-            maxEdgePx
-        }
-        val decoded = decodeSequence(bytes, effectiveMaxEdge) ?: return null
-        if (decoded.totalByteSize < MAX_CACHE_BYTES) {
-            sequenceCache.put(fullKey, decoded)
+        val keyLock = decodeLocks.getOrPut(cacheKey) { Any() }
+        synchronized(keyLock) {
+            sequenceCache.get(fullKey)?.let { existing ->
+                if (existing.frames.isNotEmpty() && existing.frames.none { it.bitmap.isRecycled }) {
+                    return existing
+                }
+            }
+            val meta = parseMetadata(bytes)
+            val effectiveMaxEdge = if (meta != null && meta.frameCount > 0 && meta.width > 0 && meta.height > 0) {
+                val cappedCount = meta.frameCount.coerceAtMost(MAX_DECODED_FRAMES)
+                val maxPixelsPerFrame = (MAX_SINGLE_SEQUENCE_BYTES / (4L * cappedCount)).coerceAtLeast(160L * 160L)
+                val rawMaxDim = maxOf(meta.width, meta.height)
+                val aspectScale = sqrt(maxPixelsPerFrame.toDouble() / (meta.width.toDouble() * meta.height.toDouble()))
+                val budgetEdge = (rawMaxDim * aspectScale).roundToInt().coerceIn(160, maxEdgePx.coerceAtLeast(160))
+                val multiFrameCap = when {
+                    meta.frameCount > 60 -> 420
+                    meta.frameCount > 24 -> 540
+                    else -> maxEdgePx
+                }
+                min(min(maxEdgePx, multiFrameCap), budgetEdge)
+            } else {
+                maxEdgePx
+            }
+            val decoded = decodeSequence(
+                bytes = bytes,
+                maxEdgePx = effectiveMaxEdge,
+                onFirstFrameReady = { firstFrameSeq ->
+                    latestSequenceByUri[cacheKey] = firstFrameSeq
+                }
+            ) ?: return null
+            if (latestSequenceByUri.size > 6) {
+                val keep = cacheKey
+                latestSequenceByUri.keys.firstOrNull { it != keep }?.let { latestSequenceByUri.remove(it) }
+            }
             latestSequenceByUri[cacheKey] = decoded
+            if (decoded.totalByteSize < MAX_CACHE_BYTES) {
+                sequenceCache.put(fullKey, decoded)
+            }
+            return decoded
         }
-        return decoded
     }
 
-    fun decodeSequence(bytes: ByteArray, maxEdgePx: Int): DecodedGifSequence? {
+    fun decodeSequence(
+        bytes: ByteArray,
+        maxEdgePx: Int,
+        onFirstFrameReady: ((DecodedGifSequence) -> Unit)? = null
+    ): DecodedGifSequence? {
         if (!isGifHeader(bytes)) return null
         val reader = ByteReader(bytes)
         reader.skip(6)
@@ -282,6 +310,7 @@ object GifFrameDecoder {
         val srcRect = android.graphics.Rect(0, 0, canvasW, canvasH)
         val dstRect = android.graphics.Rect(0, 0, targetW, targetH)
         val filterPaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        val scaleCanvas = if (needDownscale) android.graphics.Canvas() else null
 
         try {
             while (reader.remaining() > 0 && frames.size < MAX_DECODED_FRAMES) {
@@ -384,10 +413,11 @@ object GifFrameDecoder {
                             transparentIndex = pendingTransparentIdx
                         )
 
-                        val finalBmp = if (scratchBmp != null) {
+                        val finalBmp = if (scratchBmp != null && scaleCanvas != null) {
                             scratchBmp.setPixels(workPixels, 0, canvasW, 0, 0, canvasW, canvasH)
                             val scaled = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-                            android.graphics.Canvas(scaled).drawBitmap(scratchBmp, srcRect, dstRect, filterPaint)
+                            scaleCanvas.setBitmap(scaled)
+                            scaleCanvas.drawBitmap(scratchBmp, srcRect, dstRect, filterPaint)
                             scaled
                         } else {
                             Bitmap.createBitmap(workPixels, canvasW, canvasH, Bitmap.Config.ARGB_8888)
@@ -396,7 +426,19 @@ object GifFrameDecoder {
 
                         val startMs = accumMs
                         val endMs = startMs + pendingDelayMs
-                        frames.add(GifDecodedFrame(finalBmp, startMs, endMs))
+                        val decodedFrame = GifDecodedFrame(finalBmp, startMs, endMs)
+                        frames.add(decodedFrame)
+                        if (frames.size == 1 && onFirstFrameReady != null) {
+                            onFirstFrameReady(
+                                DecodedGifSequence(
+                                    width = finalBmp.width,
+                                    height = finalBmp.height,
+                                    totalDurationMs = pendingDelayMs.coerceAtLeast(16L),
+                                    frames = listOf(decodedFrame),
+                                    minFrameDelayMs = pendingDelayMs.coerceAtLeast(16L)
+                                )
+                            )
+                        }
                         accumMs = endMs
                         if (pendingDelayMs < minDelayMs) {
                             minDelayMs = pendingDelayMs

@@ -31,8 +31,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.data.DeviceMediaScanner
 import com.example.engine.EffectRenderer
 import com.example.engine.KeyframeEvaluator
 import com.example.engine.MaskCompositor
@@ -83,8 +86,6 @@ import com.example.engine.gpu.HardwareBackend
 import com.example.engine.gpu.HardwareRenderPipeline
 import com.example.engine.gpu.PipelineTelemetry
 import com.example.engine.gpu.PreviewRenderScale
-import com.example.engine.gpu.RenderFramePlan
-import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.model.ClipBlendMode
 import com.example.model.ClipItem
 import com.example.model.ClipType
@@ -94,10 +95,12 @@ import com.example.model.MaskShapeType
 import com.example.model.NullConfig
 import com.example.model.NullMarkerStyle
 import com.example.model.Project
+import com.example.model.ProxyStatus
 import com.example.model.StickerConfig
 import com.example.model.TransformState
-import com.example.model.TransitionType
 import com.example.ui.theme.studioPalette
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.sin
@@ -106,7 +109,8 @@ import kotlin.math.tan
 @Composable
 fun VideoMonitorCanvas(
     project: Project,
-    currentTimeMs: Long,
+    currentTimeMs: Long = 0L,
+    currentTimeMsFlow: StateFlow<Long>? = null,
     selectedClipId: String?,
     isPlaying: Boolean,
     showScopes: Boolean,
@@ -122,6 +126,7 @@ fun VideoMonitorCanvas(
     playbackSpeed: Float = 1.0f,
     pipelineTelemetry: PipelineTelemetry? = null,
     cachedTransformLookup: ((String) -> TransformState?)? = null,
+    ramTransformLookup: ((Long, String) -> TransformState?)? = null,
     onCyclePreviewScale: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -131,6 +136,25 @@ fun VideoMonitorCanvas(
     val activePipeline = renderPipeline ?: remember { HardwareRenderPipeline() }
     val observedBackend by activePipeline.backend.collectAsState()
     val activeBackend = pipelineTelemetry?.backend ?: observedBackend
+
+    val latestFallbackMs by rememberUpdatedState(currentTimeMs)
+    val latestUseProxies by rememberUpdatedState(useProxies)
+    val currentTimeMsProvider: () -> Long = remember(currentTimeMsFlow) {
+        { currentTimeMsFlow?.value ?: latestFallbackMs }
+    }
+    val lookupTransform: ((Long, String) -> TransformState?)? = remember(
+        ramPreviewEnabled,
+        ramTransformLookup,
+        cachedTransformLookup
+    ) {
+        if (!ramPreviewEnabled) {
+            null
+        } else {
+            ramTransformLookup ?: cachedTransformLookup?.let { legacy ->
+                { _, clipId -> legacy(clipId) }
+            }
+        }
+    }
 
     // Bounded TextLayoutResult cache to avoid redundant text measurement at 60fps
     val textLayoutCache = remember { mutableMapOf<String, TextLayoutResult>() }
@@ -157,58 +181,120 @@ fun VideoMonitorCanvas(
         map
     }
 
-    // Build pre-culled hardware RenderFramePlan
-    val framePlan = remember(
+    // Background texture/GIF preloader (runs strictly on IO without recomposing root UI)
+    var frameRevision by remember { mutableIntStateOf(0) }
+    var glPair by remember { mutableStateOf<Pair<GLTextureView, GpuTimelineRenderer>?>(null) }
+
+    val hasPreloadableMedia = remember(project) {
+        project.tracks.any { track ->
+            track.isVisible && track.clips.any { c ->
+                !c.mediaUri.isNullOrBlank() || !c.model3dConfig?.imageUri.isNullOrBlank()
+            }
+        }
+    }
+
+    LaunchedEffect(
+        activePipeline,
         project,
-        currentTimeMs,
         selectedClipId,
         previewRenderScale,
         hardwareAccelerationEnabled,
         ramPreviewEnabled,
-        activeBackend
+        activeBackend,
+        useProxies,
+        isPlaying,
+        playbackSpeed,
+        hasPreloadableMedia,
+        glPair
     ) {
-        activePipeline.buildFramePlan(
-            project = project,
-            currentTimeMs = currentTimeMs,
-            selectedClipId = selectedClipId,
-            cachedTransformLookup = if (ramPreviewEnabled) cachedTransformLookup else null
-        )
-    }
+        val submitPlanAndPreload: suspend (Long) -> Unit = { tMs ->
+            val plan = activePipeline.buildFramePlan(
+                project = project,
+                currentTimeMs = tMs,
+                selectedClipId = selectedClipId,
+                cachedTransformLookup = if (lookupTransform != null) { cid -> lookupTransform(tMs, cid) } else null
+            )
+            glPair?.let { (glView, renderer) ->
+                renderer.submitFramePlan(
+                    plan = plan,
+                    isPlaying = isPlaying,
+                    playbackSpeed = playbackSpeed,
+                    project = project,
+                    selectedClipId = selectedClipId,
+                    cachedTransformLookup = lookupTransform
+                )
+                glView.requestRenderIfIdle()
+            }
+            if (hasPreloadableMedia) {
+                val loaded = activePipeline.preloadFramesForPlan(
+                    context = context,
+                    plan = plan,
+                    useProxies = useProxies,
+                    isPlaying = isPlaying
+                )
+                if (loaded > 0) {
+                    glPair?.first?.requestRenderIfIdle()
+                    frameRevision++
+                }
+            }
+        }
 
-    // Stream video frames & high-res photo/GIF textures asynchronously into GpuTexturePool
-    // without cancelling in-flight frame decodes when playhead ticks at 60fps.
-    var frameRevision by remember { mutableIntStateOf(0) }
-    val decodeSignal = remember { MutableStateFlow(Triple(framePlan, useProxies, isPlaying)) }
-    decodeSignal.value = Triple(framePlan, useProxies, isPlaying)
-    LaunchedEffect(activePipeline, decodeSignal) {
-        var lastDecodeSignature: String? = null
-        decodeSignal.collect { (planToDecode, proxiesEnabled, playingNow) ->
-            val signature = buildString {
-                append(planToDecode.previewScale.name)
-                append('|').append(proxiesEnabled)
-                append('|').append(playingNow)
-                planToDecode.layers.forEach { layer ->
-                    val c = layer.clip
-                    val u = if (proxiesEnabled && !c.proxyUri.isNullOrBlank()) c.proxyUri else c.mediaUri
-                    if (!u.isNullOrBlank()) {
-                        val intervalMs = GpuTexturePool.getCachedClipFrameIntervalMs(u).coerceAtLeast(8L)
-                        append('|').append(c.id).append(':').append(u).append('@').append(layer.sourceTimeMs / intervalMs)
+        if (isPlaying) {
+            submitPlanAndPreload(currentTimeMsProvider())
+            if (hasPreloadableMedia) {
+                // Warm-decode any animated GIFs in the project on IO once so VSync GL never pops blank
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val scale = activePipeline.previewRenderScale.value
+                    for (track in project.tracks) {
+                        if (!track.isVisible) continue
+                        for (clip in track.clips) {
+                            val u = if (useProxies && clip.proxyStatus == ProxyStatus.READY && !clip.proxyUri.isNullOrBlank()) {
+                                clip.proxyUri
+                            } else {
+                                clip.mediaUri
+                            }
+                            if (!u.isNullOrBlank() && DeviceMediaScanner.isGifUri(context, u)) {
+                                GpuTexturePool.decodeOrFetchPreviewFrame(
+                                    context = context.applicationContext,
+                                    uriString = u,
+                                    isVideoHint = false,
+                                    sourceTimeMs = 0L,
+                                    previewScale = scale
+                                )
+                            }
+                        }
                     }
-                    c.model3dConfig?.imageUri?.let { mUri ->
-                        append("|3d:").append(c.id).append(':').append(mUri)
+                }
+                glPair?.first?.requestRenderIfIdle()
+                // Periodically preload newly entered non-OES clips without triggering Compose recomposition
+                while (true) {
+                    delay(120L)
+                    val tNow = currentTimeMsProvider()
+                    val planNow = activePipeline.buildFramePlan(
+                        project = project,
+                        currentTimeMs = tNow,
+                        selectedClipId = selectedClipId,
+                        cachedTransformLookup = if (lookupTransform != null) { cid -> lookupTransform(tNow, cid) } else null
+                    )
+                    val loaded = activePipeline.preloadFramesForPlan(
+                        context = context,
+                        plan = planNow,
+                        useProxies = useProxies,
+                        isPlaying = true
+                    )
+                    if (loaded > 0) {
+                        glPair?.first?.requestRenderIfIdle()
+                        frameRevision++
                     }
                 }
             }
-            if (signature == lastDecodeSignature) return@collect
-            lastDecodeSignature = signature
-            val loaded = activePipeline.preloadFramesForPlan(
-                context = context,
-                plan = planToDecode,
-                useProxies = proxiesEnabled,
-                isPlaying = playingNow
-            )
-            if (loaded > 0) {
-                frameRevision++
+        } else {
+            if (currentTimeMsFlow != null) {
+                currentTimeMsFlow.collect { tMs ->
+                    submitPlanAndPreload(tMs)
+                }
+            } else {
+                submitPlanAndPreload(currentTimeMs)
             }
         }
     }
@@ -303,12 +389,8 @@ fun VideoMonitorCanvas(
                     }
             )
 
-            var glPair by remember { mutableStateOf<Pair<GLTextureView, GpuTimelineRenderer>?>(null) }
-            LaunchedEffect(glPair, framePlan, frameRevision, isPlaying, playbackSpeed) {
-                glPair?.let { (glView, renderer) ->
-                    renderer.submitFramePlan(framePlan, isPlaying, playbackSpeed)
-                    glView.requestRender()
-                }
+            LaunchedEffect(glPair, isPlaying, hardwareAccelerationEnabled) {
+                glPair?.first?.setContinuousRender(isPlaying && hardwareAccelerationEnabled)
             }
             if (hardwareAccelerationEnabled) {
                 AndroidView(
@@ -317,15 +399,33 @@ fun VideoMonitorCanvas(
                         val renderer = GpuTimelineRenderer(
                             context = ctx,
                             pipeline = activePipeline,
-                            useProxiesProvider = { useProxies },
-                            onRequestRender = { glView.requestRender() }
-                        ).also { it.submitFramePlan(framePlan, isPlaying, playbackSpeed) }
+                            useProxiesProvider = { latestUseProxies },
+                            onRequestRender = { glView.requestRenderIfIdle() },
+                            currentTimeMsProvider = currentTimeMsProvider
+                        ).also { r ->
+                            val tMs = currentTimeMsProvider()
+                            val initPlan = activePipeline.buildFramePlan(
+                                project = project,
+                                currentTimeMs = tMs,
+                                selectedClipId = selectedClipId,
+                                cachedTransformLookup = if (lookupTransform != null) { cid -> lookupTransform(tMs, cid) } else null
+                            )
+                            r.submitFramePlan(
+                                plan = initPlan,
+                                isPlaying = isPlaying,
+                                playbackSpeed = playbackSpeed,
+                                project = project,
+                                selectedClipId = selectedClipId,
+                                cachedTransformLookup = lookupTransform
+                            )
+                        }
                         glView.setRenderer(renderer)
+                        glView.setContinuousRender(isPlaying)
                         glPair = glView to renderer
                         glView
                     },
                     update = { _ ->
-                        // Render scheduling handled cleanly by LaunchedEffect & OES onFrameAvailableListener
+                        // Render scheduling handled via Choreographer VSync loop & submitFramePlan
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -335,6 +435,7 @@ fun VideoMonitorCanvas(
             DisposableEffect(hardwareAccelerationEnabled) {
                 onDispose {
                     glPair?.let { (glView, renderer) ->
+                        glView.setContinuousRender(false)
                         glView.queueEvent { renderer.releaseOnGlThread() }
                         glView.shutdown()
                     }
@@ -342,169 +443,295 @@ fun VideoMonitorCanvas(
                 }
             }
 
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                @Suppress("UNUSED_VARIABLE")
-                val rev = frameRevision
-                val canvasW = size.width
-                val canvasH = size.height
-
-                val glHandlesBasePass = hardwareAccelerationEnabled &&
+            // Isolated Compose overlay Canvas (zero recomposition & zero Main-Thread GL-layer work during playback)
+            val canvasTimeState = remember(currentTimeMsFlow) {
+                mutableLongStateOf(currentTimeMsProvider())
+            }
+            val hasComposeOnlyLayers = remember(project) {
+                var needsCompose = false
+                for (track in project.tracks) {
+                    if (!track.isVisible) continue
+                    for (clip in track.clips) {
+                        if (clip.type == ClipType.CAMERA) continue
+                        val isGlType = clip.type == ClipType.VIDEO_SAMPLE ||
+                            clip.type == ClipType.COLOR_BG ||
+                            clip.type == ClipType.LIGHT
+                        if (!isGlType || clip.masks.isNotEmpty() || clip.effects.any { it.isEnabled } || clip.motionBlur.enabled) {
+                            needsCompose = true
+                            break
+                        }
+                    }
+                    if (needsCompose) break
+                }
+                needsCompose
+            }
+            val allGlCompatible = remember(project, selectedClipId, hardwareAccelerationEnabled, activeBackend, isPlaying, hasComposeOnlyLayers) {
+                hardwareAccelerationEnabled &&
                     activeBackend == HardwareBackend.GLES20_GPU &&
-                    framePlan.layers.any { it.isRenderableByGlBasePass }
+                    isPlaying &&
+                    !hasComposeOnlyLayers &&
+                    selectedClipId == null
+            }
+            val selectedClipObj = remember(project, selectedClipId) {
+                selectedClipId?.let { project.findClip(it) }
+            }
+            val selectionHudStaticDuringPlay = remember(project, selectedClipObj, hardwareAccelerationEnabled, activeBackend, isPlaying, hasComposeOnlyLayers) {
+                if (!hardwareAccelerationEnabled || activeBackend != HardwareBackend.GLES20_GPU || !isPlaying || hasComposeOnlyLayers || selectedClipObj == null) {
+                    false
+                } else {
+                    val camStatic = project.tracks.none { tr ->
+                        tr.isVisible && tr.clips.any { it.type == ClipType.CAMERA && it.keyframeTracks.isNotEmpty() }
+                    }
+                    camStatic &&
+                        selectedClipObj.keyframeTracks.isEmpty() &&
+                        selectedClipObj.parentClipId == null &&
+                        (selectedClipObj.inTransition == null || selectedClipObj.inTransition.type == com.example.model.TransitionType.NONE)
+                }
+            }
 
-                val activeCamera = framePlan.activeCamera
+            if (currentTimeMsFlow != null) {
+                LaunchedEffect(currentTimeMsFlow, allGlCompatible, selectionHudStaticDuringPlay) {
+                    if (!allGlCompatible && !selectionHudStaticDuringPlay) {
+                        currentTimeMsFlow.collect { canvasTimeState.longValue = it }
+                    }
+                }
+            } else {
+                canvasTimeState.longValue = currentTimeMs
+            }
 
-                fun DrawScope.renderScenePass() {
-                    for (layer in framePlan.layers) {
-                        val clip = layer.clip
-                        val transform = layer.worldTransform
-                        val isSelected = layer.isSelected
-                        val clipColorFilter = layer.colorFilter
-                        val wipeFraction = layer.wipeFraction
-                        val effScaleX = layer.effectiveScaleX
-                        val effScaleY = layer.effectiveScaleY
+            if (!allGlCompatible) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    @Suppress("UNUSED_VARIABLE")
+                    val rev = frameRevision
+                    val drawTimeMs = if (selectionHudStaticDuringPlay) {
+                        selectedClipObj?.startTimeMs ?: 0L
+                    } else {
+                        canvasTimeState.longValue
+                    }
+                    val framePlan = activePipeline.buildFramePlan(
+                        project = project,
+                        currentTimeMs = drawTimeMs,
+                        selectedClipId = selectedClipId,
+                        cachedTransformLookup = if (lookupTransform != null) { cid -> lookupTransform(drawTimeMs, cid) } else null
+                    )
+                    val canvasW = size.width
+                    val canvasH = size.height
 
-                        val centerX = canvasW / 2f + transform.positionX + layer.transitionOffsetXRatio * canvasW
-                        val centerY = canvasH / 2f + transform.positionY + layer.transitionOffsetYRatio * canvasH
+                    val glHandlesBasePass = hardwareAccelerationEnabled &&
+                        activeBackend == HardwareBackend.GLES20_GPU &&
+                        framePlan.layers.any { it.isRenderableByGlBasePass }
 
-                        // Draw visual parent link line when parent exists
-                        val parentId = clip.parentClipId
-                        if (parentId != null) {
-                            val parentClip = project.findClip(parentId)
-                            val showLine = (parentClip?.nullConfig?.showLinkLines != false) || isSelected || parentId == selectedClipId
-                            if (parentClip != null && showLine) {
-                                val parentT = KeyframeEvaluator.evaluateClipWorldTransform(parentClip, project, currentTimeMs)
-                                val px = canvasW / 2f + parentT.positionX
-                                val py = canvasH / 2f + parentT.positionY
-                                drawLine(
-                                    color = Color(parentClip.nullConfig?.markerColorHex ?: 0xFFFFFFFF).copy(alpha = 0.65f),
-                                    start = Offset(px, py),
-                                    end = Offset(centerX, centerY),
-                                    strokeWidth = 1.6.dp.toPx(),
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                                )
+                    val activeCamera = framePlan.activeCamera
+
+                    fun DrawScope.renderScenePass() {
+                        for (layer in framePlan.layers) {
+                            val clip = layer.clip
+                            val transform = layer.worldTransform
+                            val isSelected = layer.isSelected
+                            val clipColorFilter = layer.colorFilter
+                            val wipeFraction = layer.wipeFraction
+                            val effScaleX = layer.effectiveScaleX
+                            val effScaleY = layer.effectiveScaleY
+
+                            val centerX = canvasW / 2f + transform.positionX + layer.transitionOffsetXRatio * canvasW
+                            val centerY = canvasH / 2f + transform.positionY + layer.transitionOffsetYRatio * canvasH
+
+                            // Draw visual parent link line when parent exists
+                            val parentId = clip.parentClipId
+                            if (parentId != null) {
+                                val parentClip = project.findClip(parentId)
+                                val showLine = (parentClip?.nullConfig?.showLinkLines != false) || isSelected || parentId == selectedClipId
+                                if (parentClip != null && showLine) {
+                                    val parentT = KeyframeEvaluator.evaluateClipWorldTransform(parentClip, project, drawTimeMs)
+                                    val px = canvasW / 2f + parentT.positionX
+                                    val py = canvasH / 2f + parentT.positionY
+                                    drawLine(
+                                        color = Color(parentClip.nullConfig?.markerColorHex ?: 0xFFFFFFFF).copy(alpha = 0.65f),
+                                        start = Offset(px, py),
+                                        end = Offset(centerX, centerY),
+                                        strokeWidth = 1.6.dp.toPx(),
+                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                    )
+                                }
                             }
-                        }
 
-                        val boundsSize = computeClipBounds(
-                            clip = clip,
-                            currentTimeMs = currentTimeMs,
-                            sourceTimeMs = layer.sourceTimeMs,
-                            canvasW = canvasW,
-                            canvasH = canvasH,
-                            clipBitmaps = clipBitmaps,
-                            activePipeline = activePipeline,
-                            previewScale = previewRenderScale,
-                            textMeasurer = textMeasurer,
-                            textLayoutCache = textLayoutCache,
-                            useProxies = useProxies
-                        )
-                        val bw = boundsSize.width.coerceAtLeast(16f)
-                        val bh = boundsSize.height.coerceAtLeast(16f)
+                            val boundsSize = computeClipBounds(
+                                clip = clip,
+                                currentTimeMs = drawTimeMs,
+                                sourceTimeMs = layer.sourceTimeMs,
+                                canvasW = canvasW,
+                                canvasH = canvasH,
+                                clipBitmaps = clipBitmaps,
+                                activePipeline = activePipeline,
+                                previewScale = previewRenderScale,
+                                textMeasurer = textMeasurer,
+                                textLayoutCache = textLayoutCache,
+                                useProxies = useProxies
+                            )
+                            val bw = boundsSize.width.coerceAtLeast(16f)
+                            val bh = boundsSize.height.coerceAtLeast(16f)
 
-                        val effectiveTransform = transform.copy(
-                            opacity = layer.effectiveAlpha
-                        )
-                        val resolvedBlend = resolveComposeBlendMode(clip)
-                        val preferredUri = if (useProxies && !clip.proxyUri.isNullOrBlank()) clip.proxyUri else clip.mediaUri
-                        val glTextureReady = if (clip.type == ClipType.VIDEO_SAMPLE && !preferredUri.isNullOrBlank()) {
-                            activePipeline.isOesActive(preferredUri) ||
-                                activePipeline.getFrameImageBitmapForClip(
-                                    clip = clip,
-                                    sourceTimeMs = layer.sourceTimeMs,
-                                    useProxies = useProxies,
-                                    previewScale = previewRenderScale,
-                                    resourceBitmaps = clipBitmaps
-                                ) != null
-                        } else {
-                            true
-                        }
-                        val skipDrawBecauseGlRendered = glHandlesBasePass && layer.isRenderableByGlBasePass && glTextureReady
+                            val effectiveTransform = transform.copy(
+                                opacity = layer.effectiveAlpha
+                            )
+                            val resolvedBlend = resolveComposeBlendMode(clip)
+                            val preferredUri = if (useProxies && !clip.proxyUri.isNullOrBlank()) clip.proxyUri else clip.mediaUri
+                            val glTextureReady = if (clip.type == ClipType.VIDEO_SAMPLE && !preferredUri.isNullOrBlank()) {
+                                activePipeline.isOesActive(preferredUri) ||
+                                    com.example.engine.GifFrameDecoder.getCachedSequence(preferredUri, previewRenderScale.maxEdgePx) != null ||
+                                    GpuTexturePool.getCachedPreviewFrame(
+                                        uriString = preferredUri,
+                                        timeBucketMs = 0L,
+                                        maxEdgePx = previewRenderScale.maxEdgePx
+                                    ) != null
+                            } else {
+                                true
+                            }
+                            val skipDrawBecauseGlRendered = glHandlesBasePass && layer.isRenderableByGlBasePass && glTextureReady
 
-                        // Motion Blur directional ghost passes (Compose pass only when not handled by GL)
-                        if (!skipDrawBecauseGlRendered && clip.motionBlur.enabled && (abs(layer.motionBlurVelDx) > 0.4f || abs(layer.motionBlurVelDy) > 0.4f)) {
-                            val steps = 3
-                            for (step in 1..steps) {
-                                val frac = step.toFloat() / steps.toFloat()
-                                val ghostAlpha = (effectiveTransform.opacity * clip.motionBlur.intensity * 0.24f / step).coerceIn(0f, 0.5f)
-                                val ghostT = effectiveTransform.copy(opacity = ghostAlpha)
-                                translate(
-                                    left = centerX - layer.motionBlurVelDx * frac * clip.motionBlur.intensity + transform.pivotX,
-                                    top = centerY - layer.motionBlurVelDy * frac * clip.motionBlur.intensity + transform.pivotY
-                                ) {
-                                    rotate(degrees = transform.rotation) {
-                                        scale(scaleX = effScaleX, scaleY = effScaleY) {
-                                            translate(left = -transform.pivotX, top = -transform.pivotY) {
-                                                clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
-                                                    drawClipLayerContent(
-                                                        context = context,
-                                                        clip = clip,
-                                                        currentTimeMs = currentTimeMs,
-                                                        sourceTimeMs = layer.sourceTimeMs,
-                                                        canvasW = canvasW,
-                                                        canvasH = canvasH,
-                                                        clipBitmaps = clipBitmaps,
-                                                        activePipeline = activePipeline,
-                                                        previewScale = previewRenderScale,
-                                                        clipColorFilter = clipColorFilter,
-                                                        transform = ghostT,
-                                                        textMeasurer = textMeasurer,
-                                                        textLayoutCache = textLayoutCache,
-                                                        useProxies = useProxies
-                                                    )
+                            // Motion Blur directional ghost passes (Compose pass only when not handled by GL)
+                            if (!skipDrawBecauseGlRendered && clip.motionBlur.enabled && (abs(layer.motionBlurVelDx) > 0.4f || abs(layer.motionBlurVelDy) > 0.4f)) {
+                                val steps = 3
+                                for (step in 1..steps) {
+                                    val frac = step.toFloat() / steps.toFloat()
+                                    val ghostAlpha = (effectiveTransform.opacity * clip.motionBlur.intensity * 0.24f / step).coerceIn(0f, 0.5f)
+                                    val ghostT = effectiveTransform.copy(opacity = ghostAlpha)
+                                    translate(
+                                        left = centerX - layer.motionBlurVelDx * frac * clip.motionBlur.intensity + transform.pivotX,
+                                        top = centerY - layer.motionBlurVelDy * frac * clip.motionBlur.intensity + transform.pivotY
+                                    ) {
+                                        rotate(degrees = transform.rotation) {
+                                            scale(scaleX = effScaleX, scaleY = effScaleY) {
+                                                translate(left = -transform.pivotX, top = -transform.pivotY) {
+                                                    clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
+                                                        drawClipLayerContent(
+                                                            context = context,
+                                                            clip = clip,
+                                                            currentTimeMs = drawTimeMs,
+                                                            sourceTimeMs = layer.sourceTimeMs,
+                                                            canvasW = canvasW,
+                                                            canvasH = canvasH,
+                                                            clipBitmaps = clipBitmaps,
+                                                            activePipeline = activePipeline,
+                                                            previewScale = previewRenderScale,
+                                                            clipColorFilter = clipColorFilter,
+                                                            transform = ghostT,
+                                                            textMeasurer = textMeasurer,
+                                                            textLayoutCache = textLayoutCache,
+                                                            useProxies = useProxies
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        // Main layer render with Pivot-anchored rotation/scale + BlendMode layer
-                        translate(
-                            left = centerX + transform.pivotX,
-                            top = centerY + transform.pivotY
-                        ) {
-                            rotate(degrees = transform.rotation) {
-                                scale(scaleX = effScaleX, scaleY = effScaleY) {
-                                    translate(left = -transform.pivotX, top = -transform.pivotY) {
-                                        if (!skipDrawBecauseGlRendered) {
-                                            val layerPaint = if (resolvedBlend != BlendMode.SrcOver) {
-                                                Paint().apply { blendMode = resolvedBlend }
-                                            } else null
-                                            if (layerPaint != null) {
-                                                drawContext.canvas.saveLayer(
-                                                    Rect(-bw, -bh, bw, bh),
-                                                    layerPaint
-                                                )
-                                            }
-                                            try {
-                                                val enabledMask = clip.masks.firstOrNull { it.isEnabled }
-                                                if (enabledMask != null) {
-                                                    val evaluatedMask = MaskCompositor.evaluateMask(
-                                                        mask = enabledMask,
-                                                        currentTimeMs = currentTimeMs,
-                                                        clipStartTimeMs = clip.startTimeMs,
-                                                        clipWidth = bw,
-                                                        clipHeight = bh
+                            // Main layer render with Pivot-anchored rotation/scale + BlendMode layer
+                            translate(
+                                left = centerX + transform.pivotX,
+                                top = centerY + transform.pivotY
+                            ) {
+                                rotate(degrees = transform.rotation) {
+                                    scale(scaleX = effScaleX, scaleY = effScaleY) {
+                                        translate(left = -transform.pivotX, top = -transform.pivotY) {
+                                            if (!skipDrawBecauseGlRendered) {
+                                                val layerPaint = if (resolvedBlend != BlendMode.SrcOver) {
+                                                    Paint().apply { blendMode = resolvedBlend }
+                                                } else null
+                                                if (layerPaint != null) {
+                                                    drawContext.canvas.saveLayer(
+                                                        Rect(-bw, -bh, bw, bh),
+                                                        layerPaint
                                                     )
-                                                    val transformedMaskPath = Path().apply {
-                                                        addPath(evaluatedMask.path)
-                                                        val maskMatrix = androidx.compose.ui.graphics.Matrix()
-                                                        maskMatrix.translate(evaluatedMask.positionX, evaluatedMask.positionY)
-                                                        maskMatrix.rotateZ(evaluatedMask.rotation)
-                                                        transform(maskMatrix)
-                                                    }
-                                                    val maskedTransform = effectiveTransform.copy(
-                                                        opacity = (effectiveTransform.opacity * evaluatedMask.opacity).coerceIn(0f, 1f)
-                                                    )
+                                                }
+                                                try {
+                                                    val enabledMask = clip.masks.firstOrNull { it.isEnabled }
+                                                    if (enabledMask != null) {
+                                                        val evaluatedMask = MaskCompositor.evaluateMask(
+                                                            mask = enabledMask,
+                                                            currentTimeMs = drawTimeMs,
+                                                            clipStartTimeMs = clip.startTimeMs,
+                                                            clipWidth = bw,
+                                                            clipHeight = bh
+                                                        )
+                                                        val transformedMaskPath = Path().apply {
+                                                            addPath(evaluatedMask.path)
+                                                            val maskMatrix = androidx.compose.ui.graphics.Matrix()
+                                                            maskMatrix.translate(evaluatedMask.positionX, evaluatedMask.positionY)
+                                                            maskMatrix.rotateZ(evaluatedMask.rotation)
+                                                            transform(maskMatrix)
+                                                        }
+                                                        val maskedTransform = effectiveTransform.copy(
+                                                            opacity = (effectiveTransform.opacity * evaluatedMask.opacity).coerceIn(0f, 1f)
+                                                        )
 
-                                                    clipPath(transformedMaskPath) {
+                                                        clipPath(transformedMaskPath) {
+                                                            clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
+                                                                drawClipLayerContent(
+                                                                    context = context,
+                                                                    clip = clip,
+                                                                    currentTimeMs = drawTimeMs,
+                                                                    sourceTimeMs = layer.sourceTimeMs,
+                                                                    canvasW = canvasW,
+                                                                    canvasH = canvasH,
+                                                                    clipBitmaps = clipBitmaps,
+                                                                    activePipeline = activePipeline,
+                                                                    previewScale = previewRenderScale,
+                                                                    clipColorFilter = clipColorFilter,
+                                                                    transform = maskedTransform,
+                                                                    textMeasurer = textMeasurer,
+                                                                    textLayoutCache = textLayoutCache,
+                                                                    useProxies = useProxies
+                                                                )
+                                                                clip.effects.filter { it.isEnabled }.forEach { fx ->
+                                                                    EffectRenderer.run {
+                                                                        drawEffectOverlay(
+                                                                            effect = fx,
+                                                                            canvasW = bw,
+                                                                            canvasH = bh,
+                                                                            currentTimeMs = drawTimeMs
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        if (evaluatedMask.borderWidthPx > 0.5f) {
+                                                            drawPath(
+                                                                path = transformedMaskPath,
+                                                                color = Color(evaluatedMask.borderColorHex).copy(alpha = evaluatedMask.opacity.coerceIn(0f, 1f)),
+                                                                style = Stroke(width = evaluatedMask.borderWidthPx)
+                                                            )
+                                                        }
+
+                                                        if (isSelected) {
+                                                            drawPath(
+                                                                path = transformedMaskPath,
+                                                                color = palette.accentSecondary,
+                                                                style = Stroke(
+                                                                    width = 2.dp.toPx(),
+                                                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+                                                                )
+                                                            )
+                                                            if (enabledMask.shapeType == MaskShapeType.FREEFORM_POLYGON) {
+                                                                enabledMask.vertices.forEach { v ->
+                                                                    val pt = Offset(
+                                                                        v.x * evaluatedMask.scaleX + evaluatedMask.positionX,
+                                                                        v.y * evaluatedMask.scaleY + evaluatedMask.positionY
+                                                                    )
+                                                                    drawCircle(Color.White, 5.dp.toPx(), pt)
+                                                                    drawCircle(palette.accentSecondary, 5.dp.toPx(), pt, style = Stroke(2.dp.toPx()))
+                                                                }
+                                                            }
+                                                        }
+                                                    } else {
                                                         clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
                                                             drawClipLayerContent(
                                                                 context = context,
                                                                 clip = clip,
-                                                                currentTimeMs = currentTimeMs,
+                                                                currentTimeMs = drawTimeMs,
                                                                 sourceTimeMs = layer.sourceTimeMs,
                                                                 canvasW = canvasW,
                                                                 canvasH = canvasH,
@@ -512,7 +739,7 @@ fun VideoMonitorCanvas(
                                                                 activePipeline = activePipeline,
                                                                 previewScale = previewRenderScale,
                                                                 clipColorFilter = clipColorFilter,
-                                                                transform = maskedTransform,
+                                                                transform = effectiveTransform,
                                                                 textMeasurer = textMeasurer,
                                                                 textLayoutCache = textLayoutCache,
                                                                 useProxies = useProxies
@@ -523,176 +750,118 @@ fun VideoMonitorCanvas(
                                                                         effect = fx,
                                                                         canvasW = bw,
                                                                         canvasH = bh,
-                                                                        currentTimeMs = currentTimeMs
+                                                                        currentTimeMs = drawTimeMs
                                                                     )
                                                                 }
                                                             }
                                                         }
                                                     }
-
-                                                    if (evaluatedMask.borderWidthPx > 0.5f) {
-                                                        drawPath(
-                                                            path = transformedMaskPath,
-                                                            color = Color(evaluatedMask.borderColorHex).copy(alpha = evaluatedMask.opacity.coerceIn(0f, 1f)),
-                                                            style = Stroke(width = evaluatedMask.borderWidthPx)
-                                                        )
-                                                    }
-
-                                                    if (isSelected) {
-                                                        drawPath(
-                                                            path = transformedMaskPath,
-                                                            color = palette.accentSecondary,
-                                                            style = Stroke(
-                                                                width = 2.dp.toPx(),
-                                                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
-                                                            )
-                                                        )
-                                                        if (enabledMask.shapeType == MaskShapeType.FREEFORM_POLYGON) {
-                                                            enabledMask.vertices.forEach { v ->
-                                                                val pt = Offset(
-                                                                    v.x * evaluatedMask.scaleX + evaluatedMask.positionX,
-                                                                    v.y * evaluatedMask.scaleY + evaluatedMask.positionY
-                                                                )
-                                                                drawCircle(Color.White, 5.dp.toPx(), pt)
-                                                                drawCircle(palette.accentSecondary, 5.dp.toPx(), pt, style = Stroke(2.dp.toPx()))
-                                                            }
-                                                        }
-                                                    }
-                                                } else {
-                                                    clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
-                                                        drawClipLayerContent(
-                                                            context = context,
-                                                            clip = clip,
-                                                            currentTimeMs = currentTimeMs,
-                                                            sourceTimeMs = layer.sourceTimeMs,
-                                                            canvasW = canvasW,
-                                                            canvasH = canvasH,
-                                                            clipBitmaps = clipBitmaps,
-                                                            activePipeline = activePipeline,
-                                                            previewScale = previewRenderScale,
-                                                            clipColorFilter = clipColorFilter,
-                                                            transform = effectiveTransform,
-                                                            textMeasurer = textMeasurer,
-                                                            textLayoutCache = textLayoutCache,
-                                                            useProxies = useProxies
-                                                        )
-                                                        clip.effects.filter { it.isEnabled }.forEach { fx ->
-                                                            EffectRenderer.run {
-                                                                drawEffectOverlay(
-                                                                    effect = fx,
-                                                                    canvasW = bw,
-                                                                    canvasH = bh,
-                                                                    currentTimeMs = currentTimeMs
-                                                                )
-                                                            }
-                                                        }
+                                                } finally {
+                                                    if (layerPaint != null) {
+                                                        drawContext.canvas.restore()
                                                     }
                                                 }
-                                            } finally {
-                                                if (layerPaint != null) {
-                                                    drawContext.canvas.restore()
+                                            }
+
+                                            // Selection Bounding Box & Pivot Reticle (always rendered on Compose HUD overlay)
+                                            if (isSelected) {
+                                                val bboxW = when (clip.type) {
+                                                    ClipType.SHAPE, ClipType.STICKER -> 150.dp.toPx()
+                                                    ClipType.MODEL_3D -> 185.dp.toPx()
+                                                    ClipType.NULL_OBJECT, ClipType.LIGHT -> 74.dp.toPx()
+                                                    else -> bw.coerceAtMost(canvasW * 0.92f)
                                                 }
+                                                val bboxH = when (clip.type) {
+                                                    ClipType.SHAPE, ClipType.STICKER -> 150.dp.toPx()
+                                                    ClipType.MODEL_3D -> 185.dp.toPx()
+                                                    ClipType.NULL_OBJECT, ClipType.LIGHT -> 74.dp.toPx()
+                                                    else -> bh.coerceAtMost(canvasH * 0.85f)
+                                                }
+                                                val halfBw = bboxW / 2f
+                                                val halfBh = bboxH / 2f
+
+                                                drawRect(
+                                                    color = palette.accentPrimary,
+                                                    topLeft = Offset(-halfBw, -halfBh),
+                                                    size = Size(bboxW, bboxH),
+                                                    style = Stroke(width = 2.dp.toPx())
+                                                )
+
+                                                val handleR = 6.dp.toPx()
+                                                drawCircle(Color.White, handleR, Offset(-halfBw, -halfBh))
+                                                drawCircle(palette.accentPrimary, handleR, Offset(-halfBw, -halfBh), style = Stroke(2f))
+                                                drawCircle(Color.White, handleR, Offset(halfBw, -halfBh))
+                                                drawCircle(palette.accentPrimary, handleR, Offset(halfBw, -halfBh), style = Stroke(2f))
+                                                drawCircle(Color.White, handleR, Offset(-halfBw, halfBh))
+                                                drawCircle(palette.accentPrimary, handleR, Offset(-halfBw, halfBh), style = Stroke(2f))
+                                                drawCircle(Color.White, handleR, Offset(halfBw, halfBh))
+                                                drawCircle(palette.accentPrimary, handleR, Offset(halfBw, halfBh), style = Stroke(2f))
+
+                                                val rotHandleY = -halfBh - 28.dp.toPx()
+                                                drawLine(
+                                                    color = palette.accentPrimary,
+                                                    start = Offset(0f, -halfBh),
+                                                    end = Offset(0f, rotHandleY),
+                                                    strokeWidth = 2f
+                                                )
+                                                drawCircle(Color.White, handleR + 2f, Offset(0f, rotHandleY))
+                                                drawCircle(palette.accentTertiary, handleR + 2f, Offset(0f, rotHandleY), style = Stroke(2f))
+
+                                                // Draw Pivot Point Target Reticle at (pivotX, pivotY)
+                                                val piv = Offset(transform.pivotX, transform.pivotY)
+                                                drawCircle(palette.accentTertiary.copy(alpha = 0.25f), 11.dp.toPx(), piv)
+                                                drawCircle(palette.accentTertiary, 7.dp.toPx(), piv, style = Stroke(2.dp.toPx()))
+                                                drawLine(palette.accentTertiary, piv + Offset(-11.dp.toPx(), 0f), piv + Offset(11.dp.toPx(), 0f), strokeWidth = 2f)
+                                                drawLine(palette.accentTertiary, piv + Offset(0f, -11.dp.toPx()), piv + Offset(0f, 11.dp.toPx()), strokeWidth = 2f)
                                             }
-                                        }
-
-                                        // Selection Bounding Box & Pivot Reticle (always rendered on Compose HUD overlay)
-                                        if (isSelected) {
-                                            val bboxW = when (clip.type) {
-                                                ClipType.SHAPE, ClipType.STICKER -> 150.dp.toPx()
-                                                ClipType.MODEL_3D -> 185.dp.toPx()
-                                                ClipType.NULL_OBJECT, ClipType.LIGHT -> 74.dp.toPx()
-                                                else -> bw.coerceAtMost(canvasW * 0.92f)
-                                            }
-                                            val bboxH = when (clip.type) {
-                                                ClipType.SHAPE, ClipType.STICKER -> 150.dp.toPx()
-                                                ClipType.MODEL_3D -> 185.dp.toPx()
-                                                ClipType.NULL_OBJECT, ClipType.LIGHT -> 74.dp.toPx()
-                                                else -> bh.coerceAtMost(canvasH * 0.85f)
-                                            }
-                                            val halfBw = bboxW / 2f
-                                            val halfBh = bboxH / 2f
-
-                                            drawRect(
-                                                color = palette.accentPrimary,
-                                                topLeft = Offset(-halfBw, -halfBh),
-                                                size = Size(bboxW, bboxH),
-                                                style = Stroke(width = 2.dp.toPx())
-                                            )
-
-                                            val handleR = 6.dp.toPx()
-                                            drawCircle(Color.White, handleR, Offset(-halfBw, -halfBh))
-                                            drawCircle(palette.accentPrimary, handleR, Offset(-halfBw, -halfBh), style = Stroke(2f))
-                                            drawCircle(Color.White, handleR, Offset(halfBw, -halfBh))
-                                            drawCircle(palette.accentPrimary, handleR, Offset(halfBw, -halfBh), style = Stroke(2f))
-                                            drawCircle(Color.White, handleR, Offset(-halfBw, halfBh))
-                                            drawCircle(palette.accentPrimary, handleR, Offset(-halfBw, halfBh), style = Stroke(2f))
-                                            drawCircle(Color.White, handleR, Offset(halfBw, halfBh))
-                                            drawCircle(palette.accentPrimary, handleR, Offset(halfBw, halfBh), style = Stroke(2f))
-
-                                            val rotHandleY = -halfBh - 28.dp.toPx()
-                                            drawLine(
-                                                color = palette.accentPrimary,
-                                                start = Offset(0f, -halfBh),
-                                                end = Offset(0f, rotHandleY),
-                                                strokeWidth = 2f
-                                            )
-                                            drawCircle(Color.White, handleR + 2f, Offset(0f, rotHandleY))
-                                            drawCircle(palette.accentTertiary, handleR + 2f, Offset(0f, rotHandleY), style = Stroke(2f))
-
-                                            // Draw Pivot Point Target Reticle at (pivotX, pivotY)
-                                            val piv = Offset(transform.pivotX, transform.pivotY)
-                                            drawCircle(palette.accentTertiary.copy(alpha = 0.25f), 11.dp.toPx(), piv)
-                                            drawCircle(palette.accentTertiary, 7.dp.toPx(), piv, style = Stroke(2.dp.toPx()))
-                                            drawLine(palette.accentTertiary, piv + Offset(-11.dp.toPx(), 0f), piv + Offset(11.dp.toPx(), 0f), strokeWidth = 2f)
-                                            drawLine(palette.accentTertiary, piv + Offset(0f, -11.dp.toPx()), piv + Offset(0f, 11.dp.toPx()), strokeWidth = 2f)
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                if (activeCamera.isActive) {
-                    translate(left = canvasW / 2f, top = canvasH / 2f) {
-                        rotate(degrees = -activeCamera.rollDegrees) {
-                            scale(scaleX = activeCamera.zoom, scaleY = activeCamera.zoom) {
-                                translate(left = -canvasW / 2f - activeCamera.panX, top = -canvasH / 2f - activeCamera.panY) {
-                                    renderScenePass()
+                    if (activeCamera.isActive) {
+                        translate(left = canvasW / 2f, top = canvasH / 2f) {
+                            rotate(degrees = -activeCamera.rollDegrees) {
+                                scale(scaleX = activeCamera.zoom, scaleY = activeCamera.zoom) {
+                                    translate(left = -canvasW / 2f - activeCamera.panX, top = -canvasH / 2f - activeCamera.panY) {
+                                        renderScenePass()
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (activeCamera.vignette > 0.01f) {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = (0.72f * activeCamera.vignette).coerceIn(0f, 0.9f))
+                        if (activeCamera.vignette > 0.01f) {
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = (0.72f * activeCamera.vignette).coerceIn(0f, 0.9f))
+                                    ),
+                                    center = Offset(canvasW / 2f, canvasH / 2f),
+                                    radius = maxOf(canvasW, canvasH) * 0.65f
                                 ),
-                                center = Offset(canvasW / 2f, canvasH / 2f),
-                                radius = maxOf(canvasW, canvasH) * 0.65f
-                            ),
-                            topLeft = Offset.Zero,
-                            size = Size(canvasW, canvasH)
-                        )
+                                topLeft = Offset.Zero,
+                                size = Size(canvasW, canvasH)
+                            )
+                        }
+                        val camSelected = activeCamera.activeCameraClipId == selectedClipId
+                        if (camSelected || !isPlaying) {
+                            val inset = 14.dp.toPx()
+                            val arm = 18.dp.toPx()
+                            val hudColor = palette.accentPrimary.copy(alpha = if (camSelected) 0.9f else 0.35f)
+                            drawLine(hudColor, Offset(inset, inset), Offset(inset + arm, inset), strokeWidth = 2.dp.toPx())
+                            drawLine(hudColor, Offset(inset, inset), Offset(inset, inset + arm), strokeWidth = 2.dp.toPx())
+                            drawLine(hudColor, Offset(canvasW - inset, inset), Offset(canvasW - inset - arm, inset), strokeWidth = 2.dp.toPx())
+                            drawLine(hudColor, Offset(canvasW - inset, inset), Offset(canvasW - inset, inset + arm), strokeWidth = 2.dp.toPx())
+                            drawLine(hudColor, Offset(inset, canvasH - inset), Offset(inset + arm, canvasH - inset), strokeWidth = 2.dp.toPx())
+                            drawLine(hudColor, Offset(inset, canvasH - inset), Offset(inset, canvasH - inset - arm), strokeWidth = 2.dp.toPx())
+                            drawLine(hudColor, Offset(canvasW - inset, canvasH - inset), Offset(canvasW - inset - arm, canvasH - inset), strokeWidth = 2.dp.toPx())
+                            drawLine(hudColor, Offset(canvasW - inset, canvasH - inset), Offset(canvasW - inset, canvasH - inset - arm), strokeWidth = 2.dp.toPx())
+                        }
+                    } else {
+                        renderScenePass()
                     }
-                    val camSelected = activeCamera.activeCameraClipId == selectedClipId
-                    if (camSelected || !isPlaying) {
-                        val inset = 14.dp.toPx()
-                        val arm = 18.dp.toPx()
-                        val hudColor = palette.accentPrimary.copy(alpha = if (camSelected) 0.9f else 0.35f)
-                        drawLine(hudColor, Offset(inset, inset), Offset(inset + arm, inset), strokeWidth = 2.dp.toPx())
-                        drawLine(hudColor, Offset(inset, inset), Offset(inset, inset + arm), strokeWidth = 2.dp.toPx())
-                        drawLine(hudColor, Offset(canvasW - inset, inset), Offset(canvasW - inset - arm, inset), strokeWidth = 2.dp.toPx())
-                        drawLine(hudColor, Offset(canvasW - inset, inset), Offset(canvasW - inset, inset + arm), strokeWidth = 2.dp.toPx())
-                        drawLine(hudColor, Offset(inset, canvasH - inset), Offset(inset + arm, canvasH - inset), strokeWidth = 2.dp.toPx())
-                        drawLine(hudColor, Offset(inset, canvasH - inset), Offset(inset, canvasH - inset - arm), strokeWidth = 2.dp.toPx())
-                        drawLine(hudColor, Offset(canvasW - inset, canvasH - inset), Offset(canvasW - inset - arm, canvasH - inset), strokeWidth = 2.dp.toPx())
-                        drawLine(hudColor, Offset(canvasW - inset, canvasH - inset), Offset(canvasW - inset, canvasH - inset - arm), strokeWidth = 2.dp.toPx())
-                    }
-                } else {
-                    renderScenePass()
                 }
             }
         }
@@ -862,24 +1031,35 @@ private fun DrawScope.computeClipBounds(
 ): Size {
     return when (clip.type) {
         ClipType.VIDEO_SAMPLE -> {
-            val bmp = activePipeline.getFrameImageBitmapForClip(
+            val preferredUri = if (useProxies && !clip.proxyUri.isNullOrBlank()) clip.proxyUri else clip.mediaUri
+            val ratio = if (!preferredUri.isNullOrBlank()) {
+                val vidMeta = com.example.engine.gpu.SequentialVideoDecoder.getCachedMetadata(preferredUri)
+                if (vidMeta != null && vidMeta.displayHeight > 0) {
+                    vidMeta.displayWidth.toFloat() / vidMeta.displayHeight.toFloat()
+                } else {
+                    val gifSeq = com.example.engine.GifFrameDecoder.getCachedSequence(preferredUri, previewScale.maxEdgePx)
+                    if (gifSeq != null && gifSeq.height > 0) {
+                        gifSeq.width.toFloat() / gifSeq.height.toFloat()
+                    } else null
+                }
+            } else null
+            val resolvedRatio = ratio ?: activePipeline.getFrameImageBitmapForClip(
                 clip = clip,
                 sourceTimeMs = sourceTimeMs,
                 useProxies = useProxies,
                 previewScale = previewScale,
                 resourceBitmaps = clipBitmaps
-            )
-            if (bmp != null) {
-                val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+            )?.let { bmp -> bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f) }
+            if (resolvedRatio != null) {
                 val canvasRatio = canvasW / canvasH.coerceAtLeast(1f)
                 val dstW: Float
                 val dstH: Float
-                if (bmpRatio > canvasRatio) {
+                if (resolvedRatio > canvasRatio) {
                     dstW = canvasW
-                    dstH = canvasW / bmpRatio
+                    dstH = canvasW / resolvedRatio
                 } else {
                     dstH = canvasH
-                    dstW = canvasH * bmpRatio
+                    dstW = canvasH * resolvedRatio
                 }
                 Size(dstW, dstH)
             } else {

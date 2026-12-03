@@ -162,7 +162,16 @@ class HardwareRenderPipeline {
         var encounteredComposeOnlyLayer = false
         val layerPlans = mutableListOf<RenderLayerPlan>()
 
-        for (track in project.tracks) {
+        val orderedTracks = project.tracks.sortedBy { track ->
+            when (track.type) {
+                com.example.model.TrackType.MAIN_VIDEO -> 0
+                com.example.model.TrackType.OVERLAY -> 1
+                com.example.model.TrackType.TEXT_STICKER -> 2
+                com.example.model.TrackType.EFFECTS -> 3
+                com.example.model.TrackType.AUDIO -> 4
+            }
+        }
+        for (track in orderedTracks) {
             if (!track.isVisible) {
                 culledCount += track.clips.size
                 continue
@@ -364,8 +373,9 @@ class HardwareRenderPipeline {
                     clip.speedRampPoints.isEmpty() &&
                     !isOesFailed(targetUri)
 
-                if (handledByOes && isPlaying) {
-                    // Only ensure native clip FPS/metadata is known without stalling on glReadPixels.
+                if (handledByOes) {
+                    // OES MediaPlayer handles both paused frame-0 and active continuous playback directly on GL hardware;
+                    // probe lightweight container FPS without allocating a competing SequentialVideoDecoder MediaCodec.
                     GpuTexturePool.getClipMaxFps(appCtx, targetUri, isVideoHint = true)
                     continue
                 }

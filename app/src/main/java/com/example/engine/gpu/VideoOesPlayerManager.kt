@@ -65,6 +65,7 @@ class VideoOesPlayerManager(
         @Volatile var lastSyncedPlaying = false
         @Volatile var lastSeekSourceMs = Long.MIN_VALUE
         @Volatile var lastSyncWallMs = 0L
+        @Volatile var lastHardSeekWallMs = 0L
         @Volatile var lastSpeed = -1f
         @Volatile var lastAppliedSpeed = 1f
         @Volatile var player: MediaPlayer? = null
@@ -223,10 +224,12 @@ class VideoOesPlayerManager(
         }
         val seekDelta = abs(sourceTimeMs - estimatedPosMs)
         val needPausedSeek = !isPlaying && abs(sourceTimeMs - slot.lastSeekSourceMs) >= 12L
+        val cooldownElapsed = (nowMs - slot.lastSyncWallMs) > 450L
+        val loopedToStart = isPlaying && sourceTimeMs < 240L && estimatedPosMs > 900L
         val needPlayingResync = isPlaying && (
             slot.lastSeekSourceMs == Long.MIN_VALUE ||
-                seekDelta > 340L ||
-                sourceTimeMs < (estimatedPosMs - 140L)
+                loopedToStart ||
+                (cooldownElapsed && (seekDelta > 750L || sourceTimeMs < (estimatedPosMs - 450L)))
             )
 
         if (!needInitialPrepare && !playingChanged && !speedChanged && !needPausedSeek && !needPlayingResync) {
@@ -258,6 +261,8 @@ class VideoOesPlayerManager(
     ) {
         if (slot.player == null && !slot.preparing) {
             slot.preparing = true
+            // Release any idle offscreen MediaCodec session on this URI to avoid OEM codec pool contention
+            runCatching { SequentialVideoDecoder.releaseUri(slot.uriString) }
             val mp = MediaPlayer()
             try {
                 val parsed = Uri.parse(slot.uriString)
@@ -338,14 +343,27 @@ class VideoOesPlayerManager(
         if (released || !slot.prepared || slot.failed) return
         val maxDur = (slot.durationMs - 20L).coerceAtLeast(0L)
         val clampedMs = if (maxDur > 0L) sourceTimeMs.coerceIn(0L, maxDur) else sourceTimeMs.coerceAtLeast(0L)
+        val nowMs = System.currentTimeMillis()
 
         runCatching {
             if (isPlaying) {
                 val actualPos = runCatching { player.currentPosition.toLong() }.getOrDefault(clampedMs)
-                if (!slot.hasValidFrame || abs(actualPos - clampedMs) > 360L) {
-                    seekPlayerClosest(player, clampedMs)
+                val loopedBack = clampedMs < 240L && actualPos > 900L
+                val largeDrift = abs(actualPos - clampedMs) > 1500L && (nowMs - slot.lastHardSeekWallMs) > 1400L
+                val initialNonZeroStart = !player.isPlaying && !slot.hasValidFrame && clampedMs >= 600L
+
+                if (loopedBack || largeDrift || initialNonZeroStart) {
+                    if (initialNonZeroStart) {
+                        seekPlayerClosest(player, clampedMs)
+                    } else {
+                        seekPlayerSync(player, clampedMs)
+                    }
                     slot.lastSeekSourceMs = clampedMs
-                    slot.lastSyncWallMs = System.currentTimeMillis()
+                    slot.lastSyncWallMs = nowMs
+                    slot.lastHardSeekWallMs = nowMs
+                } else if (!player.isPlaying) {
+                    slot.lastSeekSourceMs = actualPos
+                    slot.lastSyncWallMs = nowMs
                 }
                 if (!player.isPlaying) {
                     player.start()
@@ -366,9 +384,17 @@ class VideoOesPlayerManager(
                 if (!slot.hasValidFrame || abs(actualPos - clampedMs) >= 12L) {
                     seekPlayerClosest(player, clampedMs)
                     slot.lastSeekSourceMs = clampedMs
-                    slot.lastSyncWallMs = System.currentTimeMillis()
+                    slot.lastSyncWallMs = nowMs
                 }
             }
+        }
+    }
+
+    private fun seekPlayerSync(player: MediaPlayer, targetMs: Long) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            player.seekTo(targetMs, MediaPlayer.SEEK_PREVIOUS_SYNC)
+        } else {
+            player.seekTo(targetMs.toInt())
         }
     }
 
