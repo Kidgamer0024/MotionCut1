@@ -35,7 +35,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -298,7 +297,7 @@ fun AuthScreen(
                 Box(modifier = Modifier.fillMaxSize()) {
                     Image(
                         painter = painterResource(id = R.drawable.drone_coastline),
-                        contentDescription = "MotionCut Studio Backdrop",
+                        contentDescription = "NovaCut Studio Backdrop",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -326,23 +325,23 @@ fun AuthScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = palette.accentPrimary.copy(alpha = 0.18f),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary),
-                                modifier = Modifier.size(42.dp)
+                                color = Color.Transparent,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.7f)),
+                                modifier = Modifier.size(44.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Videocam,
-                                        contentDescription = "MotionCut Logo",
-                                        tint = palette.accentPrimary,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
+                                Image(
+                                    painter = painterResource(id = R.drawable.novacut_app_icon),
+                                    contentDescription = "NovaCut Logo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
                             }
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = "MotionCut",
+                                        text = "NovaCut",
                                         style = MaterialTheme.typography.headlineSmall,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = palette.textPrimary

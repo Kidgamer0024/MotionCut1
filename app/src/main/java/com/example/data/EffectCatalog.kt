@@ -10,7 +10,7 @@ import java.util.Locale
  */
 object EffectCatalog {
 
-    val categories: List<String> = listOf(
+    private val curatedCategories: List<String> = listOf(
         "All",
         "Animated Backgrounds",
         "Filters",
@@ -25,22 +25,39 @@ object EffectCatalog {
         "Background"
     )
 
+    val categories: List<String> by lazy {
+        (curatedCategories + CsvEffectCatalogLoader.csvCategories).distinct()
+    }
+
     fun accentHexForCategory(category: String): Long = when (category) {
-        "Animated Backgrounds" -> 0xFF38BDF8
-        "Filters" -> 0xFF00E5FF
-        "Blur" -> 0xFF7DD3FC
-        "Lighting" -> 0xFFFFB020
-        "Glitch & Retro" -> 0xFFFF4D6D
-        "Motion & Shake" -> 0xFFD580FF
+        "Animated Backgrounds", "Backgrounds" -> 0xFF38BDF8
+        "Filters", "Color & Grading" -> 0xFF00E5FF
+        "Blur", "Blur & Focus" -> 0xFF7DD3FC
+        "Lighting", "Light & Glow" -> 0xFFFFB020
+        "Glitch & Retro", "Glitch & Digital" -> 0xFFFF4D6D
+        "Motion & Shake", "Camera & Movement" -> 0xFFD580FF
         "Distortion" -> 0xFF38BDF8
-        "Atmosphere" -> 0xFF34D399
-        "Color & Stylize" -> 0xFFF472B6
-        "Framing & HUD" -> 0xFFFBBF24
+        "Atmosphere", "Nature & Weather" -> 0xFF34D399
+        "Color & Stylize", "Stylized Looks" -> 0xFFF472B6
+        "Framing & HUD", "UI & Overlay" -> 0xFFFBBF24
         "Background" -> 0xFF10E878
+        "Particles" -> 0xFFF59E0B
+        "Film & Texture", "Retro & Analog" -> 0xFFD97706
+        "Motion Graphics" -> 0xFF22D3EE
+        "Transitions" -> 0xFFA855F7
+        "3D & Depth" -> 0xFF818CF8
+        "Typography" -> 0xFFF43F5E
+        "Mask & Matte" -> 0xFF2DD4BF
+        "Sci-Fi & Space" -> 0xFF60A5FA
+        "Lens & Optical" -> 0xFF38BDF8
+        "Compositing" -> 0xFF10E878
+        "Audio-Reactive" -> 0xFFEC4899
+        "Portrait & Subject" -> 0xFFFB7185
+        "Finishing & Export Looks" -> 0xFF94A3B8
         else -> 0xFF00E5FF
     }
 
-    val allPresets: List<EffectPreset> by lazy {
+    private val curatedPresets: List<EffectPreset> by lazy {
         listOf(
             // ==================== FILTERS ====================
             EffectPreset(
@@ -1445,9 +1462,21 @@ object EffectCatalog {
         )
     }
 
+    val allPresets: List<EffectPreset> by lazy {
+        curatedPresets + CsvEffectCatalogLoader.loadFromResources()
+    }
+
+    private val presetsById: Map<String, EffectPreset> by lazy {
+        allPresets.associateBy { it.id }
+    }
+
+    private val countsByCategory: Map<String, Int> by lazy {
+        allPresets.groupingBy { it.category.lowercase(Locale.US) }.eachCount()
+    }
+
     fun countForCategory(category: String): Int {
         return if (category == "All") allPresets.size
-        else allPresets.count { it.category.equals(category, ignoreCase = true) }
+        else countsByCategory[category.lowercase(Locale.US)] ?: 0
     }
 
     fun filterPresets(
@@ -1469,5 +1498,5 @@ object EffectCatalog {
         }
     }
 
-    fun findById(presetId: String): EffectPreset? = allPresets.firstOrNull { it.id == presetId }
+    fun findById(presetId: String): EffectPreset? = presetsById[presetId]
 }

@@ -1,6 +1,6 @@
 {
-  "name": "MotionCut",
-  "description": "Advanced mobile video editor combining CapCut multi-track timeline editing with Alight Motion keyframe animation, graph curves, and professional color grading wheels.",
+  "name": "NovaCut",
+  "description": "NovaCut: Advanced mobile video editor combining multi-track timeline editing with keyframe animation, graph curves, 3D motion layers, and professional color grading wheels.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

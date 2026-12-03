@@ -112,7 +112,7 @@ object VideoExporter {
     fun sanitizeFileName(rawTitle: String): String {
         val cleaned = rawTitle.trim().replace(Regex("[^a-zA-Z0-9._-]+"), "_")
             .trim('_', '-', '.')
-        return cleaned.ifBlank { "MotionCut_Export" }.take(64)
+        return cleaned.ifBlank { "NovaCut_Export" }.take(64)
     }
 
     suspend fun exportProjectToMp4(
@@ -2347,7 +2347,7 @@ object VideoExporter {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/MotionCut")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/NovaCut")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
@@ -2362,7 +2362,7 @@ object VideoExporter {
                     values.clear()
                     values.put(MediaStore.Video.Media.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
-                    uri to "Movies/MotionCut/$displayName"
+                    uri to "Movies/NovaCut/$displayName"
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed writing video to MediaStore", e)
                     runCatching { resolver.delete(uri, null, null) }

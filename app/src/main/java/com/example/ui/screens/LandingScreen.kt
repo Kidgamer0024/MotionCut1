@@ -89,6 +89,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import com.example.data.StudioSettingsManager
 import com.example.data.local.ProjectEntity
 import com.example.data.local.ProjectMappers
@@ -569,24 +570,24 @@ private fun LandingHeader(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = palette.accentPrimary.copy(alpha = 0.14f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.35f)),
+                            color = Color.Transparent,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.45f)),
                             modifier = Modifier.size(40.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Videocam,
-                                    contentDescription = null,
-                                    tint = palette.accentPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                            Image(
+                                painter = painterResource(id = R.drawable.novacut_app_icon),
+                                contentDescription = "NovaCut Logo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
                         }
 
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "MotionCut",
+                                    text = "NovaCut",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = palette.textPrimary,

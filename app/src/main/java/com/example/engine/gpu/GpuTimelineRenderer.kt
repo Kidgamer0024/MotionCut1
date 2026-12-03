@@ -108,6 +108,9 @@ class GpuTimelineRenderer(
                             useTexture = texId != 0
                             quadW = w / 2f
                             quadH = (w * (bmp.height.toFloat() / bmp.width.coerceAtLeast(1).toFloat())) / 2f
+                        } else {
+                            // Still decoding asynchronously on IO; skip drawing solid block so first-import doesn't flash/occlude
+                            continue
                         }
                     } else if (clip.assetResId != null) {
                         val resKey = "res:${clip.assetResId}@${plan.previewScale.maxEdgePx}"

@@ -17,7 +17,7 @@ data class UserProfile(
     val updatedAt: Timestamp? = null
 ) {
     fun toCreateMap(ownerUid: String): Map<String, Any> {
-        val safeName = displayName.trim().ifBlank { "MotionCut Creator" }.take(100)
+        val safeName = displayName.trim().ifBlank { "NovaCut Creator" }.take(100)
         val raw = mutableMapOf<String, Any?>(
             "userId" to ownerUid,
             "displayName" to safeName,
@@ -30,7 +30,7 @@ data class UserProfile(
     }
 
     fun toUpdateMap(): Map<String, Any> {
-        val safeName = displayName.trim().ifBlank { "MotionCut Creator" }.take(100)
+        val safeName = displayName.trim().ifBlank { "NovaCut Creator" }.take(100)
         val raw = mutableMapOf<String, Any?>(
             "displayName" to safeName,
             "photoUrl" to photoUrl?.takeIf { it.isNotBlank() }?.take(500),

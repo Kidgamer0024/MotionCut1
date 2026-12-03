@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MotionCut</string>
+    <string name="app_name">NovaCut</string>
     <string name="dock_add">Add</string>
     <string name="dock_link">Link</string>
     <string name="dock_linked">Linked</string>

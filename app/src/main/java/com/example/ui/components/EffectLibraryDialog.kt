@@ -176,9 +176,11 @@ fun EffectLibraryDialog(
                     },
                     placeholder = {
                         Text(
-                            text = "Search VFX (Bloom, Plasma, VHS, Light Leak, Glitch, Blur...)",
+                            text = "Search $totalCount+ FX (Teal-Orange, Bloom, VHS, Nebula, Glitch...)",
                             fontSize = 12.sp,
-                            color = palette.textMuted
+                            color = palette.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     leadingIcon = {
@@ -526,13 +528,32 @@ private fun EffectPresetCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = preset.paramALabel,
-                    color = palette.textMuted,
-                    fontSize = 9.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(preset.defaultColorHex))
+                    )
+                    if (preset.supportsSecondaryColor) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(preset.defaultSecondaryColorHex))
+                        )
+                    }
+                    Text(
+                        text = preset.paramALabel,
+                        color = palette.textMuted,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
                     text = "${(preset.defaultIntensity * 100).toInt()}%",
                     color = categoryColor,

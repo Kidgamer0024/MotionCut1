@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.data.local.ProjectDao
 import com.example.data.local.ProjectEntity
+import com.example.data.local.ProjectJsonCodec
 import com.example.data.local.ProjectMappers
 import com.example.engine.KeyframeEvaluator
 import com.example.model.AnimatableProperty
@@ -33,6 +34,8 @@ import kotlinx.coroutines.launch
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 class ProjectRepository(
     private val projectDao: ProjectDao? = null,
@@ -88,6 +91,14 @@ class ProjectRepository(
     val lastRedoDescription: StateFlow<String?> = actionStack.lastRedoDescription
 
     private val locallyDeletedIds = Collections.synchronizedSet(mutableSetOf<String>())
+    private val unacknowledgedLocalEdits = ConcurrentHashMap<String, Long>()
+
+    fun markProjectSyncedToCloud(projectId: String, syncedUpdatedAt: Long) {
+        val currentDirtyTs = unacknowledgedLocalEdits[projectId] ?: return
+        if (currentDirtyTs <= syncedUpdatedAt) {
+            unacknowledgedLocalEdits.remove(projectId, currentDirtyTs)
+        }
+    }
 
     init {
         if (projectDao != null) {
@@ -118,9 +129,12 @@ class ProjectRepository(
                 _projects.value = updatedProjects
                 val cur = _currentProject.value
                 val matchingCur = updatedProjects.find { it.id == cur.id }
-                if (matchingCur != null && matchingCur.title != cur.title) {
+                if (matchingCur != null && matchingCur.title != cur.title && matchingCur.updatedAt >= cur.updatedAt) {
                     _currentProject.value = cur.copy(title = matchingCur.title, updatedAt = matchingCur.updatedAt)
-                } else if (cur.id == emptyDraftProject.id && updatedProjects.isNotEmpty()) {
+                } else if (cur.id == emptyDraftProject.id &&
+                    cur.tracks.none { it.clips.isNotEmpty() } &&
+                    updatedProjects.isNotEmpty()
+                ) {
                     _currentProject.value = updatedProjects.first()
                 }
             }.launchIn(scope)
@@ -157,7 +171,22 @@ class ProjectRepository(
                     mergedEntities.add(cloud)
                 }
                 local != null && cloud != null -> {
-                    if (local.updatedAt > cloud.updatedAt + 1000L) {
+                    val hasUnackedLocalEdit = unacknowledgedLocalEdits[id] != null &&
+                        abs(cloud.updatedAt - local.updatedAt) < 60_000L
+                    val localClipCount = currentMemoryProjects.find { it.id == id }
+                        ?.tracks?.sumOf { it.clips.size }
+                        ?: ProjectJsonCodec.decode(local.projectJson)?.tracks?.sumOf { it.clips.size }
+                        ?: 0
+                    val cloudClipCount = ProjectJsonCodec.decode(cloud.projectJson)
+                        ?.tracks?.sumOf { it.clips.size }
+                        ?: 0
+                    val localWins = when {
+                        hasUnackedLocalEdit -> true
+                        local.updatedAt > cloud.updatedAt -> true
+                        local.updatedAt == cloud.updatedAt -> localClipCount >= cloudClipCount
+                        else -> false
+                    }
+                    if (localWins) {
                         val safeEntity = if (local.projectJson.isBlank() && cloud.projectJson.isNotBlank()) {
                             local.copy(projectJson = cloud.projectJson)
                         } else local
@@ -184,18 +213,27 @@ class ProjectRepository(
         _projects.value = updatedProjects
 
         val cur = _currentProject.value
+        val curHasClips = cur.tracks.any { it.clips.isNotEmpty() }
         val matchingCur = updatedProjects.find { it.id == cur.id }
         if (matchingCur != null) {
-            if (matchingCur.updatedAt > cur.updatedAt ||
-                matchingCur.tracks != cur.tracks ||
-                matchingCur.title != cur.title
+            val matchingHasClips = matchingCur.tracks.any { it.clips.isNotEmpty() }
+            val localEditProtected = unacknowledgedLocalEdits[cur.id] != null &&
+                curHasClips && !matchingHasClips
+            if (!localEditProtected && (
+                    matchingCur.updatedAt > cur.updatedAt ||
+                    matchingCur.tracks != cur.tracks ||
+                    matchingCur.title != cur.title
+                )
             ) {
-                _currentProject.value = if (matchingCur.tracks.isNotEmpty() || cur.tracks.isEmpty()) {
+                _currentProject.value = if (matchingHasClips || !curHasClips) {
                     matchingCur
                 } else {
                     cur.copy(title = matchingCur.title, updatedAt = matchingCur.updatedAt)
                 }
             }
+        } else if (cur.id == emptyDraftProject.id && curHasClips) {
+            // Preserve edits started on an unsaved draft instead of discarding them
+            updateCurrentProject(cur)
         } else if (updatedProjects.isNotEmpty()) {
             actionStack.clear()
             _currentProject.value = updatedProjects.first()
@@ -268,9 +306,18 @@ class ProjectRepository(
         if (actionDescription != null) {
             actionStack.pushAction(actionDescription, cur, coalesceIntervalMs)
         }
-        val newUpdated = updated.copy(updatedAt = System.currentTimeMillis())
+        val wasEmptyDraft = updated.id == emptyDraftProject.id
+        val resolvedId = if (wasEmptyDraft) UUID.randomUUID().toString() else updated.id
+        val now = System.currentTimeMillis().coerceAtLeast(cur.updatedAt + 1L)
+        val newUpdated = updated.copy(id = resolvedId, updatedAt = now)
+        unacknowledgedLocalEdits[newUpdated.id] = now
         _currentProject.value = newUpdated
-        _projects.value = _projects.value.map { if (it.id == newUpdated.id) newUpdated else it }
+        val existsInList = _projects.value.any { it.id == newUpdated.id }
+        _projects.value = if (existsInList) {
+            _projects.value.map { if (it.id == newUpdated.id) newUpdated else it }
+        } else {
+            listOf(newUpdated) + _projects.value
+        }
 
         // Persist update in Room Database
         val entity = ProjectMappers.toEntity(newUpdated)
@@ -279,7 +326,12 @@ class ProjectRepository(
                 projectDao.insertProject(entity)
             }
         } else {
-            _fallbackEntities.value = _fallbackEntities.value.map { if (it.id == entity.id) entity else it }
+            val fallbackHas = _fallbackEntities.value.any { it.id == entity.id }
+            _fallbackEntities.value = if (fallbackHas) {
+                _fallbackEntities.value.map { if (it.id == entity.id) entity else it }
+            } else {
+                listOf(entity) + _fallbackEntities.value
+            }
         }
     }
 
@@ -392,6 +444,7 @@ class ProjectRepository(
         val isStillImage = clip.type == com.example.model.ClipType.VIDEO_SAMPLE &&
             (ext in setOf("png", "jpg", "jpeg", "webp", "heic", "heif", "gif", "bmp") ||
                 lowerHint.contains("/images/") ||
+                lowerHint.contains("/imported_media/images/") ||
                 clip.colorHex == 0x00000000L)
         val mainTrack = cur.tracks.find { it.type == TrackType.MAIN_VIDEO }
         val mainHasOverlap = mainTrack?.clips?.any { existing ->
@@ -416,25 +469,28 @@ class ProjectRepository(
         val targetTrack = cur.tracks.find { it.id == trackId }
             ?: cur.tracks.find { it.type == desiredType }
 
+        val finalClip: ClipItem
         val updatedTracks = if (targetTrack != null) {
-            val routedClip = if (clip.trackId == targetTrack.id) clip else clip.copy(trackId = targetTrack.id)
+            finalClip = if (clip.trackId == targetTrack.id) clip else clip.copy(trackId = targetTrack.id)
             cur.tracks.map { track ->
                 if (track.id == targetTrack.id) {
-                    track.copy(clips = track.clips + routedClip)
+                    track.copy(clips = track.clips + finalClip)
                 } else track
             }
         } else {
             val newTrackId = "track_${desiredType.name.lowercase()}_${UUID.randomUUID().toString().take(4)}"
+            finalClip = clip.copy(trackId = newTrackId)
             val newTrack = Track(
                 id = newTrackId,
                 name = desiredType.label,
                 type = desiredType,
-                clips = listOf(clip.copy(trackId = newTrackId))
+                clips = listOf(finalClip)
             )
             cur.tracks + newTrack
         }
+        val updatedDurationMs = maxOf(cur.durationMs, finalClip.endTimeMs)
         val label = if (clip.title.isNotBlank()) "Add '${clip.title}'" else "Add ${clip.type.label}"
-        updateCurrentProject(cur.copy(tracks = updatedTracks), label)
+        updateCurrentProject(cur.copy(tracks = updatedTracks, durationMs = updatedDurationMs), label)
     }
 
     fun addQuickTextClip(

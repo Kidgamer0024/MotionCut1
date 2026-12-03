@@ -62,7 +62,7 @@ class FirestoreProjectRepository(
             val profile = UserProfile(
                 id = uid,
                 userId = uid,
-                displayName = displayName.trim().ifBlank { "MotionCut Creator" },
+                displayName = displayName.trim().ifBlank { "NovaCut Creator" },
                 photoUrl = photoUrl
             )
             if (existing.exists()) {

@@ -110,7 +110,7 @@ fun MarketplaceSheet(
                         Icon(Icons.Default.Storefront, contentDescription = null, tint = palette.accentPrimary, modifier = Modifier.size(22.dp))
                         Column {
                             Text(
-                                text = "MotionCut Creator Hub",
+                                text = "NovaCut Creator Hub",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = palette.textPrimary,
                                 fontWeight = FontWeight.Bold
@@ -592,7 +592,7 @@ private fun PublishCreationDialog(
 ) {
     val palette = studioPalette()
     var title by remember { mutableStateOf("My Custom Video Preset") }
-    var description by remember { mutableStateOf("Created with MotionCut advanced keyframe curve & color grade.") }
+    var description by remember { mutableStateOf("Created with NovaCut advanced keyframe curve & color grade.") }
     var category by remember { mutableStateOf(MarketplaceCategory.PRESETS) }
 
     Dialog(onDismissRequest = onDismiss) {

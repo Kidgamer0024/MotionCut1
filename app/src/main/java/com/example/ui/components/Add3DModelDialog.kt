@@ -114,25 +114,21 @@ fun Add3DModelDialog(
             isImporting = true
             importError = null
             scope.launch {
-                val resolvedName = withContext(Dispatchers.IO) {
+                val (resolvedName, durableUriStr) = withContext(Dispatchers.IO) {
                     var name: String? = null
                     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                         if (c.moveToFirst()) name = c.getString(0)
                     }
-                    name ?: uri.lastPathSegment ?: "model.obj"
+                    val finalName = name ?: uri.lastPathSegment ?: "model.obj"
+                    val durableUri = DeviceMediaScanner.materializeUriToAppStorage(context, uri, categoryHint = "models")
+                    finalName to durableUri.toString()
                 }
                 val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.takePersistableUriPermission(
-                            uri,
-                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-                    }
-                    Mesh3DParser.loadFromUri(context, uri.toString(), resolvedName)
+                    Mesh3DParser.loadFromUri(context, durableUriStr, resolvedName)
                 }
                 isImporting = false
                 result.onSuccess { mesh ->
-                    importedUri = uri.toString()
+                    importedUri = durableUriStr
                     importedFileName = resolvedName
                     importedStats = "${mesh.vertices.size} vertices • ${mesh.faces.size} triangles"
                     importError = null
@@ -147,7 +143,12 @@ fun Add3DModelDialog(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            imagePlaneUri = uri.toString()
+            scope.launch {
+                val durable = withContext(Dispatchers.IO) {
+                    DeviceMediaScanner.materializeUriToAppStorage(context, uri, categoryHint = "images")
+                }
+                imagePlaneUri = durable.toString()
+            }
         }
     }
 

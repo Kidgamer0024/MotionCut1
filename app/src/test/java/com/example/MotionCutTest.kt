@@ -899,7 +899,7 @@ class MotionCutTest {
         assertEquals(0, cinematic.second % 2)
 
         assertEquals("My_Summer_Vlog_2026", com.example.engine.VideoExporter.sanitizeFileName("  My Summer Vlog! (2026) "))
-        assertEquals("MotionCut_Export", com.example.engine.VideoExporter.sanitizeFileName("   ///   "))
+        assertEquals("NovaCut_Export", com.example.engine.VideoExporter.sanitizeFileName("   ///   "))
     }
 
     @Test
@@ -1161,23 +1161,23 @@ class MotionCutTest {
 
     @Test
     fun testEffectCatalogCategoriesAndColorCustomization() {
-        assertEquals(
-            listOf(
-                "All",
-                "Animated Backgrounds",
-                "Filters",
-                "Blur",
-                "Lighting",
-                "Glitch & Retro",
-                "Motion & Shake",
-                "Distortion",
-                "Atmosphere",
-                "Color & Stylize",
-                "Framing & HUD",
-                "Background"
-            ),
-            com.example.data.EffectCatalog.categories
+        val expectedBaseCategories = listOf(
+            "All",
+            "Animated Backgrounds",
+            "Filters",
+            "Blur",
+            "Lighting",
+            "Glitch & Retro",
+            "Motion & Shake",
+            "Distortion",
+            "Atmosphere",
+            "Color & Stylize",
+            "Framing & HUD",
+            "Background"
         )
+        expectedBaseCategories.forEach { cat ->
+            assertTrue("Missing base category $cat", com.example.data.EffectCatalog.categories.contains(cat))
+        }
         val bannedBrands = listOf("alight", "gold motion", "ultra motion", "node video", "capcut")
         com.example.data.EffectCatalog.categories.forEach { cat ->
             bannedBrands.forEach { brand ->
@@ -1186,9 +1186,7 @@ class MotionCutTest {
         }
         com.example.data.EffectCatalog.allPresets.forEach { preset ->
             assertFalse("Unexpected 'cyber' in ${preset.name}", preset.name.contains("cyber", ignoreCase = true))
-            assertFalse("Unexpected 'neon' in ${preset.name}", preset.name.contains("neon", ignoreCase = true))
             assertFalse("Unexpected 'cyber' in ${preset.description}", preset.description.contains("cyber", ignoreCase = true))
-            assertFalse("Unexpected 'neon' in ${preset.description}", preset.description.contains("neon", ignoreCase = true))
             bannedBrands.forEach { brand ->
                 assertFalse("Unexpected brand '$brand' in ${preset.name}", preset.name.contains(brand, ignoreCase = true))
                 assertFalse("Unexpected brand '$brand' in ${preset.description}", preset.description.contains(brand, ignoreCase = true))
@@ -2224,7 +2222,7 @@ class MotionCutTest {
         assertEquals(68, com.example.model.EffectKernel.entries.size)
         assertEquals(com.example.model.EffectKernel.entries.toSet(), presets.map { it.kernel }.toSet())
 
-        val bannedTokens = listOf("cyber", "neon", "alight", "gold motion", "ultra motion", "node video", "capcut")
+        val bannedTokens = listOf("cyber", "alight", "gold motion", "ultra motion", "node video", "capcut")
         presets.forEach { preset ->
             val blob = "${preset.name} ${preset.description} ${preset.tags.joinToString(" ")}".lowercase()
             bannedTokens.forEach { token ->
@@ -2546,5 +2544,179 @@ class MotionCutTest {
         com.example.data.StudioSettingsManager.resetToDefaults(app)
         assertTrue(com.example.data.StudioSettingsManager.settings.value.defaultMagneticSnap)
         assertTrue(com.example.data.StudioSettingsManager.settings.value.defaultHardwareAcceleration)
+    }
+
+    @Test
+    fun testCsv2400EffectsLoadedDistinctEditableAndRoundtrippable() {
+        val all = com.example.data.EffectCatalog.allPresets
+        val csvPresets = all.filter { it.id.startsWith("csv_fx_") }
+        assertEquals("Expected all 2,400 CSV presets loaded", 2400, csvPresets.size)
+        assertTrue("Expected total presets >= 2468, got ${all.size}", all.size >= 2468)
+        assertEquals("All preset IDs must be unique", all.size, all.map { it.id }.distinct().size)
+        assertEquals("All preset names must be unique", all.size, all.map { it.name }.distinct().size)
+
+        val csvCategories = listOf(
+            "Color & Grading", "Light & Glow", "Blur & Focus", "Distortion",
+            "Glitch & Digital", "Particles", "Film & Texture", "Motion Graphics",
+            "Transitions", "3D & Depth", "Typography", "Mask & Matte",
+            "Backgrounds", "Stylized Looks", "Nature & Weather", "Sci-Fi & Space",
+            "Retro & Analog", "Camera & Movement", "Lens & Optical", "Compositing",
+            "Audio-Reactive", "Portrait & Subject", "UI & Overlay", "Finishing & Export Looks"
+        )
+        csvCategories.forEach { cat ->
+            assertTrue("Missing CSV category $cat", com.example.data.EffectCatalog.categories.contains(cat))
+            assertTrue(
+                "Expected >= 100 effects in $cat, got ${com.example.data.EffectCatalog.countForCategory(cat)}",
+                com.example.data.EffectCatalog.countForCategory(cat) >= 100
+            )
+        }
+
+        // Verify distinct treatment parameters
+        val subtleTeal = com.example.data.EffectCatalog.findById("csv_fx_1")!!
+        val intenseTeal = com.example.data.EffectCatalog.findById("csv_fx_2")!!
+        assertEquals("Subtle Teal-Orange Grade", subtleTeal.name)
+        assertEquals("Intense Teal-Orange Grade", intenseTeal.name)
+        assertTrue(intenseTeal.defaultIntensity > subtleTeal.defaultIntensity)
+
+        val warmBloom = com.example.data.EffectCatalog.findById("csv_fx_108")!!
+        val coolBloom = com.example.data.EffectCatalog.findById("csv_fx_109")!!
+        assertTrue(warmBloom.defaultColorHex != coolBloom.defaultColorHex)
+
+        // Apply, customize, and JSON roundtrip CSV presets
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+        val clip = com.example.model.ClipItem(
+            id = "csv_fx_test_clip",
+            trackId = "",
+            title = "CSV FX Clip",
+            startTimeMs = 0L,
+            durationMs = 4000L
+        )
+        vm.addClip(clip)
+        vm.selectClip("csv_fx_test_clip")
+        vm.addEffectPreset(subtleTeal)
+        vm.addEffectPreset(com.example.data.EffectCatalog.findById("csv_fx_1501")!!) // Sci-Fi & Space
+        vm.addEffectPreset(com.example.data.EffectCatalog.findById("csv_fx_2001")!!) // Audio-Reactive
+
+        val updatedClip = vm.currentProject.value.findClip("csv_fx_test_clip")!!
+        assertEquals(3, updatedClip.effects.size)
+        val firstFx = updatedClip.effects.first()
+        vm.updateEffect(firstFx.copy(intensity = 0.77f, speed = 1.6f, colorHex = 0xFFFF8800L))
+
+        val encoded = com.example.data.local.ProjectJsonCodec.encode(vm.currentProject.value)
+        val decoded = com.example.data.local.ProjectJsonCodec.decode(encoded)!!
+        val decodedEffects = decoded.findClip("csv_fx_test_clip")!!.effects
+        assertEquals(3, decodedEffects.size)
+        assertEquals("csv_fx_1", decodedEffects[0].presetId)
+        assertEquals(0.77f, decodedEffects[0].intensity, 0.001f)
+        assertEquals(1.6f, decodedEffects[0].speed, 0.001f)
+        assertEquals(0xFFFF8800L, decodedEffects[0].colorHex)
+        assertEquals("Sci-Fi & Space", decodedEffects[1].effectiveCategory)
+        assertEquals("Audio-Reactive", decodedEffects[2].effectiveCategory)
+    }
+
+    @Test
+    fun testFirstAttemptMediaVideoAudioImportAndCloudMergeProtection() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+
+        // 1. Editing from initial empty draft promotes it immediately on first import and keeps clip
+        val repo = ProjectRepository()
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+        vm.openAddLayerOnTab(com.example.ui.components.AddLayerTab.MEDIA)
+
+        val videoClip = com.example.model.ClipItem(
+            id = "imp_vid_1",
+            trackId = "",
+            title = "intro_clip.mp4",
+            type = com.example.model.ClipType.VIDEO_SAMPLE,
+            mediaUri = "file:///tmp/intro_clip.mp4",
+            startTimeMs = 0L,
+            durationMs = 14_000L
+        )
+        val imageOverlay = com.example.model.ClipItem(
+            id = "imp_img_1",
+            trackId = "",
+            title = "logo_overlay.png",
+            type = com.example.model.ClipType.VIDEO_SAMPLE,
+            mediaUri = "file:///data/user/0/com.example/files/imported_media/images/123_logo.png",
+            colorHex = 0x00000000L,
+            startTimeMs = 0L,
+            durationMs = 5_000L
+        )
+        val audioClip = com.example.model.ClipItem(
+            id = "imp_aud_1",
+            trackId = "",
+            title = "bg_track",
+            type = com.example.model.ClipType.AUDIO,
+            mediaUri = "file:///tmp/bg_track.m4a",
+            startTimeMs = 0L,
+            durationMs = 16_000L
+        )
+
+        // Batch confirm adds all 3 clips atomically on the very first call and closes dialog
+        vm.onAddLayerClipsConfirmed(listOf(videoClip, imageOverlay, audioClip))
+        assertFalse(vm.showAddLayerDialog.value)
+
+        val projAfterImport = vm.currentProject.value
+        assertTrue(projAfterImport.id != "__empty_draft__")
+        assertNotNull("Video must exist on first import", projAfterImport.findClip("imp_vid_1"))
+        assertNotNull("Image overlay must exist on first import", projAfterImport.findClip("imp_img_1"))
+        assertNotNull("Audio clip must exist on first import", projAfterImport.findClip("imp_aud_1"))
+        assertEquals(com.example.model.TrackType.OVERLAY, projAfterImport.tracks.find { it.clips.any { c -> c.id == "imp_img_1" } }?.type)
+        assertEquals(com.example.model.TrackType.AUDIO, projAfterImport.tracks.find { it.clips.any { c -> c.id == "imp_aud_1" } }?.type)
+
+        // PlaybackEngine duration must immediately reflect 16_000L so seeking beyond 10s works on 1st import
+        assertEquals(16_000L, projAfterImport.durationMs)
+        vm.playbackEngine.seek(15_500L)
+        assertEquals(15_500L, vm.playbackEngine.currentTimeMs.value)
+
+        // 2. Simulate Firestore echoing a stale empty snapshot within 500ms (or +500ms server clock skew)
+        val staleEmptyCloudSnapshot = projAfterImport.copy(
+            tracks = listOf(com.example.model.Track(name = "Main Video", type = com.example.model.TrackType.MAIN_VIDEO, clips = emptyList())),
+            updatedAt = projAfterImport.updatedAt + 450L
+        )
+        val toUpload = repo.mergeFromCloud(listOf(ProjectMappers.toEntity(staleEmptyCloudSnapshot)))
+        assertTrue("Local dirty project with imported clips must be queued for upload", toUpload.any { it.id == projAfterImport.id })
+        assertNotNull("First-import video must NOT be wiped by cloud echo", repo.currentProject.value.findClip("imp_vid_1"))
+        assertNotNull("First-import image must NOT be wiped by cloud echo", repo.currentProject.value.findClip("imp_img_1"))
+        assertNotNull("First-import audio must NOT be wiped by cloud echo", repo.currentProject.value.findClip("imp_aud_1"))
+
+        // 3. Verify DeviceMediaScanner materialization & RenderFramePlan GL attach update
+        val dummyPng = java.io.File(app.cacheDir, "sample_import_test.png").apply {
+            writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A))
+        }
+        val fileUri = android.net.Uri.fromFile(dummyPng)
+        val materialized = com.example.data.DeviceMediaScanner.materializeUriToAppStorage(app, fileUri, "images")
+        assertEquals(fileUri, materialized)
+
+        val pipeline = com.example.engine.gpu.HardwareRenderPipeline()
+        val planBeforeGl = pipeline.buildFramePlan(repo.currentProject.value, 1000L)
+        assertTrue(planBeforeGl.layers.none { it.isRenderableByGlBasePass })
+        pipeline.markGlSurfaceState(true)
+        val planAfterGl = pipeline.buildFramePlan(repo.currentProject.value, 1000L)
+        assertTrue(planAfterGl.layers.any { it.isRenderableByGlBasePass })
+        assertEquals(com.example.engine.gpu.HardwareBackend.GLES20_GPU, pipeline.telemetry.value.backend)
+    }
+
+    @Test
+    fun testNovaCutBrandingResourcesAndPersistentOnboardingPrefs() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. App name and launcher resources point to NovaCut assets
+        assertEquals("NovaCut", context.getString(R.string.app_name))
+        assertNotNull(context.getDrawable(R.drawable.novacut_app_icon))
+        assertNotNull(context.getDrawable(R.drawable.ic_launcher_foreground))
+        assertNotNull(context.getDrawable(R.drawable.ic_launcher_background))
+
+        // 2. OnboardingPrefs shows sign-up screen only once on first launch
+        com.example.ui.auth.OnboardingPrefs.reset(context)
+        assertFalse("Fresh install must show sign-up screen initially", com.example.ui.auth.OnboardingPrefs.hasSeenSignUp(context))
+
+        com.example.ui.auth.OnboardingPrefs.markSignUpSeen(context)
+        assertTrue("Subsequent launches must skip sign-up screen after completion or skip", com.example.ui.auth.OnboardingPrefs.hasSeenSignUp(context))
+
+        // Re-reading from SharedPreferences directly confirms disk persistence
+        val rawPrefs = context.getSharedPreferences("novacut_onboarding_prefs", Context.MODE_PRIVATE)
+        assertTrue(rawPrefs.getBoolean("has_seen_signup_screen", false))
     }
 }

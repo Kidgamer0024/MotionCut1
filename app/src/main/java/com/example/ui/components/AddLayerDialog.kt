@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.Title
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -183,7 +184,8 @@ fun AddLayerDialog(
     currentPreviewTrackId: String? = null,
     onOpenFullMusicLibrary: () -> Unit = {},
     onOpenVoiceRecorder: () -> Unit = {},
-    onAutoCaptionAudio: () -> Unit = {}
+    onAutoCaptionAudio: () -> Unit = {},
+    onAddClipsBatch: ((List<ClipItem>) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -191,11 +193,22 @@ fun AddLayerDialog(
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var inlineTool by remember { mutableStateOf(InlineRightTool.NONE) }
     var mediaFilter by remember { mutableStateOf(MediaFilterMode.ALL) }
+    var isImportingMedia by remember { mutableStateOf(false) }
 
     var deviceMedia by remember { mutableStateOf<List<DeviceMediaItem>>(emptyList()) }
     var deviceAudio by remember { mutableStateOf<List<DeviceAudioItem>>(emptyList()) }
     var audioSearchQuery by remember { mutableStateOf("") }
     var refreshTrigger by remember { mutableIntStateOf(0) }
+
+    fun submitImportedClips(clips: List<ClipItem>) {
+        if (clips.isEmpty()) return
+        if (onAddClipsBatch != null) {
+            onAddClipsBatch(clips)
+        } else {
+            clips.forEach(onAddClip)
+            onDismiss()
+        }
+    }
 
     // Load real device MediaStore, persisted picked media, and linked folders (no Studio sample videos)
     LaunchedEffect(refreshTrigger) {
@@ -208,13 +221,13 @@ fun AddLayerDialog(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
-            DeviceMediaScanner.persistPickedMediaUris(context, uris)
-            var currentStart = currentTimeMs
-            for (uri in uris) {
-                val item = DeviceMediaScanner.buildMediaItemFromUri(context, uri)
-                if (item != null) {
-                    val clipDuration = item.durationMs.coerceIn(2000L, 15_000L)
-                    onAddClip(
+            isImportingMedia = true
+            scope.launch {
+                try {
+                    val items = DeviceMediaScanner.importPickedMediaUris(context, uris)
+                    var currentStart = currentTimeMs
+                    val builtClips = items.map { item ->
+                        val clipDuration = item.durationMs.coerceIn(2000L, 15_000L)
                         ClipItem(
                             title = item.title,
                             type = ClipType.VIDEO_SAMPLE,
@@ -223,12 +236,20 @@ fun AddLayerDialog(
                             colorHex = item.colorHex,
                             startTimeMs = currentStart,
                             durationMs = clipDuration
-                        )
-                    )
-                    currentStart += clipDuration
+                        ).also {
+                            currentStart += clipDuration
+                        }
+                    }
+                    refreshTrigger++
+                    if (builtClips.isNotEmpty()) {
+                        submitImportedClips(builtClips)
+                    } else {
+                        onDismiss()
+                    }
+                } finally {
+                    isImportingMedia = false
                 }
             }
-            onDismiss()
         }
     }
 
@@ -237,13 +258,13 @@ fun AddLayerDialog(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
-            DeviceMediaScanner.persistPickedAudioUris(context, uris)
-            var currentStart = currentTimeMs
-            for (uri in uris) {
-                val audio = DeviceMediaScanner.buildAudioItemFromUri(context, uri)
-                if (audio != null) {
-                    val dur = audio.durationMs.coerceIn(2000L, 15_000L)
-                    onAddClip(
+            isImportingMedia = true
+            scope.launch {
+                try {
+                    val audios = DeviceMediaScanner.importPickedAudioUris(context, uris)
+                    var currentStart = currentTimeMs
+                    val builtClips = audios.map { audio ->
+                        val dur = audio.durationMs.coerceIn(2000L, 15_000L)
                         ClipItem(
                             title = audio.title,
                             type = ClipType.AUDIO,
@@ -252,13 +273,21 @@ fun AddLayerDialog(
                             startTimeMs = currentStart,
                             durationMs = dur,
                             waveformSamples = audio.waveformSamples
-                        )
-                    )
-                    currentStart += dur
+                        ).also {
+                            currentStart += dur
+                        }
+                    }
+                    audioSynthesizerEngine?.stop()
+                    refreshTrigger++
+                    if (builtClips.isNotEmpty()) {
+                        submitImportedClips(builtClips)
+                    } else {
+                        onDismiss()
+                    }
+                } finally {
+                    isImportingMedia = false
                 }
             }
-            audioSynthesizerEngine?.stop()
-            onDismiss()
         }
     }
 
@@ -267,22 +296,31 @@ fun AddLayerDialog(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            DeviceMediaScanner.persistPickedMediaUris(context, listOf(uri))
-            val item = DeviceMediaScanner.buildMediaItemFromUri(context, uri)
-            if (item != null) {
-                onAddClip(
-                    ClipItem(
-                        title = item.title,
-                        type = ClipType.VIDEO_SAMPLE,
-                        assetResId = item.sampleResId,
-                        mediaUri = item.uriString,
-                        colorHex = item.colorHex,
-                        startTimeMs = currentTimeMs,
-                        durationMs = item.durationMs.coerceIn(2000L, 15_000L)
-                    )
-                )
+            isImportingMedia = true
+            scope.launch {
+                try {
+                    val items = DeviceMediaScanner.importPickedMediaUris(context, listOf(uri))
+                    val builtClips = items.map { item ->
+                        ClipItem(
+                            title = item.title,
+                            type = ClipType.VIDEO_SAMPLE,
+                            assetResId = item.sampleResId,
+                            mediaUri = item.uriString,
+                            colorHex = item.colorHex,
+                            startTimeMs = currentTimeMs,
+                            durationMs = item.durationMs.coerceIn(2000L, 15_000L)
+                        )
+                    }
+                    refreshTrigger++
+                    if (builtClips.isNotEmpty()) {
+                        submitImportedClips(builtClips)
+                    } else {
+                        onDismiss()
+                    }
+                } finally {
+                    isImportingMedia = false
+                }
             }
-            onDismiss()
         }
     }
 
@@ -421,7 +459,7 @@ fun AddLayerDialog(
                                                 filterMode = mediaFilter,
                                                 onSelectFilter = { mediaFilter = it },
                                                 onPickPsdOrFile = {
-                                                    psdPickerLauncher.launch(arrayOf("image/*", "video/*"))
+                                                    psdPickerLauncher.launch(arrayOf("image/*", "video/*", "application/octet-stream"))
                                                 },
                                                 onPickDeviceMedia = {
                                                     mediaPickerLauncher.launch(
@@ -434,33 +472,55 @@ fun AddLayerDialog(
                                                     folderTreeLauncher.launch(null)
                                                 },
                                                 onSelectMedia = { item ->
-                                                    onAddClip(
-                                                        ClipItem(
-                                                            title = item.title,
-                                                            type = ClipType.VIDEO_SAMPLE,
-                                                            assetResId = item.sampleResId,
-                                                            mediaUri = item.uriString,
-                                                            colorHex = item.colorHex,
-                                                            startTimeMs = currentTimeMs,
-                                                            durationMs = item.durationMs.coerceIn(2000L, 15_000L)
-                                                        )
-                                                    )
-                                                    onDismiss()
+                                                    if (!isImportingMedia) {
+                                                        isImportingMedia = true
+                                                        scope.launch {
+                                                            try {
+                                                                val resolved = DeviceMediaScanner.resolvePlayableMediaItem(context, item)
+                                                                submitImportedClips(
+                                                                    listOf(
+                                                                        ClipItem(
+                                                                            title = resolved.title,
+                                                                            type = ClipType.VIDEO_SAMPLE,
+                                                                            assetResId = resolved.sampleResId,
+                                                                            mediaUri = resolved.uriString,
+                                                                            colorHex = resolved.colorHex,
+                                                                            startTimeMs = currentTimeMs,
+                                                                            durationMs = resolved.durationMs.coerceIn(2000L, 15_000L)
+                                                                        )
+                                                                    )
+                                                                )
+                                                            } finally {
+                                                                isImportingMedia = false
+                                                            }
+                                                        }
+                                                    }
                                                 },
                                                 onSelectAudioFromMedia = { item ->
-                                                    audioSynthesizerEngine?.stop()
-                                                    onAddClip(
-                                                        ClipItem(
-                                                            title = item.title,
-                                                            type = ClipType.AUDIO,
-                                                            mediaUri = item.uriString,
-                                                            colorHex = item.accentColorHex,
-                                                            startTimeMs = currentTimeMs,
-                                                            durationMs = item.durationMs.coerceIn(2000L, 15_000L),
-                                                            waveformSamples = item.waveformSamples
-                                                        )
-                                                    )
-                                                    onDismiss()
+                                                    if (!isImportingMedia) {
+                                                        isImportingMedia = true
+                                                        audioSynthesizerEngine?.stop()
+                                                        scope.launch {
+                                                            try {
+                                                                val resolved = DeviceMediaScanner.resolvePlayableAudioItem(context, item)
+                                                                submitImportedClips(
+                                                                    listOf(
+                                                                        ClipItem(
+                                                                            title = resolved.title,
+                                                                            type = ClipType.AUDIO,
+                                                                            mediaUri = resolved.uriString,
+                                                                            colorHex = resolved.accentColorHex,
+                                                                            startTimeMs = currentTimeMs,
+                                                                            durationMs = resolved.durationMs.coerceIn(2000L, 15_000L),
+                                                                            waveformSamples = resolved.waveformSamples
+                                                                        )
+                                                                    )
+                                                                )
+                                                            } finally {
+                                                                isImportingMedia = false
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             )
                                         }
@@ -500,19 +560,30 @@ fun AddLayerDialog(
                                                     onAutoCaptionAudio()
                                                 },
                                                 onImportAudio = { item ->
-                                                    audioSynthesizerEngine?.stop()
-                                                    onAddClip(
-                                                        ClipItem(
-                                                            title = item.title,
-                                                            type = ClipType.AUDIO,
-                                                            mediaUri = item.uriString,
-                                                            colorHex = item.accentColorHex,
-                                                            startTimeMs = currentTimeMs,
-                                                            durationMs = item.durationMs.coerceIn(2000L, 15_000L),
-                                                            waveformSamples = item.waveformSamples
-                                                        )
-                                                    )
-                                                    onDismiss()
+                                                    if (!isImportingMedia) {
+                                                        isImportingMedia = true
+                                                        audioSynthesizerEngine?.stop()
+                                                        scope.launch {
+                                                            try {
+                                                                val resolved = DeviceMediaScanner.resolvePlayableAudioItem(context, item)
+                                                                submitImportedClips(
+                                                                    listOf(
+                                                                        ClipItem(
+                                                                            title = resolved.title,
+                                                                            type = ClipType.AUDIO,
+                                                                            mediaUri = resolved.uriString,
+                                                                            colorHex = resolved.accentColorHex,
+                                                                            startTimeMs = currentTimeMs,
+                                                                            durationMs = resolved.durationMs.coerceIn(2000L, 15_000L),
+                                                                            waveformSamples = resolved.waveformSamples
+                                                                        )
+                                                                    )
+                                                                )
+                                                            } finally {
+                                                                isImportingMedia = false
+                                                            }
+                                                        }
+                                                    }
                                                 }
                                             )
                                         }
@@ -572,6 +643,39 @@ fun AddLayerDialog(
                                                     onAddClip(clip)
                                                     onDismiss()
                                                 }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (isImportingMedia) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(palette.darkBg.copy(alpha = 0.72f))
+                                        .testTag("add_layer_importing_indicator"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = palette.cardBg,
+                                        border = BorderStroke(1.dp, palette.accentPrimary)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = palette.accentPrimary
+                                            )
+                                            Text(
+                                                text = "Importing media...",
+                                                color = palette.textPrimary,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         }
                                     }

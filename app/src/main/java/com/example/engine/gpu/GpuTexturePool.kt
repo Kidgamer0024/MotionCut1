@@ -187,9 +187,34 @@ object GpuTexturePool {
             val decodeOpts = DeviceMediaScanner.transparentBitmapOptions(sampleSize)
             val raw = openInputStream(context, uri)?.use { stream ->
                 BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: return@runCatching null
-
-            val oriented = DeviceMediaScanner.applyExifOrientation(context, uri, raw)
+            }
+            val oriented = if (raw != null) {
+                DeviceMediaScanner.applyExifOrientation(context, uri, raw)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val src = if (uri.scheme == "file" && uri.path != null) {
+                    android.graphics.ImageDecoder.createSource(java.io.File(uri.path!!))
+                } else {
+                    android.graphics.ImageDecoder.createSource(context.contentResolver, uri)
+                }
+                android.graphics.ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    decoder.isMutableRequired = false
+                    val maxSrc = maxOf(info.size.width, info.size.height)
+                    if (maxSrc > maxEdgePx) {
+                        val s = maxEdgePx.toFloat() / maxSrc.toFloat()
+                        decoder.setTargetSize(
+                            (info.size.width * s).roundToInt().coerceAtLeast(1),
+                            (info.size.height * s).roundToInt().coerceAtLeast(1)
+                        )
+                    }
+                }.let { bmp ->
+                    if (bmp.config != Bitmap.Config.ARGB_8888) {
+                        bmp.copy(Bitmap.Config.ARGB_8888, false)?.also { bmp.recycle() } ?: bmp
+                    } else bmp
+                }
+            } else {
+                return@runCatching null
+            }
 
             val maxDim = maxOf(oriented.width, oriented.height)
             if (maxDim > maxEdgePx) {

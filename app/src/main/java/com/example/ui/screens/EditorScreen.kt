@@ -802,6 +802,9 @@ fun EditorScreen(
                 onAddClip = { clip ->
                     viewModel.onAddLayerClipConfirmed(clip)
                 },
+                onAddClipsBatch = { clips ->
+                    viewModel.onAddLayerClipsConfirmed(clips)
+                },
                 onDismiss = {
                     viewModel.stopMusicPreview()
                     viewModel.setShowAddLayer(false)
@@ -1018,7 +1021,7 @@ private fun ProjectListDialog(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "MotionCut Projects",
+                    text = "NovaCut Projects",
                     style = MaterialTheme.typography.titleMedium,
                     color = palette.textPrimary,
                     fontWeight = FontWeight.Bold

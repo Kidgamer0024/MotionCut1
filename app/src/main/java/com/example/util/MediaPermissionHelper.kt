@@ -43,7 +43,7 @@ enum class MediaRecordingFeature(
     CAMERA_AND_MICROPHONE(
         permissions = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO),
         title = "Camera & Microphone Access Required",
-        rationale = "Allow camera and microphone access to record video and audio clips directly into MotionCut."
+        rationale = "Allow camera and microphone access to record video and audio clips directly into NovaCut."
     )
 }
 

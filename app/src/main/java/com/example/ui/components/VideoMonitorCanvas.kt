@@ -159,7 +159,8 @@ fun VideoMonitorCanvas(
         selectedClipId,
         previewRenderScale,
         hardwareAccelerationEnabled,
-        ramPreviewEnabled
+        ramPreviewEnabled,
+        telemetry.backend
     ) {
         activePipeline.buildFramePlan(
             project = project,
@@ -171,7 +172,7 @@ fun VideoMonitorCanvas(
 
     // Stream video frames & high-res photo textures asynchronously into GpuTexturePool
     var frameRevision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(project, currentTimeMs / 66L, useProxies, previewRenderScale) {
+    LaunchedEffect(project, currentTimeMs / 66L, useProxies, previewRenderScale, selectedClipId, telemetry.backend) {
         val loaded = activePipeline.preloadFramesForPlan(context, framePlan, useProxies)
         if (loaded > 0) {
             frameRevision++
@@ -224,6 +225,12 @@ fun VideoMonitorCanvas(
                 .testTag("video_monitor_viewport")
         ) {
             var glPair by remember { mutableStateOf<Pair<GLSurfaceView, GpuTimelineRenderer>?>(null) }
+            LaunchedEffect(glPair, framePlan, frameRevision) {
+                glPair?.let { (glView, renderer) ->
+                    renderer.submitFramePlan(framePlan)
+                    glView.requestRender()
+                }
+            }
             if (hardwareAccelerationEnabled) {
                 AndroidView(
                     factory = { ctx ->
@@ -231,7 +238,7 @@ fun VideoMonitorCanvas(
                             context = ctx,
                             pipeline = activePipeline,
                             useProxiesProvider = { useProxies }
-                        )
+                        ).also { it.submitFramePlan(framePlan) }
                         GLSurfaceView(ctx).apply {
                             setEGLContextClientVersion(2)
                             setEGLConfigChooser(8, 8, 8, 8, 0, 0)
@@ -356,7 +363,18 @@ fun VideoMonitorCanvas(
                             opacity = layer.effectiveAlpha
                         )
                         val resolvedBlend = resolveComposeBlendMode(clip)
-                        val skipDrawBecauseGlRendered = glHandlesBasePass && layer.isRenderableByGlBasePass
+                        val glTextureReady = if (clip.type == ClipType.VIDEO_SAMPLE && !clip.mediaUri.isNullOrBlank()) {
+                            activePipeline.getFrameImageBitmapForClip(
+                                clip = clip,
+                                sourceTimeMs = layer.sourceTimeMs,
+                                useProxies = useProxies,
+                                previewScale = previewRenderScale,
+                                resourceBitmaps = clipBitmaps
+                            ) != null
+                        } else {
+                            true
+                        }
+                        val skipDrawBecauseGlRendered = glHandlesBasePass && layer.isRenderableByGlBasePass && glTextureReady
 
                         // Motion Blur directional ghost passes (Compose pass only when not handled by GL)
                         if (!skipDrawBecauseGlRendered && clip.motionBlur.enabled && (abs(layer.motionBlurVelDx) > 0.4f || abs(layer.motionBlurVelDy) > 0.4f)) {

@@ -14,6 +14,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Size
+import android.webkit.MimeTypeMap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.R
@@ -312,36 +313,42 @@ object DeviceMediaScanner {
             items
         }
 
-    fun persistPickedMediaUris(context: Context, uris: List<Uri>) {
+    fun persistPickedMediaUris(context: Context, uris: List<Uri>, commitSync: Boolean = false) {
         if (uris.isEmpty()) return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val existing = prefs.getStringSet(KEY_MEDIA_URIS, emptySet()).orEmpty().toMutableSet()
+        val existing = HashSet(prefs.getStringSet(KEY_MEDIA_URIS, emptySet()).orEmpty())
         for (uri in uris) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+            if (uri.scheme == "content") {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
             }
             existing.add(uri.toString())
         }
-        prefs.edit().putStringSet(KEY_MEDIA_URIS, existing).apply()
+        val editor = prefs.edit().putStringSet(KEY_MEDIA_URIS, existing)
+        if (commitSync) editor.commit() else editor.apply()
     }
 
-    fun persistPickedAudioUris(context: Context, uris: List<Uri>) {
+    fun persistPickedAudioUris(context: Context, uris: List<Uri>, commitSync: Boolean = false) {
         if (uris.isEmpty()) return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val existing = prefs.getStringSet(KEY_AUDIO_URIS, emptySet()).orEmpty().toMutableSet()
+        val existing = HashSet(prefs.getStringSet(KEY_AUDIO_URIS, emptySet()).orEmpty())
         for (uri in uris) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+            if (uri.scheme == "content") {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
             }
             existing.add(uri.toString())
         }
-        prefs.edit().putStringSet(KEY_AUDIO_URIS, existing).apply()
+        val editor = prefs.edit().putStringSet(KEY_AUDIO_URIS, existing)
+        if (commitSync) editor.commit() else editor.apply()
     }
 
     fun persistTreeUri(context: Context, treeUri: Uri) {
@@ -352,9 +359,165 @@ object DeviceMediaScanner {
             )
         }
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val existing = prefs.getStringSet(KEY_TREE_URIS, emptySet()).orEmpty().toMutableSet()
+        val existing = HashSet(prefs.getStringSet(KEY_TREE_URIS, emptySet()).orEmpty())
         existing.add(treeUri.toString())
         prefs.edit().putStringSet(KEY_TREE_URIS, existing).apply()
+    }
+
+    /**
+     * Copies a picked or SAF content:// URI into durable app-internal storage with a canonical
+     * file extension so Photo Picker ephemeral grants, missing extensions, and OEM URI quirks
+     * never cause first-import failures across preview, timeline, audio playback, or export.
+     */
+    fun materializeUriToAppStorage(
+        context: Context,
+        uri: Uri,
+        categoryHint: String? = null
+    ): Uri {
+        val appCtx = context.applicationContext ?: context
+        if (uri.scheme == "file") {
+            val path = uri.path
+            if (!path.isNullOrBlank() && File(path).let { it.exists() && it.length() > 0L }) {
+                return uri
+            }
+            return uri
+        }
+        if (uri.scheme != "content") return uri
+
+        runCatching {
+            appCtx.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+
+        val mime = runCatching { appCtx.contentResolver.getType(uri) }.getOrNull().orEmpty()
+        val displayName = queryDisplayName(appCtx, uri)
+        val rawExt = displayName
+            ?.substringAfterLast('.', "")
+            ?.lowercase(Locale.US)
+            ?.takeIf { it.isNotBlank() && it.length <= 6 && it.all { ch -> ch.isLetterOrDigit() } }
+        val mimeExt = MimeTypeMap.getSingleton()
+            .getExtensionFromMimeType(mime)
+            ?.lowercase(Locale.US)
+            ?.takeIf { it.isNotBlank() }
+
+        val resolvedCategory = when {
+            categoryHint != null -> categoryHint
+            mime.startsWith("video/") || rawExt in VIDEO_EXTENSIONS -> "videos"
+            mime.startsWith("audio/") || rawExt in AUDIO_EXTENSIONS -> "audio"
+            mime.startsWith("image/") || rawExt in IMAGE_EXTENSIONS -> "images"
+            else -> "files"
+        }
+
+        val defaultExt = when (resolvedCategory) {
+            "videos" -> "mp4"
+            "audio" -> "m4a"
+            "models" -> "obj"
+            "images" -> "jpg"
+            else -> "bin"
+        }
+        val finalExt = rawExt ?: mimeExt ?: defaultExt
+        val baseTitle = (displayName?.substringBeforeLast('.') ?: "media")
+            .replace(Regex("[^a-zA-Z0-9._-]+"), "_")
+            .trim('_', '-', '.')
+            .ifBlank { "media" }
+            .take(40)
+        val stableHash = abs(uri.toString().hashCode())
+        val targetDir = File(appCtx.filesDir, "imported_media/$resolvedCategory").apply { mkdirs() }
+        val targetFile = File(targetDir, "${stableHash}_${baseTitle}.$finalExt")
+
+        if (targetFile.exists() && targetFile.length() > 0L) {
+            return Uri.fromFile(targetFile)
+        }
+
+        val tempFile = File(targetDir, "${stableHash}_${baseTitle}.part")
+        val copied = runCatching {
+            appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                tempFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                }
+            }
+            if (tempFile.exists() && tempFile.length() > 0L) {
+                if (targetFile.exists()) targetFile.delete()
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
+                }
+                true
+            } else {
+                tempFile.delete()
+                false
+            }
+        }.getOrElse {
+            tempFile.delete()
+            false
+        }
+
+        return if (copied && targetFile.exists() && targetFile.length() > 0L) {
+            Uri.fromFile(targetFile)
+        } else {
+            uri
+        }
+    }
+
+    suspend fun importPickedMediaUris(
+        context: Context,
+        uris: List<Uri>
+    ): List<DeviceMediaItem> = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext emptyList()
+        val durableUris = uris.map { uri -> materializeUriToAppStorage(context, uri) }
+        persistPickedMediaUris(context, durableUris, commitSync = true)
+        durableUris.mapNotNull { durableUri ->
+            buildMediaItemFromUri(context, durableUri)
+        }
+    }
+
+    suspend fun importPickedAudioUris(
+        context: Context,
+        uris: List<Uri>
+    ): List<DeviceAudioItem> = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext emptyList()
+        val durableUris = uris.map { uri -> materializeUriToAppStorage(context, uri, categoryHint = "audio") }
+        persistPickedAudioUris(context, durableUris, commitSync = true)
+        durableUris.mapNotNull { durableUri ->
+            buildAudioItemFromUri(context, durableUri)
+        }
+    }
+
+    suspend fun resolvePlayableMediaItem(
+        context: Context,
+        item: DeviceMediaItem
+    ): DeviceMediaItem = withContext(Dispatchers.IO) {
+        val uriStr = item.uriString ?: return@withContext item
+        val parsed = Uri.parse(uriStr)
+        if (parsed.scheme != "content") return@withContext item
+        val category = if (item.isVideo) "videos" else "images"
+        val durableUri = materializeUriToAppStorage(context, parsed, categoryHint = category)
+        val built = if (durableUri != parsed) buildMediaItemFromUri(context, durableUri) else null
+        built?.copy(
+            title = item.title.ifBlank { built.title },
+            folderName = item.folderName
+        ) ?: item.copy(uriString = durableUri.toString())
+    }
+
+    suspend fun resolvePlayableAudioItem(
+        context: Context,
+        item: DeviceAudioItem
+    ): DeviceAudioItem = withContext(Dispatchers.IO) {
+        val uriStr = item.uriString ?: return@withContext item
+        val parsed = Uri.parse(uriStr)
+        if (parsed.scheme != "content") return@withContext item
+        val durableUri = materializeUriToAppStorage(context, parsed, categoryHint = "audio")
+        if (durableUri != parsed) {
+            val dur = readDurationMsFromUri(context, durableUri)
+            item.copy(
+                uriString = durableUri.toString(),
+                durationMs = dur.coerceAtLeast(1000L)
+            )
+        } else {
+            item
+        }
     }
 
     fun isGifUri(context: Context, uriString: String): Boolean {
@@ -822,10 +985,21 @@ object DeviceMediaScanner {
     }
 
     fun buildMediaItemFromUri(context: Context, uri: Uri): DeviceMediaItem? {
-        val mime = context.contentResolver.getType(uri) ?: "video/mp4"
-        val isVideo = isVideoUri(context, uri.toString(), mime.startsWith("video/"))
-        val isGif = !isVideo && isGifUri(context, uri.toString())
-        val name = queryDisplayName(context, uri) ?: (if (isVideo) "Device Video" else if (isGif) "GIF Animation" else "Device Image")
+        val uriStr = uri.toString()
+        val ext = uriStr.lowercase(Locale.US).substringBefore('?').substringAfterLast('.', "")
+        val mimeFromResolver = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+        val mime = when {
+            mimeFromResolver.isNotBlank() -> mimeFromResolver
+            ext == "gif" -> "image/gif"
+            ext in IMAGE_EXTENSIONS -> "image/$ext"
+            ext in VIDEO_EXTENSIONS -> "video/$ext"
+            else -> "video/mp4"
+        }
+        val isVideo = isVideoUri(context, uriStr, mime.startsWith("video/"))
+        val isGif = !isVideo && isGifUri(context, uriStr)
+        val rawName = queryDisplayName(context, uri)
+        val name = rawName?.takeIf { it.isNotBlank() }
+            ?: (if (isVideo) "Device Video" else if (isGif) "GIF Animation" else "Device Image")
         val duration = if (isVideo) {
             readDurationMsFromUri(context, uri)
         } else if (isGif) {
@@ -834,12 +1008,13 @@ object DeviceMediaScanner {
             5000L
         }
         return DeviceMediaItem(
-            id = "picked_${uri.toString().hashCode()}",
+            id = "picked_${uriStr.hashCode()}",
             title = name,
-            uriString = uri.toString(),
+            uriString = uriStr,
             isVideo = isVideo,
             durationMs = duration,
             mimeType = if (isGif) "image/gif" else mime,
+            colorHex = if (isVideo) 0xFF14242A else 0x00000000L,
             isDeviceFile = true,
             folderName = if (isVideo) "Videos" else if (isGif) "GIFs" else "Photos"
         )
@@ -850,7 +1025,7 @@ object DeviceMediaScanner {
         val duration = readDurationMsFromUri(context, uri)
         return DeviceAudioItem(
             id = "picked_aud_${uri.toString().hashCode()}",
-            title = name.substringBeforeLast("."),
+            title = name.substringBeforeLast(".").ifBlank { name },
             artist = "Device Audio File",
             uriString = uri.toString(),
             durationMs = duration,

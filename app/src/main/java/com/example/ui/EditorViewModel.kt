@@ -159,7 +159,10 @@ class EditorViewModel(
                                 localToUpload.forEach { localProj ->
                                     val key = "${localProj.id}:${localProj.updatedAt}"
                                     if (uploadedVersionKeys.add(key)) {
-                                        firestoreRepository.upsertCloudProject(localProj)
+                                        val res = firestoreRepository.upsertCloudProject(localProj)
+                                        if (res.isSuccess) {
+                                            repository.markProjectSyncedToCloud(localProj.id, localProj.updatedAt)
+                                        }
                                     }
                                 }
                             }
@@ -366,7 +369,7 @@ class EditorViewModel(
         if (firestoreRepository != null && currentUserId != null) {
             viewModelScope.launch {
                 firestoreRepository.ensureUserProfile(
-                    displayName = currentUserDisplayName ?: "MotionCut Creator",
+                    displayName = currentUserDisplayName ?: "NovaCut Creator",
                     photoUrl = currentUserPhotoUrl
                 )
                 com.example.data.SampleProjects.SEEDED_SAMPLE_IDS.forEach { sampleId ->
@@ -382,7 +385,10 @@ class EditorViewModel(
                     toUpload.forEach { localProj ->
                         val key = "${localProj.id}:${localProj.updatedAt}"
                         if (uploadedVersionKeys.add(key)) {
-                            firestoreRepository.upsertCloudProject(localProj)
+                            val res = firestoreRepository.upsertCloudProject(localProj)
+                            if (res.isSuccess) {
+                                repository.markProjectSyncedToCloud(localProj.id, localProj.updatedAt)
+                            }
                         }
                     }
                 }
@@ -396,7 +402,10 @@ class EditorViewModel(
                         if (proj.id != "__empty_draft__") {
                             val key = "${proj.id}:${proj.updatedAt}"
                             if (uploadedVersionKeys.add(key)) {
-                                firestoreRepository.upsertCloudProject(proj)
+                                val res = firestoreRepository.upsertCloudProject(proj)
+                                if (res.isSuccess) {
+                                    repository.markProjectSyncedToCloud(proj.id, proj.updatedAt)
+                                }
                             }
                         }
                     }
@@ -413,7 +422,10 @@ class EditorViewModel(
         val key = "${proj.id}:${proj.updatedAt}"
         uploadedVersionKeys.add(key)
         viewModelScope.launch {
-            repo.upsertCloudProject(proj)
+            val res = repo.upsertCloudProject(proj)
+            if (res.isSuccess) {
+                repository.markProjectSyncedToCloud(proj.id, proj.updatedAt)
+            }
         }
     }
 
@@ -421,7 +433,7 @@ class EditorViewModel(
         val repo = firestoreRepository ?: return
         viewModelScope.launch {
             repo.ensureUserProfile(
-                displayName = currentUserDisplayName ?: "MotionCut Creator",
+                displayName = currentUserDisplayName ?: "NovaCut Creator",
                 photoUrl = currentUserPhotoUrl
             )
             val cur = currentProject.value
@@ -792,14 +804,46 @@ class EditorViewModel(
     }
 
     fun onAddLayerClipConfirmed(clip: ClipItem) {
+        onAddLayerClipsConfirmed(listOf(clip))
+    }
+
+    fun onAddLayerClipsConfirmed(clips: List<ClipItem>) {
+        if (clips.isEmpty()) {
+            setShowAddLayer(false)
+            return
+        }
         val replaceTargetId = _replacingClipId.value
         if (replaceTargetId != null) {
-            repository.replaceClipContent(replaceTargetId, clip)
+            val first = clips.first()
+            repository.replaceClipContent(replaceTargetId, first)
             _replacingClipId.value = null
-            _undoToastMessage.value = "Replaced clip with '${clip.title}'"
+            clips.drop(1).forEach { extra ->
+                repository.addClipToTrack(extra.trackId, extra)
+            }
+            playbackEngine.setDuration(currentProject.value.durationMs)
+            _undoToastMessage.value = "Replaced clip with '${first.title}'"
             syncCurrentProjectToCloud()
         } else {
-            addClip(clip)
+            clips.forEach { clip ->
+                repository.addClipToTrack(clip.trackId, clip)
+                if (clip.type != com.example.model.ClipType.AUDIO) {
+                    _selectedClipId.value = clip.id
+                }
+                when (clip.type) {
+                    com.example.model.ClipType.MODEL_3D -> _activeToolTab.value = EditorToolTab.MODEL_3D
+                    com.example.model.ClipType.NULL_OBJECT,
+                    com.example.model.ClipType.CAMERA,
+                    com.example.model.ClipType.LIGHT -> _activeToolTab.value = EditorToolTab.TIMELINE
+                    else -> Unit
+                }
+            }
+            playbackEngine.setDuration(currentProject.value.durationMs)
+            _undoToastMessage.value = if (clips.size == 1) {
+                "Imported '${clips.first().title}'"
+            } else {
+                "Imported ${clips.size} clips"
+            }
+            syncCurrentProjectToCloud()
         }
         setShowAddLayer(false)
     }
@@ -1244,6 +1288,7 @@ class EditorViewModel(
     fun addClip(clip: ClipItem) {
         val targetTrackId = clip.trackId
         repository.addClipToTrack(targetTrackId, clip)
+        playbackEngine.setDuration(currentProject.value.durationMs)
         if (clip.type != com.example.model.ClipType.AUDIO) {
             _selectedClipId.value = clip.id
         }

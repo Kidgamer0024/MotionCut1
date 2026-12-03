@@ -4,9 +4,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -27,11 +29,13 @@ import com.example.data.StudioSettingsManager
 import com.example.data.local.AppDatabase
 import com.example.data.remote.FirestoreProjectRepository
 import com.example.ui.EditorViewModel
-import com.example.ui.auth.ensureFirebaseInitialized
 import com.example.ui.auth.AuthScreen
+import com.example.ui.auth.OnboardingPrefs
+import com.example.ui.auth.ensureFirebaseInitialized
 import com.example.ui.auth.signOutGoogle
 import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.LandingScreen
+import com.example.ui.screens.NovaCutLoadingScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.ThemeManager
 import com.example.util.configureAppCheck
@@ -41,6 +45,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOf
@@ -48,6 +53,13 @@ import kotlinx.coroutines.flow.flowOf
 enum class AppScreen {
     LANDING,
     EDITOR
+}
+
+private enum class RootEntryStage {
+    LOADING,
+    AUTH,
+    AUTHENTICATED,
+    GUEST
 }
 
 internal fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
@@ -80,7 +92,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun MotionCutAppRoot(
-    auth: FirebaseAuth? = null
+    auth: FirebaseAuth? = null,
+    initialLoadingDurationMs: Long = 1800L
 ) {
     val context = LocalContext.current
     val resolvedAuth = remember(auth, context) {
@@ -88,25 +101,81 @@ fun MotionCutAppRoot(
     }
     val currentUser by (resolvedAuth?.authStateFlow() ?: flowOf(null))
         .collectAsStateWithLifecycle(initialValue = resolvedAuth?.currentUser)
-    var continueWithoutSignIn by rememberSaveable { mutableStateOf(false) }
-    val user = currentUser
 
-    if (user != null) {
-        key(user.uid) {
-            AuthenticatedMotionCutApp(currentUser = user)
+    var showLoadingScreen by remember { mutableStateOf(initialLoadingDurationMs > 0L) }
+    var hasSeenSignUp by remember(context) { mutableStateOf(OnboardingPrefs.hasSeenSignUp(context)) }
+    var manualSignInRequested by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(initialLoadingDurationMs) {
+        if (initialLoadingDurationMs > 0L) {
+            delay(initialLoadingDurationMs)
+            showLoadingScreen = false
         }
-    } else if (continueWithoutSignIn) {
-        key("guest_local_session") {
-            GuestMotionCutApp(
-                onSignInRequested = { continueWithoutSignIn = false }
-            )
+    }
+
+    val user = currentUser
+    LaunchedEffect(user) {
+        if (user != null) {
+            OnboardingPrefs.markSignUpSeen(context)
+            hasSeenSignUp = true
+            manualSignInRequested = false
         }
-    } else {
-        AuthScreen(
-            onAuthSuccess = { /* authStateFlow automatically transitions to authenticated UI */ },
-            onContinueWithoutSignIn = { continueWithoutSignIn = true },
-            modifier = Modifier.fillMaxSize()
-        )
+    }
+
+    BackHandler(enabled = !showLoadingScreen && manualSignInRequested) {
+        manualSignInRequested = false
+    }
+
+    val stage = when {
+        showLoadingScreen -> RootEntryStage.LOADING
+        user != null -> RootEntryStage.AUTHENTICATED
+        hasSeenSignUp && !manualSignInRequested -> RootEntryStage.GUEST
+        else -> RootEntryStage.AUTH
+    }
+
+    Crossfade(
+        targetState = stage,
+        label = "RootEntryTransition",
+        modifier = Modifier.fillMaxSize()
+    ) { activeStage ->
+        when (activeStage) {
+            RootEntryStage.LOADING -> {
+                NovaCutLoadingScreen(
+                    durationMs = initialLoadingDurationMs,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            RootEntryStage.AUTHENTICATED -> {
+                val signedInUser = user
+                if (signedInUser != null) {
+                    key(signedInUser.uid) {
+                        AuthenticatedMotionCutApp(currentUser = signedInUser)
+                    }
+                }
+            }
+            RootEntryStage.GUEST -> {
+                key("guest_local_session") {
+                    GuestMotionCutApp(
+                        onSignInRequested = { manualSignInRequested = true }
+                    )
+                }
+            }
+            RootEntryStage.AUTH -> {
+                AuthScreen(
+                    onAuthSuccess = {
+                        OnboardingPrefs.markSignUpSeen(context)
+                        hasSeenSignUp = true
+                        manualSignInRequested = false
+                    },
+                    onContinueWithoutSignIn = {
+                        OnboardingPrefs.markSignUpSeen(context)
+                        hasSeenSignUp = true
+                        manualSignInRequested = false
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
     }
 }
 

@@ -99,21 +99,17 @@ fun Model3DEditorPanel(
         val cfg = clip.model3dConfig ?: return@rememberLauncherForActivityResult
         if (uri != null) {
             scope.launch {
-                val resolvedName = withContext(Dispatchers.IO) {
+                val (resolvedName, durableUriStr) = withContext(Dispatchers.IO) {
                     var name: String? = null
                     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                         if (c.moveToFirst()) name = c.getString(0)
                     }
-                    name ?: uri.lastPathSegment ?: "model.obj"
+                    val finalName = name ?: uri.lastPathSegment ?: "model.obj"
+                    val durableUri = com.example.data.DeviceMediaScanner.materializeUriToAppStorage(context, uri, categoryHint = "models")
+                    finalName to durableUri.toString()
                 }
                 val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        context.contentResolver.takePersistableUriPermission(
-                            uri,
-                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-                    }
-                    Mesh3DParser.loadFromUri(context, uri.toString(), resolvedName)
+                    Mesh3DParser.loadFromUri(context, durableUriStr, resolvedName)
                 }
                 result.onSuccess {
                     importError = null
@@ -121,7 +117,7 @@ fun Model3DEditorPanel(
                         clip.id,
                         cfg.copy(
                             source = Model3DSource.IMPORTED_FILE,
-                            importedUri = uri.toString(),
+                            importedUri = durableUriStr,
                             importedFileName = resolvedName
                         )
                     )
@@ -138,10 +134,15 @@ fun Model3DEditorPanel(
         val clip = selectedClip ?: return@rememberLauncherForActivityResult
         val cfg = clip.model3dConfig ?: return@rememberLauncherForActivityResult
         if (uri != null) {
-            onUpdateModel3D(
-                clip.id,
-                cfg.copy(imageUri = uri.toString())
-            )
+            scope.launch {
+                val durableUriStr = withContext(Dispatchers.IO) {
+                    com.example.data.DeviceMediaScanner.materializeUriToAppStorage(context, uri, categoryHint = "images").toString()
+                }
+                onUpdateModel3D(
+                    clip.id,
+                    cfg.copy(imageUri = durableUriStr)
+                )
+            }
         }
     }
 

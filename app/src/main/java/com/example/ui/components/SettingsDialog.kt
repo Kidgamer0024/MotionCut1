@@ -486,7 +486,7 @@ fun SettingsDialog(
                 }
 
                 Text(
-                    text = "MotionCut Studio • This release will be published soon",
+                    text = "NovaCut Studio • This release will be published soon",
                     color = palette.textMuted,
                     fontSize = 10.sp,
                     textAlign = TextAlign.Center,
