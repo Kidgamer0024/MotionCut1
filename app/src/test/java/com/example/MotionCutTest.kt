@@ -2719,4 +2719,28 @@ class MotionCutTest {
         val rawPrefs = context.getSharedPreferences("novacut_onboarding_prefs", Context.MODE_PRIVATE)
         assertTrue(rawPrefs.getBoolean("has_seen_signup_screen", false))
     }
+
+    @Test
+    fun testCredentialManagerFallbackErrorClassification() {
+        assertTrue(
+            com.example.ui.auth.isCredentialManagerConfigOrBlockedError(
+                androidx.credentials.exceptions.NoCredentialException("No credentials available")
+            )
+        )
+        assertTrue(
+            com.example.ui.auth.isCredentialManagerConfigOrBlockedError(
+                androidx.credentials.exceptions.GetCredentialCancellationException("[16] Caller has been temporarily blocked due to too many canceled sign-in prompts")
+            )
+        )
+        assertTrue(
+            com.example.ui.auth.isCredentialManagerConfigOrBlockedError(
+                androidx.credentials.exceptions.GetCredentialCancellationException("[28444] Developer console is not set up correctly")
+            )
+        )
+        assertFalse(
+            com.example.ui.auth.isCredentialManagerConfigOrBlockedError(
+                androidx.credentials.exceptions.GetCredentialCancellationException("activity is cancelled by the user.")
+            )
+        )
+    }
 }

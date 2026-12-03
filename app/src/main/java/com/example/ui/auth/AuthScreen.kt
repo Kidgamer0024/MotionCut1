@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
@@ -69,6 +70,10 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.ui.theme.studioPalette
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -77,7 +82,9 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -142,6 +149,14 @@ fun attemptAutoSignIn(
 
     scope.launch {
         try {
+            val pending = Firebase.auth.pendingAuthResult
+            if (pending != null) {
+                pending.await()
+                if (Firebase.auth.currentUser != null) {
+                    onAuthSuccess()
+                    return@launch
+                }
+            }
             val result = credentialManager.getCredential(context.findActivity() ?: context, request)
             val credential = result.credential
             if (credential is CustomCredential &&
@@ -154,9 +169,77 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.d("Auth", "Silent auto sign-in unavailable: ${e.message}")
             onUnauthenticated()
+        }
+    }
+}
+
+internal fun isCredentialManagerConfigOrBlockedError(error: Throwable): Boolean {
+    if (error is NoCredentialException ||
+        error is GetCredentialProviderConfigurationException ||
+        error is GetCredentialUnsupportedException
+    ) {
+        return true
+    }
+    val msg = error.message.orEmpty().lowercase()
+    return msg.contains("28444") ||
+        msg.contains("[16]") ||
+        msg.contains("16:") ||
+        msg.contains("temporarily blocked") ||
+        msg.contains("developer") ||
+        msg.contains("reauth") ||
+        msg.contains("configuration") ||
+        msg.contains("provider") ||
+        msg.contains("unsupported") ||
+        msg.contains("no credentials")
+}
+
+fun onBrowserGoogleSignInClicked(
+    context: Context,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    scope: CoroutineScope
+) {
+    if (!ensureFirebaseInitialized(context)) {
+        onAuthError(
+            "Firebase is not configured in this APK build (missing google-services.json). " +
+                "Tap \"Continue without signing in\" for local editing, or include app/google-services.json " +
+                "(or the GOOGLE_SERVICES_JSON GitHub Actions secret) when building."
+        )
+        return
+    }
+    val activity = context.findActivity()
+    if (activity == null) {
+        onAuthError("Unable to open Google Sign-In screen from this context.")
+        return
+    }
+    val provider = OAuthProvider.newBuilder("google.com").apply {
+        addCustomParameter("prompt", "select_account")
+    }.build()
+
+    scope.launch {
+        try {
+            val auth = Firebase.auth
+            val pending = auth.pendingAuthResult
+            if (pending != null) {
+                pending.await()
+            } else {
+                auth.startActivityForSignInWithProvider(activity, provider).await()
+            }
+            if (auth.currentUser != null) {
+                onAuthSuccess()
+            } else {
+                onAuthError("Google Sign-In did not return an authenticated account. Please try again.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Auth", "Browser Google OAuth sign-in failed", e)
+            onAuthError(e.localizedMessage ?: "Browser Google Sign-In failed")
         }
     }
 }
@@ -167,7 +250,7 @@ fun onGoogleSignInClicked(
     onAuthSuccess: () -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
-    onAuthCancelled: () -> Unit = {}
+    onAuthCancelled: (String?) -> Unit = {}
 ) {
     if (!ensureFirebaseInitialized(context)) {
         onAuthError(
@@ -202,12 +285,33 @@ fun onGoogleSignInClicked(
             } else {
                 onAuthError("Unexpected credential type returned by Credential Manager")
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
-        } catch (e: androidx.credentials.exceptions.NoCredentialException) {
-            Log.w("Auth", "No Google credentials found on device: ${e.message}", e)
-            onAuthError("No Google account is signed in on this device. Add a Google account in device Settings, or tap \"Continue without signing in\".")
+            if (isCredentialManagerConfigOrBlockedError(e)) {
+                Log.w("Auth", "Credential Manager blocked/misconfigured; falling back to browser Google OAuth")
+                onBrowserGoogleSignInClicked(
+                    context = context,
+                    onAuthSuccess = onAuthSuccess,
+                    onAuthError = onAuthError,
+                    scope = scope
+                )
+            } else {
+                onAuthCancelled(e.message?.takeIf { it.isNotBlank() })
+            }
+        } catch (e: GetCredentialException) {
+            Log.w("Auth", "Credential Manager failed (${e::class.java.simpleName}): ${e.message}", e)
+            if (isCredentialManagerConfigOrBlockedError(e)) {
+                onBrowserGoogleSignInClicked(
+                    context = context,
+                    onAuthSuccess = onAuthSuccess,
+                    onAuthError = onAuthError,
+                    scope = scope
+                )
+            } else {
+                onAuthError(e.localizedMessage ?: "Google Sign-In failed")
+            }
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "Google Sign-In failed")
@@ -281,93 +385,81 @@ fun AuthScreen(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Hero Preview Banner
+            // Compact Cosmic Brand Header (no landscape photo)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .border(
                         1.dp,
-                        Brush.horizontalGradient(listOf(palette.accentPrimary.copy(alpha = 0.5f), palette.border)),
+                        Brush.horizontalGradient(listOf(palette.accentPrimary.copy(alpha = 0.55f), palette.border)),
                         RoundedCornerShape(20.dp)
                     ),
                 color = palette.surface
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Image(
-                        painter = painterResource(id = R.drawable.drone_coastline),
-                        contentDescription = "NovaCut Studio Backdrop",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        palette.darkBg.copy(alpha = 0.35f),
-                                        palette.darkBg.copy(alpha = 0.85f),
-                                        palette.darkBg
-                                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    palette.accentPrimary.copy(alpha = 0.18f),
+                                    palette.accentSecondary.copy(alpha = 0.08f),
+                                    palette.surface
                                 )
                             )
-                    )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(20.dp)
+                        )
+                        .padding(20.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.Transparent,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.7f)),
+                            modifier = Modifier.size(54.dp)
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color.Transparent,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.7f)),
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.novacut_app_icon),
-                                    contentDescription = "NovaCut Logo",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clip(RoundedCornerShape(10.dp))
-                                )
-                            }
-                            Column {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "NovaCut",
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = palette.textPrimary
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = palette.accentContainer,
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.border)
-                                    ) {
-                                        Text(
-                                            text = "CLOUD PRO",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = palette.onAccentContainer,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 10.sp,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
+                            Image(
+                                painter = painterResource(id = R.drawable.novacut_app_icon),
+                                contentDescription = "NovaCut Logo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(14.dp))
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "Keyframe, Color & 3D Motion Studio",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.textSecondary
+                                    text = "NovaCut",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = palette.textPrimary
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = palette.accentContainer,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, palette.border)
+                                ) {
+                                    Text(
+                                        text = "CLOUD PRO",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.onAccentContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Keyframe, Color & 3D Motion Studio",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary
+                            )
                         }
                     }
                 }
@@ -453,9 +545,13 @@ fun AuthScreen(
                                     errorMessage = msg
                                 },
                                 scope = coroutineScope,
-                                onAuthCancelled = {
+                                onAuthCancelled = { detail ->
                                     isSigningIn = false
-                                    errorMessage = "Google Sign-In was dismissed. Tap \"Sign in with Google\" again or choose \"Continue without signing in\"."
+                                    errorMessage = if (detail != null) {
+                                        "Google Sign-In could not complete ($detail). Try \"Sign in via Browser (Google)\" below or \"Continue without signing in\"."
+                                    } else {
+                                        "Google Sign-In was dismissed. Try \"Sign in via Browser (Google)\" below or \"Continue without signing in\"."
+                                    }
                                 }
                             )
                         },
@@ -496,6 +592,46 @@ fun AuthScreen(
                                 fontSize = 15.sp
                             )
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            errorMessage = null
+                            isSigningIn = true
+                            onBrowserGoogleSignInClicked(
+                                context = context,
+                                onAuthSuccess = {
+                                    isSigningIn = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isSigningIn = false
+                                    errorMessage = msg
+                                },
+                                scope = coroutineScope
+                            )
+                        },
+                        enabled = !isBusy,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.55f)),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("google_browser_sign_in_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = "Sign in via Browser (Google)",
+                            tint = palette.accentPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Sign in via Browser (Google)",
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp
+                        )
                     }
 
                     OutlinedButton(
