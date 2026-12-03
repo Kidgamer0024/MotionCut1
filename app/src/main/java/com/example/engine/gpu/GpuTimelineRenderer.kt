@@ -42,7 +42,7 @@ class GpuTimelineRenderer(
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES20.glClearColor(0.04f, 0.04f, 0.06f, 1.0f)
+        GLES20.glClearColor(0.0f, 0.0f, 0.0f, 0.0f)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         shader2d = GpuShaderProgram(useExternalOes = false).apply { compile() }
@@ -100,14 +100,21 @@ class GpuTimelineRenderer(
                     if (!preferredUri.isNullOrBlank()) {
                         val bucket = (layer.sourceTimeMs / 66L) * 66L
                         val maxEdge = plan.previewScale.maxEdgePx
-                        val bmp = GpuTexturePool.getCachedPreviewFrame(preferredUri, bucket, maxEdge)
-                            ?: GpuTexturePool.getCachedPreviewFrame(preferredUri, 0L, maxEdge)
+                        val best = GpuTexturePool.getBestCachedPreviewFrame(preferredUri, bucket, maxEdge)
+                        val bmp = best?.second
                         if (bmp != null && !bmp.isRecycled) {
-                            val texKey = GpuTexturePool.cacheKey(preferredUri, bucket, maxEdge)
+                            val texKey = GpuTexturePool.cacheKey(preferredUri, best.first, maxEdge)
                             texId = GpuTexturePool.bindOrUploadGlTexture(texKey, bmp)
                             useTexture = texId != 0
-                            quadW = w / 2f
-                            quadH = (w * (bmp.height.toFloat() / bmp.width.coerceAtLeast(1).toFloat())) / 2f
+                            val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+                            val canvasRatio = w / h.coerceAtLeast(1f)
+                            if (bmpRatio > canvasRatio) {
+                                quadW = w / 2f
+                                quadH = (w / bmpRatio) / 2f
+                            } else {
+                                quadH = h / 2f
+                                quadW = (h * bmpRatio) / 2f
+                            }
                         } else {
                             // Still decoding asynchronously on IO; skip drawing solid block so first-import doesn't flash/occlude
                             continue
@@ -125,8 +132,15 @@ class GpuTimelineRenderer(
                         if (bmp != null && !bmp.isRecycled) {
                             texId = GpuTexturePool.bindOrUploadGlTexture(resKey, bmp)
                             useTexture = texId != 0
-                            quadW = w / 2f
-                            quadH = (w * (bmp.height.toFloat() / bmp.width.coerceAtLeast(1).toFloat())) / 2f
+                            val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+                            val canvasRatio = w / h.coerceAtLeast(1f)
+                            if (bmpRatio > canvasRatio) {
+                                quadW = w / 2f
+                                quadH = (w / bmpRatio) / 2f
+                            } else {
+                                quadH = h / 2f
+                                quadW = (h * bmpRatio) / 2f
+                            }
                         }
                     }
                 }

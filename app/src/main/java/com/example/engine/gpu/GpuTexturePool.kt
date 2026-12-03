@@ -10,6 +10,7 @@ import android.opengl.GLUtils
 import android.os.Build
 import android.util.LruCache
 import com.example.data.DeviceMediaScanner
+import com.example.engine.GifFrameDecoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
@@ -31,8 +32,15 @@ object GpuTexturePool {
         override fun sizeOf(key: String, value: Bitmap): Int = value.allocationByteCount.coerceAtLeast(1024)
     }
 
+    private data class GlTexEntry(
+        val texId: Int,
+        var bitmapIdentity: Int
+    )
+
     private val retrieverPool = ConcurrentHashMap<String, MediaMetadataRetriever>()
-    private val glTextureIds = ConcurrentHashMap<String, Int>()
+    private val videoDurationCache = ConcurrentHashMap<String, Long>()
+    private val latestFrameByUriScale = ConcurrentHashMap<String, Pair<Long, Bitmap>>()
+    private val glTextureIds = ConcurrentHashMap<String, GlTexEntry>()
 
     val hits = AtomicInteger(0)
     val misses = AtomicInteger(0)
@@ -51,11 +59,42 @@ object GpuTexturePool {
         return null
     }
 
+    /**
+     * Returns `(actualBucketMs, bitmap)` preferring exact bucket, then most recently decoded bucket
+     * for `(uriString, maxEdgePx)`, then `0L` so playback never flashes blank or poisons bucket keys.
+     */
+    fun getBestCachedPreviewFrame(
+        uriString: String,
+        timeBucketMs: Long,
+        maxEdgePx: Int
+    ): Pair<Long, Bitmap>? {
+        val exactKey = cacheKey(uriString, timeBucketMs, maxEdgePx)
+        previewFrameCache.get(exactKey)?.let { bmp ->
+            if (!bmp.isRecycled) {
+                return timeBucketMs to bmp
+            }
+        }
+        latestFrameByUriScale["$uriString@$maxEdgePx"]?.let { pair ->
+            if (!pair.second.isRecycled) {
+                return pair
+            }
+        }
+        if (timeBucketMs != 0L) {
+            previewFrameCache.get(cacheKey(uriString, 0L, maxEdgePx))?.let { bmp ->
+                if (!bmp.isRecycled) {
+                    return 0L to bmp
+                }
+            }
+        }
+        return null
+    }
+
     private val gifDataCache = ConcurrentHashMap<String, ByteArray>()
 
     /**
      * Decodes a preview-resolution-capped bitmap for either an image, GIF, or a video frame at [sourceTimeMs].
-     * Uses two-pass inSampleSize for images, Movie frame seek for GIFs, and scaled hardware MediaMetadataRetriever frame extraction for videos.
+     * Uses two-pass inSampleSize for images, GifFrameDecoder for animated GIFs, and frame-accurate
+     * MediaMetadataRetriever frame extraction for videos.
      */
     fun decodeOrFetchPreviewFrame(
         context: Context,
@@ -74,6 +113,7 @@ object GpuTexturePool {
         previewFrameCache.get(key)?.let { cached ->
             if (!cached.isRecycled) {
                 hits.incrementAndGet()
+                latestFrameByUriScale["$uriString@$maxEdge"] = bucket to cached
                 return cached
             }
         }
@@ -87,10 +127,11 @@ object GpuTexturePool {
             decodeGifFrame(context, uriString, sourceTimeMs, maxEdge)
         } else {
             decodeDownsampledImage(context, uriString, maxEdge)
-        }
+        }?.let { ensureSoftwareBitmap(it) }
 
         if (decoded != null && !decoded.isRecycled) {
             previewFrameCache.put(key, decoded)
+            latestFrameByUriScale["$uriString@$maxEdge"] = bucket to decoded
         }
         return decoded
     }
@@ -131,7 +172,7 @@ object GpuTexturePool {
         return runCatching {
             val uri = Uri.parse(uriString)
             val bytes = gifDataCache[uriString] ?: run {
-                val read = openInputStream(context, uri)?.use { it.readBytes() }
+                val read = DeviceMediaScanner.openInputStreamForUri(context, uri)?.use { it.readBytes() }
                 if (read != null && read.isNotEmpty()) {
                     if (gifDataCache.size > 8) {
                         gifDataCache.keys.firstOrNull()?.let { gifDataCache.remove(it) }
@@ -141,31 +182,43 @@ object GpuTexturePool {
                 } else null
             } ?: return@runCatching null
 
-            val movie = android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
-            val movieW = movie.width().coerceAtLeast(1)
-            val movieH = movie.height().coerceAtLeast(1)
-            val movieDur = movie.duration().coerceAtLeast(1)
-            val seekTime = (sourceTimeMs % movieDur).toInt()
-            movie.setTime(seekTime)
+            // Primary path: pure-Kotlin GIF87a/89a decoder with full GCE disposal & multi-frame caching
+            GifFrameDecoder.getOrDecodeSequence(uriString, bytes, maxEdgePx)
+                ?.frameAt(sourceTimeMs)
+                ?.let { return@runCatching ensureSoftwareBitmap(it) }
 
-            val baseBitmap = Bitmap.createBitmap(movieW, movieH, Bitmap.Config.ARGB_8888)
-            val canvas = android.graphics.Canvas(baseBitmap)
-            movie.draw(canvas, 0f, 0f)
+            // Fallback path 1: Android Movie
+            @Suppress("DEPRECATION")
+            val movie = android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size)
+            if (movie != null && movie.width() > 0 && movie.height() > 0) {
+                val movieW = movie.width().coerceAtLeast(1)
+                val movieH = movie.height().coerceAtLeast(1)
+                val movieDur = movie.duration().coerceAtLeast(1)
+                val seekTime = ((sourceTimeMs % movieDur) + movieDur).toInt() % movieDur
+                movie.setTime(seekTime)
 
-            val maxDim = maxOf(baseBitmap.width, baseBitmap.height)
-            if (maxDim > maxEdgePx) {
-                val scale = maxEdgePx.toFloat() / maxDim.toFloat()
-                val scaled = Bitmap.createScaledBitmap(
-                    baseBitmap,
-                    (baseBitmap.width * scale).roundToInt().coerceAtLeast(1),
-                    (baseBitmap.height * scale).roundToInt().coerceAtLeast(1),
-                    true
-                )
-                if (scaled !== baseBitmap) baseBitmap.recycle()
-                scaled
-            } else {
-                baseBitmap
+                val baseBitmap = Bitmap.createBitmap(movieW, movieH, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(baseBitmap)
+                canvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+                movie.draw(canvas, 0f, 0f)
+
+                val maxDim = maxOf(baseBitmap.width, baseBitmap.height)
+                if (maxDim > maxEdgePx) {
+                    val scale = maxEdgePx.toFloat() / maxDim.toFloat()
+                    val scaled = Bitmap.createScaledBitmap(
+                        baseBitmap,
+                        (baseBitmap.width * scale).roundToInt().coerceAtLeast(1),
+                        (baseBitmap.height * scale).roundToInt().coerceAtLeast(1),
+                        true
+                    )
+                    if (scaled !== baseBitmap) baseBitmap.recycle()
+                    return@runCatching scaled
+                }
+                return@runCatching baseBitmap
             }
+
+            // Fallback path 2: static frame 0 decode
+            decodeDownsampledImage(context, uriString, maxEdgePx)
         }.getOrNull()
     }
 
@@ -241,34 +294,65 @@ object GpuTexturePool {
     ): Bitmap? {
         return runCatching {
             val retriever = getOrCreateRetriever(context, uriString) ?: return@runCatching null
-            val timeUs = sourceTimeMs.coerceAtLeast(0L) * 1000L
             synchronized(retriever) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                val durMs = videoDurationCache.getOrPut(uriString) {
+                    retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull()
+                        ?.coerceAtLeast(0L) ?: 0L
+                }
+                val clampedMs = if (durMs > 40L) {
+                    sourceTimeMs.coerceIn(0L, durMs - 25L)
+                } else {
+                    sourceTimeMs.coerceAtLeast(0L)
+                }
+                val timeUs = clampedMs * 1000L
+
+                val raw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
                     retriever.getScaledFrameAtTime(
                         timeUs,
-                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                        MediaMetadataRetriever.OPTION_CLOSEST,
                         maxEdgePx,
                         maxEdgePx
-                    ) ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ) ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        ?: retriever.getScaledFrameAtTime(
+                            timeUs,
+                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            maxEdgePx,
+                            maxEdgePx
+                        )
+                        ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 } else {
-                    val raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    raw?.let { bmp ->
-                        val maxDim = maxOf(bmp.width, bmp.height)
-                        if (maxDim > maxEdgePx) {
-                            val scale = maxEdgePx.toFloat() / maxDim.toFloat()
-                            val scaled = Bitmap.createScaledBitmap(
-                                bmp,
-                                (bmp.width * scale).roundToInt().coerceAtLeast(1),
-                                (bmp.height * scale).roundToInt().coerceAtLeast(1),
-                                true
-                            )
-                            if (scaled !== bmp) bmp.recycle()
-                            scaled
-                        } else bmp
-                    }
+                    retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                        ?: retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } ?: return@runCatching null
+
+                val sw = ensureSoftwareBitmap(raw)
+                val maxDim = maxOf(sw.width, sw.height)
+                if (maxDim > maxEdgePx) {
+                    val scale = maxEdgePx.toFloat() / maxDim.toFloat()
+                    val scaled = Bitmap.createScaledBitmap(
+                        sw,
+                        (sw.width * scale).roundToInt().coerceAtLeast(1),
+                        (sw.height * scale).roundToInt().coerceAtLeast(1),
+                        true
+                    )
+                    if (scaled !== sw) sw.recycle()
+                    scaled
+                } else {
+                    sw
                 }
             }
         }.getOrNull()
+    }
+
+    private fun ensureSoftwareBitmap(bmp: Bitmap): Bitmap {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bmp.config == Bitmap.Config.HARDWARE) {
+            return bmp.copy(Bitmap.Config.ARGB_8888, false)?.also {
+                it.setHasAlpha(true)
+                bmp.recycle()
+            } ?: bmp
+        }
+        return bmp
     }
 
     private fun getOrCreateRetriever(context: Context, uriString: String): MediaMetadataRetriever? {
@@ -291,25 +375,30 @@ object GpuTexturePool {
         }.getOrNull()
     }
 
-    private fun openInputStream(context: Context, uri: Uri) = when (uri.scheme) {
-        "file" -> uri.path?.let { java.io.File(it).takeIf { f -> f.exists() }?.inputStream() }
-        else -> context.applicationContext.contentResolver.openInputStream(uri)
-    }
+    private fun openInputStream(context: Context, uri: Uri) =
+        DeviceMediaScanner.openInputStreamForUri(context, uri)
 
     /**
      * Uploads or retrieves a GL_TEXTURE_2D handle on the active GL context thread.
      */
     fun bindOrUploadGlTexture(key: String, bitmap: Bitmap): Int {
         if (bitmap.isRecycled) return 0
+        val uploadBmp = ensureSoftwareBitmap(bitmap)
+        val bmpId = System.identityHashCode(uploadBmp)
         val existing = glTextureIds[key]
-        if (existing != null && existing != 0) {
-            return existing
+        if (existing != null && existing.texId != 0) {
+            if (existing.bitmapIdentity != bmpId) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, existing.texId)
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, uploadBmp, 0)
+                existing.bitmapIdentity = bmpId
+            }
+            return existing.texId
         }
         if (glTextureIds.size > 36) {
             val evictKey = glTextureIds.keys.firstOrNull()
-            val evictId = evictKey?.let { glTextureIds.remove(it) }
-            if (evictId != null && evictId != 0) {
-                GLES20.glDeleteTextures(1, intArrayOf(evictId), 0)
+            val evictEntry = evictKey?.let { glTextureIds.remove(it) }
+            if (evictEntry != null && evictEntry.texId != 0) {
+                GLES20.glDeleteTextures(1, intArrayOf(evictEntry.texId), 0)
             }
         }
         val ids = IntArray(1)
@@ -321,13 +410,13 @@ object GpuTexturePool {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
-        glTextureIds[key] = texId
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, uploadBmp, 0)
+        glTextureIds[key] = GlTexEntry(texId, bmpId)
         return texId
     }
 
     fun releaseGlTexturesOnGlThread() {
-        val ids = glTextureIds.values.filter { it != 0 }.toIntArray()
+        val ids = glTextureIds.values.map { it.texId }.filter { it != 0 }.toIntArray()
         if (ids.isNotEmpty()) {
             GLES20.glDeleteTextures(ids.size, ids, 0)
         }
@@ -342,6 +431,9 @@ object GpuTexturePool {
         previewFrameCache.evictAll()
         timelineThumbCache.evictAll()
         gifDataCache.clear()
+        GifFrameDecoder.clearCache()
+        latestFrameByUriScale.clear()
+        videoDurationCache.clear()
         retrieverPool.values.forEach { runCatching { it.release() } }
         retrieverPool.clear()
         glTextureIds.clear()

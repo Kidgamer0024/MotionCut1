@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.opengl.GLSurfaceView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -76,11 +75,14 @@ import com.example.engine.KeyframeEvaluator
 import com.example.engine.MaskCompositor
 import com.example.engine.Mesh3DParser
 import com.example.engine.Mesh3DRenderer.drawModel3D
+import com.example.engine.gpu.GLTextureView
 import com.example.engine.gpu.GpuTimelineRenderer
 import com.example.engine.gpu.HardwareBackend
 import com.example.engine.gpu.HardwareRenderPipeline
 import com.example.engine.gpu.PipelineTelemetry
 import com.example.engine.gpu.PreviewRenderScale
+import com.example.engine.gpu.RenderFramePlan
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.model.ClipBlendMode
 import com.example.model.ClipItem
 import com.example.model.ClipType
@@ -170,12 +172,34 @@ fun VideoMonitorCanvas(
         )
     }
 
-    // Stream video frames & high-res photo textures asynchronously into GpuTexturePool
+    // Stream video frames & high-res photo/GIF textures asynchronously into GpuTexturePool
+    // without cancelling in-flight frame decodes when playhead ticks at 60fps.
     var frameRevision by remember { mutableIntStateOf(0) }
-    LaunchedEffect(project, currentTimeMs / 66L, useProxies, previewRenderScale, selectedClipId, telemetry.backend) {
-        val loaded = activePipeline.preloadFramesForPlan(context, framePlan, useProxies)
-        if (loaded > 0) {
-            frameRevision++
+    val decodeSignal = remember { MutableStateFlow(framePlan to useProxies) }
+    decodeSignal.value = framePlan to useProxies
+    LaunchedEffect(activePipeline, decodeSignal) {
+        var lastDecodeSignature: String? = null
+        decodeSignal.collect { (planToDecode, proxiesEnabled) ->
+            val signature = buildString {
+                append(planToDecode.previewScale.name)
+                append('|').append(proxiesEnabled)
+                planToDecode.layers.forEach { layer ->
+                    val c = layer.clip
+                    val u = if (proxiesEnabled && !c.proxyUri.isNullOrBlank()) c.proxyUri else c.mediaUri
+                    if (!u.isNullOrBlank()) {
+                        append('|').append(c.id).append(':').append(u).append('@').append(layer.sourceTimeMs / 66L)
+                    }
+                    c.model3dConfig?.imageUri?.let { mUri ->
+                        append("|3d:").append(c.id).append(':').append(mUri)
+                    }
+                }
+            }
+            if (signature == lastDecodeSignature) return@collect
+            lastDecodeSignature = signature
+            val loaded = activePipeline.preloadFramesForPlan(context, planToDecode, proxiesEnabled)
+            if (loaded > 0) {
+                frameRevision++
+            }
         }
     }
 
@@ -224,7 +248,38 @@ fun VideoMonitorCanvas(
                 }
                 .testTag("video_monitor_viewport")
         ) {
-            var glPair by remember { mutableStateOf<Pair<GLSurfaceView, GpuTimelineRenderer>?>(null) }
+            // 0. Subtle dark transparency checkerboard & safety margins behind GL & Compose layers
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val canvasW = size.width
+                val canvasH = size.height
+                val checkSize = 12.dp.toPx()
+                val cols = (canvasW / checkSize).toInt() + 1
+                val rows = (canvasH / checkSize).toInt() + 1
+                for (r in 0 until rows) {
+                    for (c in 0 until cols) {
+                        val isLightCell = ((r + c) % 2) == 0
+                        drawRect(
+                            color = if (isLightCell) Color(0xFF141414) else Color(0xFF0A0A0A),
+                            topLeft = Offset(c * checkSize, r * checkSize),
+                            size = Size(checkSize, checkSize)
+                        )
+                    }
+                }
+                drawRect(
+                    color = Color(0x15FFFFFF),
+                    topLeft = Offset(canvasW * 0.05f, canvasH * 0.05f),
+                    size = Size(canvasW * 0.90f, canvasH * 0.90f),
+                    style = Stroke(width = 1f)
+                )
+                drawRect(
+                    color = Color(0x10FFFFFF),
+                    topLeft = Offset(canvasW * 0.10f, canvasH * 0.10f),
+                    size = Size(canvasW * 0.80f, canvasH * 0.80f),
+                    style = Stroke(width = 1f)
+                )
+            }
+
+            var glPair by remember { mutableStateOf<Pair<GLTextureView, GpuTimelineRenderer>?>(null) }
             LaunchedEffect(glPair, framePlan, frameRevision) {
                 glPair?.let { (glView, renderer) ->
                     renderer.submitFramePlan(framePlan)
@@ -239,12 +294,8 @@ fun VideoMonitorCanvas(
                             pipeline = activePipeline,
                             useProxiesProvider = { useProxies }
                         ).also { it.submitFramePlan(framePlan) }
-                        GLSurfaceView(ctx).apply {
-                            setEGLContextClientVersion(2)
-                            setEGLConfigChooser(8, 8, 8, 8, 0, 0)
-                            setZOrderOnTop(false)
+                        GLTextureView(ctx).apply {
                             setRenderer(renderer)
-                            renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                             glPair = this to renderer
                         }
                     },
@@ -263,6 +314,7 @@ fun VideoMonitorCanvas(
                 onDispose {
                     glPair?.let { (glView, renderer) ->
                         glView.queueEvent { renderer.releaseOnGlThread() }
+                        glView.shutdown()
                     }
                     glPair = null
                 }
@@ -277,37 +329,6 @@ fun VideoMonitorCanvas(
                 val glHandlesBasePass = hardwareAccelerationEnabled &&
                     telemetry.backend == HardwareBackend.GLES20_GPU &&
                     framePlan.layers.any { it.isRenderableByGlBasePass }
-
-                // 0. Subtle dark transparency checkerboard (skip when GLES20 backdrop owns the base surface)
-                if (!glHandlesBasePass) {
-                    val checkSize = 12.dp.toPx()
-                    val cols = (canvasW / checkSize).toInt() + 1
-                    val rows = (canvasH / checkSize).toInt() + 1
-                    for (r in 0 until rows) {
-                        for (c in 0 until cols) {
-                            val isLightCell = ((r + c) % 2) == 0
-                            drawRect(
-                                color = if (isLightCell) Color(0xFF141414) else Color(0xFF0A0A0A),
-                                topLeft = Offset(c * checkSize, r * checkSize),
-                                size = Size(checkSize, checkSize)
-                            )
-                        }
-                    }
-                }
-
-                // 1. Subtle safety guide margins
-                drawRect(
-                    color = Color(0x15FFFFFF),
-                    topLeft = Offset(canvasW * 0.05f, canvasH * 0.05f),
-                    size = Size(canvasW * 0.90f, canvasH * 0.90f),
-                    style = Stroke(width = 1f)
-                )
-                drawRect(
-                    color = Color(0x10FFFFFF),
-                    topLeft = Offset(canvasW * 0.10f, canvasH * 0.10f),
-                    size = Size(canvasW * 0.80f, canvasH * 0.80f),
-                    style = Stroke(width = 1f)
-                )
 
                 val activeCamera = framePlan.activeCamera
 
@@ -825,8 +846,17 @@ private fun DrawScope.computeClipBounds(
                 resourceBitmaps = clipBitmaps
             )
             if (bmp != null) {
-                val dstW = canvasW
-                val dstH = canvasW * (bmp.height.toFloat() / bmp.width.coerceAtLeast(1).toFloat())
+                val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+                val canvasRatio = canvasW / canvasH.coerceAtLeast(1f)
+                val dstW: Float
+                val dstH: Float
+                if (bmpRatio > canvasRatio) {
+                    dstW = canvasW
+                    dstH = canvasW / bmpRatio
+                } else {
+                    dstH = canvasH
+                    dstW = canvasH * bmpRatio
+                }
                 Size(dstW, dstH)
             } else {
                 Size(canvasW, canvasH)
@@ -908,8 +938,17 @@ private fun DrawScope.drawClipLayerContent(
                 resourceBitmaps = clipBitmaps
             )
             if (bmp != null) {
-                val dstW = canvasW
-                val dstH = canvasW * (bmp.height.toFloat() / bmp.width.coerceAtLeast(1).toFloat())
+                val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+                val canvasRatio = canvasW / canvasH.coerceAtLeast(1f)
+                val dstW: Float
+                val dstH: Float
+                if (bmpRatio > canvasRatio) {
+                    dstW = canvasW
+                    dstH = canvasW / bmpRatio
+                } else {
+                    dstH = canvasH
+                    dstW = canvasH * bmpRatio
+                }
                 val dstTopLeft = Offset(-dstW / 2f, -dstH / 2f)
 
                 drawImage(

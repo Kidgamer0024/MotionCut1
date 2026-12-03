@@ -283,11 +283,10 @@ class HardwareRenderPipeline {
             } else {
                 previewScale.maxEdgePx
             }
-            val exact = GpuTexturePool.getCachedPreviewFrame(preferredUri, bucket, maxEdge)
-                ?: GpuTexturePool.getCachedPreviewFrame(preferredUri, 0L, maxEdge)
-            if (exact != null && !exact.isRecycled) {
-                val cacheKey = "${preferredUri}@$bucket@$maxEdge"
-                return decodedResourceImageCache.getOrPut(cacheKey) { exact.asImageBitmap() }
+            val best = GpuTexturePool.getBestCachedPreviewFrame(preferredUri, bucket, maxEdge)
+            if (best != null && !best.second.isRecycled) {
+                val cacheKey = "${preferredUri}@${best.first}@$maxEdge"
+                return decodedResourceImageCache.getOrPut(cacheKey) { best.second.asImageBitmap() }
             }
         }
         return clip.assetResId?.let { resourceBitmaps[it] }
@@ -312,8 +311,17 @@ class HardwareRenderPipeline {
                 clip.mediaUri
             }
             if (!targetUri.isNullOrBlank()) {
+                val likelyVideoHint = clip.type == ClipType.VIDEO_SAMPLE &&
+                    clip.colorHex != 0x00000000L &&
+                    !targetUri.contains("/images/")
                 val isVid = clip.type == ClipType.VIDEO_SAMPLE &&
-                    DeviceMediaScanner.isVideoUri(appCtx, targetUri, isVideoHint = false)
+                    DeviceMediaScanner.isVideoUri(appCtx, targetUri, isVideoHint = likelyVideoHint)
+                val isGif = !isVid && DeviceMediaScanner.isGifUri(appCtx, targetUri)
+                val maxEdge = if (useProxies && clip.proxyStatus == ProxyStatus.READY) {
+                    minOf(720, scale.maxEdgePx)
+                } else {
+                    scale.maxEdgePx
+                }
                 val bmp = GpuTexturePool.decodeOrFetchPreviewFrame(
                     context = appCtx,
                     uriString = targetUri,
@@ -322,9 +330,9 @@ class HardwareRenderPipeline {
                     previewScale = scale,
                     frameBucketMs = 66L
                 )
-                if (bmp != null) {
-                    val bucket = if (isVid) (layer.sourceTimeMs / 66L) * 66L else 0L
-                    val key = GpuTexturePool.cacheKey(targetUri, bucket, scale.maxEdgePx)
+                if (bmp != null && !bmp.isRecycled) {
+                    val bucket = if (isVid || isGif) (layer.sourceTimeMs / 66L) * 66L else 0L
+                    val key = GpuTexturePool.cacheKey(targetUri, bucket, maxEdge)
                     decodedResourceImageCache[key] = bmp.asImageBitmap()
                     loadedCount++
                 }
@@ -338,7 +346,7 @@ class HardwareRenderPipeline {
                     sourceTimeMs = 0L,
                     previewScale = scale
                 )
-                if (bmp != null) {
+                if (bmp != null && !bmp.isRecycled) {
                     val key = GpuTexturePool.cacheKey(modelTexUri, 0L, scale.maxEdgePx)
                     decodedResourceImageCache[key] = bmp.asImageBitmap()
                     loadedCount++

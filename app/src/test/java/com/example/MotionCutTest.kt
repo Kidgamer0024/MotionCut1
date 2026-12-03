@@ -2742,5 +2742,134 @@ class MotionCutTest {
                 androidx.credentials.exceptions.GetCredentialCancellationException("activity is cancelled by the user.")
             )
         )
+
+        val mismatchMsg = com.example.ui.auth.formatCertificateHashErrorMessage(
+            rawError = "There was an error while trying to get your package certificate hash.",
+            installedSha1 = "11:22:33:44"
+        )
+        assertTrue(mismatchMsg.contains("DEBUG_KEYSTORE_BASE64"))
+        assertTrue(mismatchMsg.contains("11:22:33:44"))
+
+        val matchingMsg = com.example.ui.auth.formatCertificateHashErrorMessage(
+            rawError = "There was an error while trying to get your package certificate hash.",
+            installedSha1 = com.example.ui.auth.EXPECTED_FIREBASE_SHA1_COLON
+        )
+        assertTrue(matchingMsg.contains("Installed APK SHA-1 matches"))
+    }
+
+    @Test
+    fun testGifDecoderAndExtensionlessMediaSniffingAndTexturePool() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.engine.GifFrameDecoder.clearCache()
+        com.example.engine.gpu.GpuTexturePool.clearAll()
+
+        // 2x2 2-frame GIF89a: Frame 0 = Red (#FF0000, 10cs = 100ms), Frame 1 = Blue (#0000FF, 20cs = 200ms)
+        val gifBytes = byteArrayOf(
+            // Header GIF89a
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
+            // Logical Screen Descriptor: 2x2, GCT flag=1, 4 colors
+            0x02, 0x00, 0x02, 0x00, 0x91.toByte(), 0x00, 0x00,
+            // Global Color Table (4 entries * 3 bytes): Black, Red, Blue, White
+            0x00, 0x00, 0x00,
+            0xFF.toByte(), 0x00, 0x00,
+            0x00, 0x00, 0xFF.toByte(),
+            0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+            // GCE Frame 0: delay = 10cs (100ms)
+            0x21, 0xF9.toByte(), 0x04, 0x04, 0x0A, 0x00, 0x00, 0x00,
+            // Image Descriptor Frame 0: 0,0 2x2
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            // LZW minCodeSize=2 + 4x color index 1
+            0x02, 0x02, 0x8C.toByte(), 0x53, 0x00,
+            // GCE Frame 1: delay = 20cs (200ms)
+            0x21, 0xF9.toByte(), 0x04, 0x04, 0x14, 0x00, 0x00, 0x00,
+            // Image Descriptor Frame 1: 0,0 2x2
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            // LZW minCodeSize=2 + 4x color index 2
+            0x02, 0x02, 0x94.toByte(), 0x55, 0x00,
+            // GIF Trailer
+            0x3B
+        )
+
+        // 1. Metadata & full frame decoding
+        val meta = com.example.engine.GifFrameDecoder.parseMetadata(gifBytes)
+        assertNotNull(meta)
+        assertEquals(2, meta!!.width)
+        assertEquals(2, meta.height)
+        assertEquals(2, meta.frameCount)
+        assertEquals(300L, meta.totalDurationMs)
+
+        val seq = com.example.engine.GifFrameDecoder.decodeSequence(gifBytes, maxEdgePx = 1080)
+        assertNotNull(seq)
+        assertEquals(2, seq!!.frames.size)
+        assertEquals(android.graphics.Color.RED, seq.frameAt(20L)!!.getPixel(0, 0))
+        assertEquals(android.graphics.Color.BLUE, seq.frameAt(150L)!!.getPixel(0, 0))
+        // Looping wrap-around past 300ms
+        assertEquals(android.graphics.Color.RED, seq.frameAt(320L)!!.getPixel(0, 0))
+
+        // 2. Magic-byte sniffing for extensionless GIF & MP4 files
+        val extensionlessGif = java.io.File(context.cacheDir, "mystery_anim_upload").apply {
+            writeBytes(gifBytes)
+        }
+        val mysteryGifUri = android.net.Uri.fromFile(extensionlessGif)
+        assertTrue(com.example.data.DeviceMediaScanner.isGifUri(context, mysteryGifUri.toString()))
+        assertFalse(com.example.data.DeviceMediaScanner.isVideoUri(context, mysteryGifUri.toString(), isVideoHint = false))
+        assertEquals(300L, com.example.data.DeviceMediaScanner.readGifDurationMs(context, mysteryGifUri))
+
+        val extensionlessMp4 = java.io.File(context.cacheDir, "mystery_video_upload").apply {
+            writeBytes(
+                byteArrayOf(
+                    0x00, 0x00, 0x00, 0x18,
+                    'f'.code.toByte(), 't'.code.toByte(), 'y'.code.toByte(), 'p'.code.toByte(),
+                    'i'.code.toByte(), 's'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(),
+                    0x00, 0x00, 0x02, 0x00
+                )
+            )
+        }
+        val mysteryMp4Uri = android.net.Uri.fromFile(extensionlessMp4)
+        assertTrue(com.example.data.DeviceMediaScanner.isVideoUri(context, mysteryMp4Uri.toString(), isVideoHint = false))
+        assertFalse(com.example.data.DeviceMediaScanner.isGifUri(context, mysteryMp4Uri.toString()))
+
+        // 3. GpuTexturePool multi-frame GIF caching & non-poisoning fallback lookup
+        val gifFile = java.io.File(context.filesDir, "sample_anim.gif").apply {
+            writeBytes(gifBytes)
+        }
+        val gifUriStr = android.net.Uri.fromFile(gifFile).toString()
+        val f0 = com.example.engine.gpu.GpuTexturePool.decodeOrFetchPreviewFrame(
+            context = context,
+            uriString = gifUriStr,
+            isVideoHint = false,
+            sourceTimeMs = 20L,
+            previewScale = com.example.engine.gpu.PreviewRenderScale.FULL
+        )
+        assertNotNull(f0)
+        assertEquals(android.graphics.Color.RED, f0!!.getPixel(0, 0))
+
+        val bestBeforeF1 = com.example.engine.gpu.GpuTexturePool.getBestCachedPreviewFrame(
+            uriString = gifUriStr,
+            timeBucketMs = 132L,
+            maxEdgePx = com.example.engine.gpu.PreviewRenderScale.FULL.maxEdgePx
+        )
+        assertNotNull(bestBeforeF1)
+        assertEquals(0L, bestBeforeF1!!.first)
+
+        val f1 = com.example.engine.gpu.GpuTexturePool.decodeOrFetchPreviewFrame(
+            context = context,
+            uriString = gifUriStr,
+            isVideoHint = false,
+            sourceTimeMs = 150L,
+            previewScale = com.example.engine.gpu.PreviewRenderScale.FULL
+        )
+        assertNotNull(f1)
+        assertEquals(android.graphics.Color.BLUE, f1!!.getPixel(0, 0))
+
+        val exactF1 = com.example.engine.gpu.GpuTexturePool.getBestCachedPreviewFrame(
+            uriString = gifUriStr,
+            timeBucketMs = 132L,
+            maxEdgePx = com.example.engine.gpu.PreviewRenderScale.FULL.maxEdgePx
+        )
+        assertNotNull(exactF1)
+        assertEquals(132L, exactF1!!.first)
+        assertEquals(android.graphics.Color.BLUE, exactF1.second.getPixel(0, 0))
     }
 }
+

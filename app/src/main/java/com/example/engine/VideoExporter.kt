@@ -136,6 +136,7 @@ object VideoExporter {
 
         val bitmapCache = preloadClipBitmaps(appContext, project)
         val retrieverCache = preloadVideoRetrievers(appContext, project)
+        val gifCache = preloadGifSequences(appContext, project)
 
         try {
             val (targetW, targetH) = computeExportDimensions(project.aspectRatio, resolution)
@@ -145,6 +146,7 @@ object VideoExporter {
                     project = project,
                     bitmapCache = bitmapCache,
                     retrieverCache = retrieverCache,
+                    gifCache = gifCache,
                     outFile = outFile,
                     width = targetW,
                     height = targetH,
@@ -164,6 +166,7 @@ object VideoExporter {
                         project = project,
                         bitmapCache = bitmapCache,
                         retrieverCache = retrieverCache,
+                        gifCache = gifCache,
                         outFile = outFile,
                         width = fallbackW,
                         height = fallbackH,
@@ -210,6 +213,7 @@ object VideoExporter {
         project: Project,
         bitmapCache: Map<String, Bitmap>,
         retrieverCache: Map<String, MediaMetadataRetriever>,
+        gifCache: Map<String, DecodedGifSequence>,
         outFile: File,
         width: Int,
         height: Int,
@@ -297,7 +301,7 @@ object VideoExporter {
                     val hwCanvas = runCatching { inputSurface.lockHardwareCanvas() }.getOrNull()
                     if (hwCanvas != null) {
                         try {
-                            renderProjectFrame(context, hwCanvas, project, bitmapCache, retrieverCache, timeMs, width, height)
+                            renderProjectFrame(context, hwCanvas, project, bitmapCache, retrieverCache, gifCache, timeMs, width, height)
                             renderedOnHardwareCanvas = true
                         } finally {
                             inputSurface.unlockCanvasAndPost(hwCanvas)
@@ -313,7 +317,7 @@ object VideoExporter {
                         fallbackCanvas = Canvas(it)
                     }
                     val fCanvas = fallbackCanvas!!
-                    renderProjectFrame(context, fCanvas, project, bitmapCache, retrieverCache, timeMs, width, height)
+                    renderProjectFrame(context, fCanvas, project, bitmapCache, retrieverCache, gifCache, timeMs, width, height)
                     val surfaceCanvas = inputSurface.lockCanvas(null)
                     try {
                         surfaceCanvas.drawBitmap(bmp, 0f, 0f, surfaceBlitPaint)
@@ -345,6 +349,7 @@ object VideoExporter {
         project: Project,
         bitmapCache: Map<String, Bitmap>,
         retrieverCache: Map<String, MediaMetadataRetriever>,
+        gifCache: Map<String, DecodedGifSequence>,
         timeMs: Long,
         canvasW: Int,
         canvasH: Int
@@ -476,13 +481,21 @@ object VideoExporter {
                 when (clip.type) {
                     ClipType.VIDEO_SAMPLE -> {
                         val videoRet = retrieverCache[clip.id]
-                        val dynamicFrame = if (videoRet != null) {
-                            val srcTimeMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, timeMs)
+                        val gifSeq = gifCache[clip.id]
+                        val srcTimeMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, timeMs)
+                        val gifFrame = gifSeq?.frameAt(srcTimeMs)
+                        val dynamicFrame = if (gifFrame == null && videoRet != null) {
+                            val clipDurMs = runCatching {
+                                videoRet.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                            }.getOrNull() ?: 0L
+                            val clampedSrc = if (clipDurMs > 40L) srcTimeMs.coerceIn(0L, clipDurMs - 25L) else srcTimeMs.coerceAtLeast(0L)
+                            val timeUs = clampedSrc * 1000L
                             runCatching {
-                                videoRet.getFrameAtTime(srcTimeMs * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                videoRet.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                                    ?: videoRet.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                             }.getOrNull()
                         } else null
-                        val bmp = dynamicFrame ?: bitmapCache[clip.id]
+                        val bmp = gifFrame ?: dynamicFrame ?: bitmapCache[clip.id]
                         if (bmp != null && !bmp.isRecycled) {
                             val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
                             val canvasRatio = canvasW.toFloat() / canvasH.toFloat().coerceAtLeast(1f)
@@ -2259,13 +2272,34 @@ object VideoExporter {
             for (clip in track.clips) {
                 if (clip.type != ClipType.VIDEO_SAMPLE) continue
                 val uriStr = clip.mediaUri ?: continue
-                if (!DeviceMediaScanner.isVideoUri(context, uriStr, true)) continue
+                if (!DeviceMediaScanner.isVideoUri(context, uriStr, false)) continue
                 runCatching {
                     val uri = Uri.parse(uriStr)
                     val ret = MediaMetadataRetriever()
                     if (uri.scheme == "file" && uri.path != null) ret.setDataSource(uri.path)
                     else ret.setDataSource(context, uri)
                     map[clip.id] = ret
+                }
+            }
+        }
+        return map
+    }
+
+    private fun preloadGifSequences(context: Context, project: Project): Map<String, DecodedGifSequence> {
+        val map = mutableMapOf<String, DecodedGifSequence>()
+        for (track in project.tracks) {
+            for (clip in track.clips) {
+                if (clip.type != ClipType.VIDEO_SAMPLE) continue
+                val uriStr = clip.mediaUri ?: continue
+                if (!DeviceMediaScanner.isGifUri(context, uriStr)) continue
+                runCatching {
+                    val uri = Uri.parse(uriStr)
+                    val bytes = DeviceMediaScanner.openInputStreamForUri(context, uri)?.use { it.readBytes() }
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        GifFrameDecoder.getOrDecodeSequence(uriStr, bytes, 1080)?.let { seq ->
+                            map[clip.id] = seq
+                        }
+                    }
                 }
             }
         }

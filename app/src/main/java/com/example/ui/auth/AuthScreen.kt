@@ -4,7 +4,10 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
+import java.security.MessageDigest
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -114,6 +117,54 @@ private fun resolveDefaultWebClientId(context: Context): String? {
 internal fun ensureFirebaseInitialized(context: Context): Boolean {
     if (FirebaseApp.getApps(context).isNotEmpty()) return true
     return runCatching { FirebaseApp.initializeApp(context) != null }.getOrDefault(false)
+}
+
+internal const val EXPECTED_FIREBASE_SHA1_COLON =
+    "CB:68:5A:E7:4D:38:97:CF:9A:4F:C5:A1:7A:1A:4F:3E:29:DF:BA:C0"
+
+@Suppress("DEPRECATION")
+internal fun readInstalledSigningSha1(context: Context): String? {
+    return runCatching {
+        val pm = context.packageManager
+        val pkg = context.packageName
+        val signatureBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
+            val signingInfo = info.signingInfo
+            val certs = if (signingInfo?.hasMultipleSigners() == true) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo?.signingCertificateHistory
+            }
+            certs?.firstOrNull()?.toByteArray()
+        } else {
+            val info = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES)
+            info.signatures?.firstOrNull()?.toByteArray()
+        } ?: return@runCatching null
+
+        val digest = MessageDigest.getInstance("SHA-1").digest(signatureBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    }.getOrNull()
+}
+
+internal fun formatCertificateHashErrorMessage(
+    rawError: String?,
+    installedSha1: String?
+): String {
+    val msg = rawError.orEmpty()
+    if (!msg.contains("certificate hash", ignoreCase = true) &&
+        !msg.contains("28444") &&
+        !msg.contains("developer", ignoreCase = true)
+    ) {
+        return msg.ifBlank { "Google Sign-In failed" }
+    }
+    return when {
+        installedSha1 == null ->
+            "$msg (Could not read installed APK SHA-1 fingerprint. Ensure DEBUG_KEYSTORE_BASE64 is set in GitHub Secrets.)"
+        !installedSha1.equals(EXPECTED_FIREBASE_SHA1_COLON, ignoreCase = true) ->
+            "APK signing mismatch: this APK was signed with $installedSha1 instead of $EXPECTED_FIREBASE_SHA1_COLON. Add DEBUG_KEYSTORE_BASE64 to GitHub Secrets and rebuild, or tap \"Continue without signing in\"."
+        else ->
+            "$msg (Installed APK SHA-1 matches $installedSha1 — verify Firebase backend provisioning or tap \"Continue without signing in\".)"
+    }
 }
 
 fun attemptAutoSignIn(
@@ -239,7 +290,8 @@ fun onBrowserGoogleSignInClicked(
             throw e
         } catch (e: Exception) {
             Log.e("Auth", "Browser Google OAuth sign-in failed", e)
-            onAuthError(e.localizedMessage ?: "Browser Google Sign-In failed")
+            val installedSha1 = readInstalledSigningSha1(context)
+            onAuthError(formatCertificateHashErrorMessage(e.localizedMessage, installedSha1))
         }
     }
 }

@@ -2,16 +2,20 @@ package com.example.engine
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaPlayer
 import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import com.example.data.DeviceMediaScanner
 import com.example.model.ClipItem
 import com.example.model.ClipType
 import com.example.model.Project
 import com.example.model.TrackType
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 private const val AUDIO_PLAYER_TAG = "TimelineAudioPlayer"
@@ -49,13 +53,15 @@ class TimelineAudioPlayer(context: Context) {
         }
 
         val activeClips = project.tracks
-            .filter { it.type == TrackType.AUDIO && !it.isMuted }
+            .filter { !it.isMuted && (it.type == TrackType.AUDIO || it.isVisible) }
             .flatMap { it.clips }
             .filter { clip ->
-                clip.type == ClipType.AUDIO &&
+                val uri = clip.mediaUri
+                !uri.isNullOrBlank() &&
                     clip.volume > 0.001f &&
-                    !clip.mediaUri.isNullOrBlank() &&
-                    currentTimeMs in clip.startTimeMs until clip.endTimeMs
+                    currentTimeMs in clip.startTimeMs until clip.endTimeMs &&
+                    (clip.type == ClipType.AUDIO ||
+                        (clip.type == ClipType.VIDEO_SAMPLE && hasPlayableAudioTrack(uri)))
             }
 
         val activeMap = activeClips.associateBy { it.id }
@@ -213,6 +219,38 @@ class TimelineAudioPlayer(context: Context) {
             }
         }
         runCatching { entry.player.release() }
+    }
+
+    private val videoAudioPresenceCache = ConcurrentHashMap<String, Boolean>()
+
+    private fun hasPlayableAudioTrack(uriString: String): Boolean {
+        if (!DeviceMediaScanner.isVideoUri(appContext, uriString, isVideoHint = false)) {
+            return false
+        }
+        videoAudioPresenceCache[uriString]?.let { return it }
+        val extractor = MediaExtractor()
+        val hasAudio = try {
+            val parsed = Uri.parse(uriString)
+            if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
+                extractor.setDataSource(parsed.path!!)
+            } else {
+                extractor.setDataSource(appContext, parsed, null)
+            }
+            (0 until extractor.trackCount).any { idx ->
+                extractor.getTrackFormat(idx)
+                    .getString(MediaFormat.KEY_MIME)
+                    ?.startsWith("audio/") == true
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { extractor.release() }
+        }
+        if (videoAudioPresenceCache.size > 64) {
+            videoAudioPresenceCache.clear()
+        }
+        videoAudioPresenceCache[uriString] = hasAudio
+        return hasAudio
     }
 
     fun releaseAll() {

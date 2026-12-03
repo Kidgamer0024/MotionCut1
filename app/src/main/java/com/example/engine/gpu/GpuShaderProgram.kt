@@ -269,7 +269,8 @@ class GpuShaderProgram(
                 }
 
                 vec4 base = (uUseTexture > 0.5) ? texture2D(uTexture, vTexCoord) : uSolidColor;
-                vec3 rgb = base.rgb * uExposureScale;
+                vec3 rgb = (uUseTexture > 0.5 && base.a > 0.001) ? (base.rgb / base.a) : base.rgb;
+                rgb = rgb * uExposureScale;
                 rgb = (rgb - 0.5) * uContrast + 0.5;
                 rgb = clamp(rgb * uChannelScale + uColorOffset, 0.0, 1.0);
                 float luma = dot(rgb, vec3(0.299, 0.587, 0.114));

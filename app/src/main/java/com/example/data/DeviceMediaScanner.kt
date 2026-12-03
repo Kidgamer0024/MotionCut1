@@ -60,6 +60,15 @@ object DeviceMediaScanner {
     private val VIDEO_EXTENSIONS = setOf("mp4", "mov", "webm", "mkv", "m4v", "3gp", "avi")
     private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "wav", "aac", "ogg", "flac", "opus", "3gp")
 
+    private data class SniffedMediaKind(
+        val ext: String,
+        val category: String,
+        val isVideo: Boolean,
+        val isGif: Boolean
+    )
+
+    private val sniffCache = java.util.concurrent.ConcurrentHashMap<String, SniffedMediaKind>()
+
     private val AUDIO_CARD_COLORS = listOf(
         0xFF0BE87A,
         0xFF00B8D9,
@@ -402,14 +411,52 @@ object DeviceMediaScanner {
             ?.lowercase(Locale.US)
             ?.takeIf { it.isNotBlank() }
 
-        val resolvedCategory = when {
+        val preliminaryCategory = when {
             categoryHint != null -> categoryHint
             mime.startsWith("video/") || rawExt in VIDEO_EXTENSIONS -> "videos"
             mime.startsWith("audio/") || rawExt in AUDIO_EXTENSIONS -> "audio"
             mime.startsWith("image/") || rawExt in IMAGE_EXTENSIONS -> "images"
             else -> "files"
         }
+        val baseTitle = (displayName?.substringBeforeLast('.') ?: "media")
+            .replace(Regex("[^a-zA-Z0-9._-]+"), "_")
+            .trim('_', '-', '.')
+            .ifBlank { "media" }
+            .take(40)
+        val stableHash = abs(uri.toString().hashCode())
 
+        val initialExt = rawExt ?: mimeExt
+        if (initialExt != null) {
+            val fastDir = File(appCtx.filesDir, "imported_media/$preliminaryCategory").apply { mkdirs() }
+            val fastFile = File(fastDir, "${stableHash}_${baseTitle}.$initialExt")
+            if (fastFile.exists() && fastFile.length() > 0L) {
+                return Uri.fromFile(fastFile)
+            }
+        }
+
+        val stagingDir = File(appCtx.filesDir, "imported_media/_staging").apply { mkdirs() }
+        val tempFile = File(stagingDir, "${stableHash}_${baseTitle}.part")
+        val copied = runCatching {
+            appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                tempFile.outputStream().use { output ->
+                    input.copyTo(output, bufferSize = 32 * 1024)
+                }
+            }
+            tempFile.exists() && tempFile.length() > 0L
+        }.getOrElse {
+            tempFile.delete()
+            false
+        }
+        if (!copied) {
+            tempFile.delete()
+            return uri
+        }
+
+        val sniffed = readFileHeaderKind(tempFile)
+        val resolvedCategory = when {
+            sniffed != null && categoryHint != "audio" && categoryHint != "models" -> sniffed.category
+            else -> preliminaryCategory
+        }
         val defaultExt = when (resolvedCategory) {
             "videos" -> "mp4"
             "audio" -> "m4a"
@@ -417,44 +464,34 @@ object DeviceMediaScanner {
             "images" -> "jpg"
             else -> "bin"
         }
-        val finalExt = rawExt ?: mimeExt ?: defaultExt
-        val baseTitle = (displayName?.substringBeforeLast('.') ?: "media")
-            .replace(Regex("[^a-zA-Z0-9._-]+"), "_")
-            .trim('_', '-', '.')
-            .ifBlank { "media" }
-            .take(40)
-        val stableHash = abs(uri.toString().hashCode())
+        val finalExt = when {
+            sniffed != null && categoryHint != "audio" && categoryHint != "models" -> {
+                if (rawExt in VIDEO_EXTENSIONS && sniffed.isVideo) rawExt!!
+                else if (rawExt in IMAGE_EXTENSIONS && !sniffed.isVideo && !sniffed.isGif) rawExt!!
+                else sniffed.ext
+            }
+            else -> rawExt ?: mimeExt ?: defaultExt
+        }
+
         val targetDir = File(appCtx.filesDir, "imported_media/$resolvedCategory").apply { mkdirs() }
         val targetFile = File(targetDir, "${stableHash}_${baseTitle}.$finalExt")
-
         if (targetFile.exists() && targetFile.length() > 0L) {
+            tempFile.delete()
             return Uri.fromFile(targetFile)
         }
 
-        val tempFile = File(targetDir, "${stableHash}_${baseTitle}.part")
-        val copied = runCatching {
-            appCtx.contentResolver.openInputStream(uri)?.use { input ->
-                tempFile.outputStream().use { output ->
-                    input.copyTo(output, bufferSize = 32 * 1024)
-                }
-            }
-            if (tempFile.exists() && tempFile.length() > 0L) {
-                if (targetFile.exists()) targetFile.delete()
-                if (!tempFile.renameTo(targetFile)) {
-                    tempFile.copyTo(targetFile, overwrite = true)
-                    tempFile.delete()
-                }
-                true
-            } else {
+        val moved = runCatching {
+            if (!tempFile.renameTo(targetFile)) {
+                tempFile.copyTo(targetFile, overwrite = true)
                 tempFile.delete()
-                false
             }
+            targetFile.exists() && targetFile.length() > 0L
         }.getOrElse {
             tempFile.delete()
             false
         }
 
-        return if (copied && targetFile.exists() && targetFile.length() > 0L) {
+        return if (moved) {
             Uri.fromFile(targetFile)
         } else {
             uri
@@ -525,7 +562,11 @@ object DeviceMediaScanner {
         val ext = lower.substringBefore('?').substringAfterLast('.', "")
         if (ext == "gif") return true
         val mime = runCatching { context.contentResolver.getType(Uri.parse(uriString)) }.getOrNull().orEmpty()
-        return mime.equals("image/gif", ignoreCase = true)
+        if (mime.equals("image/gif", ignoreCase = true)) return true
+        if (ext.isBlank() || mime.isBlank() || mime == "application/octet-stream") {
+            return sniffUriMediaKind(context, uriString)?.isGif == true
+        }
+        return false
     }
 
     fun isVideoUri(context: Context, uriString: String, isVideoHint: Boolean = true): Boolean {
@@ -536,7 +577,97 @@ object DeviceMediaScanner {
         val mime = runCatching { context.contentResolver.getType(Uri.parse(uriString)) }.getOrNull().orEmpty()
         if (mime.startsWith("image/")) return false
         if (mime.startsWith("video/")) return true
+        sniffUriMediaKind(context, uriString)?.let { return it.isVideo }
         return isVideoHint
+    }
+
+    internal fun openInputStreamForUri(context: Context, uri: Uri) = when (uri.scheme) {
+        "file" -> uri.path?.let { path ->
+            File(path).takeIf { it.exists() && it.isFile }?.inputStream()
+        }
+        null -> if (uri.path != null) {
+            File(uri.path!!).takeIf { it.exists() && it.isFile }?.inputStream()
+        } else null
+        else -> runCatching { context.applicationContext.contentResolver.openInputStream(uri) }.getOrNull()
+    }
+
+    private fun sniffUriMediaKind(context: Context, uriString: String): SniffedMediaKind? {
+        sniffCache[uriString]?.let { return it }
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+        val bytes = runCatching {
+            openInputStreamForUri(context, uri)?.use { stream ->
+                val buf = ByteArray(32)
+                var total = 0
+                while (total < buf.size) {
+                    val read = stream.read(buf, total, buf.size - total)
+                    if (read <= 0) break
+                    total += read
+                }
+                if (total > 0) buf.copyOf(total) else null
+            }
+        }.getOrNull() ?: return null
+        val kind = sniffMediaHeader(bytes) ?: return null
+        if (sniffCache.size > 128) sniffCache.clear()
+        sniffCache[uriString] = kind
+        return kind
+    }
+
+    private fun readFileHeaderKind(file: File): SniffedMediaKind? {
+        return runCatching {
+            val buf = ByteArray(32)
+            val total = file.inputStream().use { it.read(buf) }
+            if (total > 0) sniffMediaHeader(buf.copyOf(total)) else null
+        }.getOrNull()
+    }
+
+    private fun sniffMediaHeader(header: ByteArray): SniffedMediaKind? {
+        if (header.size >= 6 && com.example.engine.GifFrameDecoder.isGifHeader(header, header.size)) {
+            return SniffedMediaKind(ext = "gif", category = "images", isVideo = false, isGif = true)
+        }
+        if (header.size >= 8 &&
+            header[0] == 0x89.toByte() && header[1] == 0x50.toByte() &&
+            header[2] == 0x4E.toByte() && header[3] == 0x47.toByte()
+        ) {
+            return SniffedMediaKind(ext = "png", category = "images", isVideo = false, isGif = false)
+        }
+        if (header.size >= 3 &&
+            header[0] == 0xFF.toByte() && header[1] == 0xD8.toByte() && header[2] == 0xFF.toByte()
+        ) {
+            return SniffedMediaKind(ext = "jpg", category = "images", isVideo = false, isGif = false)
+        }
+        if (header.size >= 12 &&
+            header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte()
+        ) {
+            val tag = String(header, 8, 4, Charsets.US_ASCII)
+            if (tag == "WEBP") {
+                return SniffedMediaKind(ext = "webp", category = "images", isVideo = false, isGif = false)
+            }
+            if (tag == "AVI ") {
+                return SniffedMediaKind(ext = "avi", category = "videos", isVideo = true, isGif = false)
+            }
+        }
+        if (header.size >= 12 &&
+            header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+            header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+        ) {
+            val brand = String(header, 8, 4, Charsets.US_ASCII).lowercase(Locale.US)
+            return when (brand) {
+                "avif", "avis", "heic", "heix", "hevc", "hevx", "mif1", "msf1" ->
+                    SniffedMediaKind(ext = if (brand.startsWith("avi")) "avif" else "heic", category = "images", isVideo = false, isGif = false)
+                "qt  " ->
+                    SniffedMediaKind(ext = "mov", category = "videos", isVideo = true, isGif = false)
+                else ->
+                    SniffedMediaKind(ext = "mp4", category = "videos", isVideo = true, isGif = false)
+            }
+        }
+        if (header.size >= 4 &&
+            header[0] == 0x1A.toByte() && header[1] == 0x45.toByte() &&
+            header[2] == 0xDF.toByte() && header[3] == 0xA3.toByte()
+        ) {
+            return SniffedMediaKind(ext = "webm", category = "videos", isVideo = true, isGif = false)
+        }
+        return null
     }
 
     fun transparentBitmapOptions(sampleSize: Int = 1): BitmapFactory.Options {
@@ -773,7 +904,14 @@ object DeviceMediaScanner {
                 if (seenUris.add(uriStr)) {
                     val ext = file.extension.lowercase(Locale.US)
                     val isVid = ext in VIDEO_EXTENSIONS
-                    val dur = if (isVid) readDurationMsFromPath(file.absolutePath) else 5000L
+                    val dur = when {
+                        isVid -> readDurationMsFromPath(file.absolutePath)
+                        ext == "gif" -> runCatching {
+                            val hdr = file.readBytes()
+                            com.example.engine.GifFrameDecoder.parseMetadata(hdr)?.totalDurationMs
+                        }.getOrNull() ?: 5000L
+                        else -> 5000L
+                    }
                     val folderLabel = file.parentFile?.name?.takeIf { it.isNotBlank() }
                         ?: if (isVid) "Videos" else "Photos"
                     outItems.add(
@@ -975,8 +1113,11 @@ object DeviceMediaScanner {
 
     fun readGifDurationMs(context: Context, uri: Uri): Long {
         return runCatching {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            val bytes = openInputStreamForUri(context, uri)?.use { it.readBytes() }
             if (bytes != null && bytes.isNotEmpty()) {
+                val parsed = com.example.engine.GifFrameDecoder.parseMetadata(bytes)?.totalDurationMs
+                if (parsed != null && parsed > 0L) return@runCatching parsed
+                @Suppress("DEPRECATION")
                 val movie = android.graphics.Movie.decodeByteArray(bytes, 0, bytes.size)
                 val d = movie?.duration()?.toLong() ?: 0L
                 if (d > 0L) d else 5000L
@@ -988,8 +1129,12 @@ object DeviceMediaScanner {
         val uriStr = uri.toString()
         val ext = uriStr.lowercase(Locale.US).substringBefore('?').substringAfterLast('.', "")
         val mimeFromResolver = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+        val sniffed = sniffUriMediaKind(context, uriStr)
         val mime = when {
-            mimeFromResolver.isNotBlank() -> mimeFromResolver
+            mimeFromResolver.isNotBlank() && mimeFromResolver != "application/octet-stream" -> mimeFromResolver
+            sniffed?.isGif == true -> "image/gif"
+            sniffed?.isVideo == true -> "video/${sniffed.ext}"
+            sniffed != null -> "image/${sniffed.ext}"
             ext == "gif" -> "image/gif"
             ext in IMAGE_EXTENSIONS -> "image/$ext"
             ext in VIDEO_EXTENSIONS -> "video/$ext"
@@ -1048,7 +1193,11 @@ object DeviceMediaScanner {
     private fun readDurationMsFromUri(context: Context, uri: Uri): Long {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(context, uri)
+            if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                retriever.setDataSource(uri.path)
+            } else {
+                retriever.setDataSource(context, uri)
+            }
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
                 ?.coerceIn(1000L, 600_000L)

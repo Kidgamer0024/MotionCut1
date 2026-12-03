@@ -227,7 +227,7 @@ fun AddLayerDialog(
                     val items = DeviceMediaScanner.importPickedMediaUris(context, uris)
                     var currentStart = currentTimeMs
                     val builtClips = items.map { item ->
-                        val clipDuration = item.durationMs.coerceIn(2000L, 15_000L)
+                        val clipDuration = item.durationMs.coerceIn(1000L, 120_000L)
                         ClipItem(
                             title = item.title,
                             type = ClipType.VIDEO_SAMPLE,
@@ -264,7 +264,7 @@ fun AddLayerDialog(
                     val audios = DeviceMediaScanner.importPickedAudioUris(context, uris)
                     var currentStart = currentTimeMs
                     val builtClips = audios.map { audio ->
-                        val dur = audio.durationMs.coerceIn(2000L, 15_000L)
+                        val dur = audio.durationMs.coerceIn(1000L, 120_000L)
                         ClipItem(
                             title = audio.title,
                             type = ClipType.AUDIO,
@@ -308,7 +308,7 @@ fun AddLayerDialog(
                             mediaUri = item.uriString,
                             colorHex = item.colorHex,
                             startTimeMs = currentTimeMs,
-                            durationMs = item.durationMs.coerceIn(2000L, 15_000L)
+                            durationMs = item.durationMs.coerceIn(1000L, 120_000L)
                         )
                     }
                     refreshTrigger++
@@ -486,7 +486,7 @@ fun AddLayerDialog(
                                                                             mediaUri = resolved.uriString,
                                                                             colorHex = resolved.colorHex,
                                                                             startTimeMs = currentTimeMs,
-                                                                            durationMs = resolved.durationMs.coerceIn(2000L, 15_000L)
+                                                                            durationMs = resolved.durationMs.coerceIn(1000L, 120_000L)
                                                                         )
                                                                     )
                                                                 )
@@ -511,7 +511,7 @@ fun AddLayerDialog(
                                                                             mediaUri = resolved.uriString,
                                                                             colorHex = resolved.accentColorHex,
                                                                             startTimeMs = currentTimeMs,
-                                                                            durationMs = resolved.durationMs.coerceIn(2000L, 15_000L),
+                                                                            durationMs = resolved.durationMs.coerceIn(1000L, 120_000L),
                                                                             waveformSamples = resolved.waveformSamples
                                                                         )
                                                                     )
@@ -574,7 +574,7 @@ fun AddLayerDialog(
                                                                             mediaUri = resolved.uriString,
                                                                             colorHex = resolved.accentColorHex,
                                                                             startTimeMs = currentTimeMs,
-                                                                            durationMs = resolved.durationMs.coerceIn(2000L, 15_000L),
+                                                                            durationMs = resolved.durationMs.coerceIn(1000L, 120_000L),
                                                                             waveformSamples = resolved.waveformSamples
                                                                         )
                                                                     )
