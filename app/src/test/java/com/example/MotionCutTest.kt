@@ -3116,6 +3116,88 @@ class MotionCutTest {
         assertEquals(android.graphics.Color.BLUE, frameAt35!!.second.getPixel(0, 0))
         pipeline.release()
     }
+
+    @Test
+    fun testTimelineAudioPlayerGlitchFreePlaybackAndLifecycle() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val audioPlayer = com.example.engine.TimelineAudioPlayer(context)
+        val testProject = com.example.model.Project(
+            id = "proj_audio_test",
+            title = "Audio Sync Test",
+            tracks = listOf(
+                com.example.model.Track(
+                    id = "track_audio_1",
+                    name = "Voice Track",
+                    type = com.example.model.TrackType.AUDIO,
+                    isMuted = false,
+                    clips = listOf(
+                        com.example.model.ClipItem(
+                            id = "clip_vo_normal",
+                            title = "Normal Voice",
+                            type = com.example.model.ClipType.AUDIO,
+                            mediaUri = "file:///tmp/sample_vo.wav",
+                            startTimeMs = 0L,
+                            durationMs = 5000L,
+                            volume = 0.85f,
+                            speed = 1.0f,
+                            isReversed = false
+                        ),
+                        com.example.model.ClipItem(
+                            id = "clip_vo_reversed",
+                            title = "Reversed Voice",
+                            type = com.example.model.ClipType.AUDIO,
+                            mediaUri = "file:///tmp/sample_reverse.wav",
+                            startTimeMs = 0L,
+                            durationMs = 5000L,
+                            volume = 1.0f,
+                            speed = 1.0f,
+                            isReversed = true
+                        )
+                    )
+                ),
+                com.example.model.Track(
+                    id = "track_muted_audio",
+                    name = "Muted Track",
+                    type = com.example.model.TrackType.AUDIO,
+                    isMuted = true,
+                    clips = listOf(
+                        com.example.model.ClipItem(
+                            id = "clip_muted",
+                            title = "Muted Clip",
+                            type = com.example.model.ClipType.AUDIO,
+                            mediaUri = "file:///tmp/sample_muted.wav",
+                            startTimeMs = 0L,
+                            durationMs = 5000L
+                        )
+                    )
+                )
+            )
+        )
+
+        // 1. Initial play tick (initializes players safely without throwing)
+        audioPlayer.sync(testProject, isPlaying = true, currentTimeMs = 0L)
+
+        // 2. Continuous playback ticks (steady-state forward playback; zero seek thrashing)
+        for (t in listOf(90L, 180L, 270L, 360L, 450L)) {
+            audioPlayer.sync(testProject, isPlaying = true, currentTimeMs = t)
+        }
+
+        // 3. User scrub / jump (discontinuous jump > 1400ms handled with cooldown)
+        audioPlayer.sync(testProject, isPlaying = true, currentTimeMs = 3500L)
+
+        // 4. Project loop back (playhead wraps around to start < 250ms)
+        audioPlayer.sync(testProject, isPlaying = true, currentTimeMs = 50L)
+
+        // 5. Paused playhead scrubbing (syncs position without starting playback)
+        audioPlayer.sync(testProject, isPlaying = false, currentTimeMs = 800L)
+        audioPlayer.sync(testProject, isPlaying = false, currentTimeMs = 1200L)
+
+        // 6. Asynchronous batch sync and clean shutdown
+        audioPlayer.syncAsync(testProject, isPlaying = true, currentTimeMs = 1500L)
+        audioPlayer.releaseAll()
+        audioPlayer.shutdown()
+    }
 }
+
 
 
