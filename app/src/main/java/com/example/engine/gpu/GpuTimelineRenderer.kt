@@ -98,9 +98,15 @@ class GpuTimelineRenderer(
                         clip.mediaUri
                     }
                     if (!preferredUri.isNullOrBlank()) {
-                        val bucket = (layer.sourceTimeMs / 66L) * 66L
+                        val intervalMs = GpuTexturePool.getCachedClipFrameIntervalMs(preferredUri).coerceAtLeast(8L)
+                        val bucket = (layer.sourceTimeMs / intervalMs) * intervalMs
                         val maxEdge = plan.previewScale.maxEdgePx
-                        val best = GpuTexturePool.getBestCachedPreviewFrame(preferredUri, bucket, maxEdge)
+                        val best = GpuTexturePool.getBestCachedPreviewFrame(
+                            uriString = preferredUri,
+                            timeBucketMs = bucket,
+                            maxEdgePx = maxEdge,
+                            sourceTimeMs = layer.sourceTimeMs
+                        )
                         val bmp = best?.second
                         if (bmp != null && !bmp.isRecycled) {
                             val texKey = GpuTexturePool.cacheKey(preferredUri, best.first, maxEdge)

@@ -25,6 +25,7 @@ class PlaybackEngine(
     val isLooping: StateFlow<Boolean> = _isLooping.asStateFlow()
 
     private var durationMs = 10_000L
+    private var targetTickFps = 60
     private var playbackJob: Job? = null
 
     fun setDuration(duration: Long) {
@@ -32,6 +33,10 @@ class PlaybackEngine(
         if (_currentTimeMs.value > durationMs) {
             _currentTimeMs.value = durationMs
         }
+    }
+
+    fun setTargetFps(fps: Int) {
+        targetTickFps = fps.coerceIn(24, 120)
     }
 
     fun play() {
@@ -64,7 +69,8 @@ class PlaybackEngine(
 
     fun stepFrame(forward: Boolean, fps: Int = 60) {
         pause()
-        val frameDurationMs = (1000L / fps).coerceAtLeast(1L)
+        val effectiveFps = maxOf(fps, targetTickFps).coerceIn(1, 120)
+        val frameDurationMs = (1000L / effectiveFps).coerceAtLeast(1L)
         val delta = if (forward) frameDurationMs else -frameDurationMs
         seek(_currentTimeMs.value + delta)
     }
@@ -72,17 +78,22 @@ class PlaybackEngine(
     private fun startTicker() {
         playbackJob?.cancel()
         playbackJob = scope.launch(Dispatchers.Default) {
-            val frameIntervalMs = 16L // ~60fps
-            var lastRealTime = System.currentTimeMillis()
+            var lastRealNs = System.nanoTime()
+            var fractionalNs = 0.0
 
             while (_isPlaying.value) {
+                val frameIntervalMs = (1000L / targetTickFps.coerceIn(24, 120)).coerceIn(8L, 16L)
                 delay(frameIntervalMs)
-                val now = System.currentTimeMillis()
-                val realDelta = now - lastRealTime
-                lastRealTime = now
+                val nowNs = System.nanoTime()
+                val elapsedNs = (nowNs - lastRealNs).coerceAtLeast(0L)
+                lastRealNs = nowNs
 
-                val scaledDelta = (realDelta * _playbackSpeed.value).toLong()
-                val nextTime = _currentTimeMs.value + scaledDelta
+                fractionalNs += elapsedNs.toDouble() * _playbackSpeed.value.toDouble()
+                val scaledDeltaMs = (fractionalNs / 1_000_000.0).toLong()
+                if (scaledDeltaMs <= 0L) continue
+                fractionalNs -= scaledDeltaMs * 1_000_000.0
+
+                val nextTime = _currentTimeMs.value + scaledDeltaMs
 
                 if (nextTime >= durationMs) {
                     if (_isLooping.value) {

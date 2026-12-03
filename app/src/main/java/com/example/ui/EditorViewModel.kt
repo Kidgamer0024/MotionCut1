@@ -916,6 +916,16 @@ class EditorViewModel(
     }
 
     fun togglePlay() {
+        var maxFps = currentProject.value.frameRate.fps
+        currentProject.value.tracks.forEach { track ->
+            track.clips.forEach { clip ->
+                clip.mediaUri?.let { uri ->
+                    val clipFps = kotlin.math.round(com.example.engine.gpu.GpuTexturePool.getCachedClipMaxFps(uri)).toInt()
+                    if (clipFps > maxFps) maxFps = clipFps
+                }
+            }
+        }
+        playbackEngine.setTargetFps(maxFps.coerceIn(24, 120))
         playbackEngine.togglePlay()
     }
 
@@ -924,7 +934,16 @@ class EditorViewModel(
     }
 
     fun stepFrame(forward: Boolean) {
-        playbackEngine.stepFrame(forward, currentProject.value.frameRate.fps)
+        var maxFps = currentProject.value.frameRate.fps
+        currentProject.value.tracks.forEach { track ->
+            track.clips.forEach { clip ->
+                clip.mediaUri?.let { uri ->
+                    val clipFps = kotlin.math.round(com.example.engine.gpu.GpuTexturePool.getCachedClipMaxFps(uri)).toInt()
+                    if (clipFps > maxFps) maxFps = clipFps
+                }
+            }
+        }
+        playbackEngine.stepFrame(forward, maxFps.coerceIn(24, 120))
     }
 
     fun splitClip(clipId: String, splitTimeMs: Long) {

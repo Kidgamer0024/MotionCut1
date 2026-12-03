@@ -55,7 +55,9 @@ class HardwareRenderPipeline {
         override fun sizeOf(key: ColorGradingSettings, value: CachedColorMatrixEntry): Int = 1
     }
 
-    private val decodedResourceImageCache = ConcurrentHashMap<String, ImageBitmap>()
+    private val decodedResourceImageCache = object : LruCache<String, ImageBitmap>(96) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = 1
+    }
 
     @Volatile
     private var glSurfaceAttached = false
@@ -277,16 +279,25 @@ class HardwareRenderPipeline {
             clip.mediaUri
         }
         if (!preferredUri.isNullOrBlank()) {
-            val bucket = (sourceTimeMs / 66L) * 66L
+            val intervalMs = GpuTexturePool.getCachedClipFrameIntervalMs(preferredUri).coerceAtLeast(8L)
+            val bucket = (sourceTimeMs / intervalMs) * intervalMs
             val maxEdge = if (useProxies && clip.proxyStatus == ProxyStatus.READY) {
                 minOf(720, previewScale.maxEdgePx)
             } else {
                 previewScale.maxEdgePx
             }
-            val best = GpuTexturePool.getBestCachedPreviewFrame(preferredUri, bucket, maxEdge)
+            val best = GpuTexturePool.getBestCachedPreviewFrame(
+                uriString = preferredUri,
+                timeBucketMs = bucket,
+                maxEdgePx = maxEdge,
+                sourceTimeMs = sourceTimeMs
+            )
             if (best != null && !best.second.isRecycled) {
                 val cacheKey = "${preferredUri}@${best.first}@$maxEdge"
-                return decodedResourceImageCache.getOrPut(cacheKey) { best.second.asImageBitmap() }
+                return synchronized(decodedResourceImageCache) {
+                    decodedResourceImageCache.get(cacheKey)
+                        ?: best.second.asImageBitmap().also { decodedResourceImageCache.put(cacheKey, it) }
+                }
             }
         }
         return clip.assetResId?.let { resourceBitmaps[it] }
@@ -322,18 +333,25 @@ class HardwareRenderPipeline {
                 } else {
                     scale.maxEdgePx
                 }
+                val intervalMs = if (isVid || isGif) {
+                    GpuTexturePool.getClipFrameIntervalMs(appCtx, targetUri, isVid).coerceAtLeast(8L)
+                } else {
+                    0L
+                }
                 val bmp = GpuTexturePool.decodeOrFetchPreviewFrame(
                     context = appCtx,
                     uriString = targetUri,
                     isVideoHint = isVid,
                     sourceTimeMs = layer.sourceTimeMs,
                     previewScale = scale,
-                    frameBucketMs = 66L
+                    frameBucketMs = intervalMs
                 )
                 if (bmp != null && !bmp.isRecycled) {
-                    val bucket = if (isVid || isGif) (layer.sourceTimeMs / 66L) * 66L else 0L
+                    val bucket = if (isVid || isGif) (layer.sourceTimeMs / intervalMs.coerceAtLeast(8L)) * intervalMs.coerceAtLeast(8L) else 0L
                     val key = GpuTexturePool.cacheKey(targetUri, bucket, maxEdge)
-                    decodedResourceImageCache[key] = bmp.asImageBitmap()
+                    synchronized(decodedResourceImageCache) {
+                        decodedResourceImageCache.put(key, bmp.asImageBitmap())
+                    }
                     loadedCount++
                 }
             }
@@ -348,13 +366,12 @@ class HardwareRenderPipeline {
                 )
                 if (bmp != null && !bmp.isRecycled) {
                     val key = GpuTexturePool.cacheKey(modelTexUri, 0L, scale.maxEdgePx)
-                    decodedResourceImageCache[key] = bmp.asImageBitmap()
+                    synchronized(decodedResourceImageCache) {
+                        decodedResourceImageCache.put(key, bmp.asImageBitmap())
+                    }
                     loadedCount++
                 }
             }
-        }
-        if (decodedResourceImageCache.size > 48) {
-            decodedResourceImageCache.clear()
         }
         updateTelemetrySnapshot(
             activeLayers = plan.layers.size,
@@ -366,7 +383,7 @@ class HardwareRenderPipeline {
 
     fun getCachedTextureImageBitmap(uriString: String, previewScale: PreviewRenderScale): ImageBitmap? {
         val key = GpuTexturePool.cacheKey(uriString, 0L, previewScale.maxEdgePx)
-        return decodedResourceImageCache[key]
+        return synchronized(decodedResourceImageCache) { decodedResourceImageCache.get(key) }
     }
 
     fun decodeResourceScaled(
@@ -375,7 +392,7 @@ class HardwareRenderPipeline {
         previewScale: PreviewRenderScale
     ): ImageBitmap? {
         val key = "res:$resId@${previewScale.maxEdgePx}"
-        decodedResourceImageCache[key]?.let { return it }
+        synchronized(decodedResourceImageCache) { decodedResourceImageCache.get(key) }?.let { return it }
         return runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeResource(context.resources, resId, bounds)
@@ -387,7 +404,7 @@ class HardwareRenderPipeline {
             }
             val opts = DeviceMediaScanner.transparentBitmapOptions(sampleSize)
             BitmapFactory.decodeResource(context.resources, resId, opts)?.asImageBitmap()?.also {
-                decodedResourceImageCache[key] = it
+                synchronized(decodedResourceImageCache) { decodedResourceImageCache.put(key, it) }
             }
         }.getOrNull()
     }
@@ -422,7 +439,7 @@ class HardwareRenderPipeline {
     }
 
     fun release() {
-        decodedResourceImageCache.clear()
+        synchronized(decodedResourceImageCache) { decodedResourceImageCache.evictAll() }
         colorFilterCache.evictAll()
     }
 }

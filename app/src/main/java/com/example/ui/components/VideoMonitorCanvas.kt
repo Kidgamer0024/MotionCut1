@@ -76,6 +76,7 @@ import com.example.engine.MaskCompositor
 import com.example.engine.Mesh3DParser
 import com.example.engine.Mesh3DRenderer.drawModel3D
 import com.example.engine.gpu.GLTextureView
+import com.example.engine.gpu.GpuTexturePool
 import com.example.engine.gpu.GpuTimelineRenderer
 import com.example.engine.gpu.HardwareBackend
 import com.example.engine.gpu.HardwareRenderPipeline
@@ -187,7 +188,8 @@ fun VideoMonitorCanvas(
                     val c = layer.clip
                     val u = if (proxiesEnabled && !c.proxyUri.isNullOrBlank()) c.proxyUri else c.mediaUri
                     if (!u.isNullOrBlank()) {
-                        append('|').append(c.id).append(':').append(u).append('@').append(layer.sourceTimeMs / 66L)
+                        val intervalMs = GpuTexturePool.getCachedClipFrameIntervalMs(u).coerceAtLeast(8L)
+                        append('|').append(c.id).append(':').append(u).append('@').append(layer.sourceTimeMs / intervalMs)
                     }
                     c.model3dConfig?.imageUri?.let { mUri ->
                         append("|3d:").append(c.id).append(':').append(mUri)

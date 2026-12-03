@@ -484,18 +484,27 @@ object VideoExporter {
                         val gifSeq = gifCache[clip.id]
                         val srcTimeMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, timeMs)
                         val gifFrame = gifSeq?.frameAt(srcTimeMs)
-                        val dynamicFrame = if (gifFrame == null && videoRet != null) {
+                        var dynamicFromRetriever: Bitmap? = null
+                        val dynamicSequential = if (gifFrame == null && videoRet != null && !clip.mediaUri.isNullOrBlank()) {
+                            com.example.engine.gpu.SequentialVideoDecoder.decodeFrameSequential(
+                                context = context,
+                                uriString = clip.mediaUri,
+                                sourceTimeMs = srcTimeMs,
+                                maxEdgePx = maxOf(canvasW, canvasH)
+                            )
+                        } else null
+                        if (gifFrame == null && dynamicSequential == null && videoRet != null) {
                             val clipDurMs = runCatching {
                                 videoRet.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
                             }.getOrNull() ?: 0L
                             val clampedSrc = if (clipDurMs > 40L) srcTimeMs.coerceIn(0L, clipDurMs - 25L) else srcTimeMs.coerceAtLeast(0L)
                             val timeUs = clampedSrc * 1000L
-                            runCatching {
+                            dynamicFromRetriever = runCatching {
                                 videoRet.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
                                     ?: videoRet.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                             }.getOrNull()
-                        } else null
-                        val bmp = gifFrame ?: dynamicFrame ?: bitmapCache[clip.id]
+                        }
+                        val bmp = gifFrame ?: dynamicSequential ?: dynamicFromRetriever ?: bitmapCache[clip.id]
                         if (bmp != null && !bmp.isRecycled) {
                             val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
                             val canvasRatio = canvasW.toFloat() / canvasH.toFloat().coerceAtLeast(1f)
@@ -514,8 +523,8 @@ object VideoExporter {
                             }
                             val dst = RectF(-drawW / 2f, -drawH / 2f, drawW / 2f, drawH / 2f)
                             canvas.drawBitmap(bmp, null, dst, paint)
-                            if (dynamicFrame != null && dynamicFrame !== bitmapCache[clip.id]) {
-                                dynamicFrame.recycle()
+                            if (dynamicFromRetriever != null && dynamicFromRetriever !== bitmapCache[clip.id]) {
+                                dynamicFromRetriever.recycle()
                             }
                         } else if (clip.mediaUri == null && clip.assetResId == null) {
                             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

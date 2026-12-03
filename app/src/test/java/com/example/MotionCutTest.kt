@@ -2844,13 +2844,16 @@ class MotionCutTest {
         assertNotNull(f0)
         assertEquals(android.graphics.Color.RED, f0!!.getPixel(0, 0))
 
-        val bestBeforeF1 = com.example.engine.gpu.GpuTexturePool.getBestCachedPreviewFrame(
+        // Since f0 cached the decoded GIF sequence, asking for 132ms immediately returns frame 1 (BLUE) with zero lag
+        val immediateF1 = com.example.engine.gpu.GpuTexturePool.getBestCachedPreviewFrame(
             uriString = gifUriStr,
             timeBucketMs = 132L,
-            maxEdgePx = com.example.engine.gpu.PreviewRenderScale.FULL.maxEdgePx
+            maxEdgePx = com.example.engine.gpu.PreviewRenderScale.FULL.maxEdgePx,
+            sourceTimeMs = 132L
         )
-        assertNotNull(bestBeforeF1)
-        assertEquals(0L, bestBeforeF1!!.first)
+        assertNotNull(immediateF1)
+        assertEquals(132L, immediateF1!!.first)
+        assertEquals(android.graphics.Color.BLUE, immediateF1.second.getPixel(0, 0))
 
         val f1 = com.example.engine.gpu.GpuTexturePool.decodeOrFetchPreviewFrame(
             context = context,
@@ -2864,12 +2867,82 @@ class MotionCutTest {
 
         val exactF1 = com.example.engine.gpu.GpuTexturePool.getBestCachedPreviewFrame(
             uriString = gifUriStr,
-            timeBucketMs = 132L,
-            maxEdgePx = com.example.engine.gpu.PreviewRenderScale.FULL.maxEdgePx
+            timeBucketMs = 100L,
+            maxEdgePx = com.example.engine.gpu.PreviewRenderScale.FULL.maxEdgePx,
+            sourceTimeMs = 150L
         )
         assertNotNull(exactF1)
-        assertEquals(132L, exactF1!!.first)
+        assertEquals(100L, exactF1!!.first)
         assertEquals(android.graphics.Color.BLUE, exactF1.second.getPixel(0, 0))
+    }
+
+    @Test
+    fun testHighFpsGifAndVideoMetadataFrameRates() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        com.example.engine.GifFrameDecoder.clearCache()
+        com.example.engine.gpu.GpuTexturePool.clearAll()
+
+        // 50fps GIF (delayCs = 2 -> 20ms per frame) & 60fps GIF (delayCs = 1 -> 16ms per frame)
+        val fast50FpsGifBytes = byteArrayOf(
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
+            0x02, 0x00, 0x02, 0x00, 0x91.toByte(), 0x00, 0x00,
+            0x00, 0x00, 0x00,
+            0xFF.toByte(), 0x00, 0x00,
+            0x00, 0x00, 0xFF.toByte(),
+            0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+            // Frame 0: 2cs (20ms)
+            0x21, 0xF9.toByte(), 0x04, 0x04, 0x02, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x8C.toByte(), 0x53, 0x00,
+            // Frame 1: 2cs (20ms)
+            0x21, 0xF9.toByte(), 0x04, 0x04, 0x02, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x94.toByte(), 0x55, 0x00,
+            0x3B
+        )
+
+        val fastMeta = com.example.engine.GifFrameDecoder.parseMetadata(fast50FpsGifBytes)
+        assertNotNull(fastMeta)
+        assertEquals(20L, fastMeta!!.minFrameDelayMs)
+        assertEquals(50f, fastMeta.maxFps, 0.5f)
+        assertEquals(20L, fastMeta.frameIntervalMs)
+
+        val fastGifFile = java.io.File(context.filesDir, "fast_50fps.gif").apply {
+            writeBytes(fast50FpsGifBytes)
+        }
+        val fastUri = android.net.Uri.fromFile(fastGifFile).toString()
+        val detectedFps = com.example.engine.gpu.GpuTexturePool.getClipMaxFps(context, fastUri, isVideoHint = false)
+        assertEquals(50f, detectedFps, 0.5f)
+        assertEquals(20L, com.example.engine.gpu.GpuTexturePool.getClipFrameIntervalMs(context, fastUri, isVideoHint = false))
+
+        // Decode once -> full sequence must remain cached & serve 20ms-cadence frames synchronously
+        val f0 = com.example.engine.gpu.GpuTexturePool.decodeOrFetchPreviewFrame(
+            context = context,
+            uriString = fastUri,
+            isVideoHint = false,
+            sourceTimeMs = 5L,
+            previewScale = com.example.engine.gpu.PreviewRenderScale.FULL
+        )
+        assertEquals(android.graphics.Color.RED, f0!!.getPixel(0, 0))
+        val f1Sync = com.example.engine.GifFrameDecoder.getCachedFrameAt(fastUri, 1080, 25L)
+        assertEquals(android.graphics.Color.BLUE, f1Sync!!.getPixel(0, 0))
+
+        // Verify VideoMetadataInfo calculates native intervals up to 120fps without 15fps clamping
+        val vid30 = com.example.engine.gpu.VideoMetadataInfo(1920, 1080, 0, 5000L, 30f)
+        val vid60 = com.example.engine.gpu.VideoMetadataInfo(1920, 1080, 0, 5000L, 60f)
+        val vid120 = com.example.engine.gpu.VideoMetadataInfo(1920, 1080, 0, 5000L, 120f)
+        assertEquals(33L, vid30.frameIntervalMs)
+        assertEquals(17L, vid60.frameIntervalMs)
+        assertEquals(8L, vid120.frameIntervalMs)
+
+        // Verify PlaybackEngine supports stepping at native clip max FPS (120fps = 8ms step)
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        val engine = com.example.engine.PlaybackEngine(scope)
+        engine.setDuration(5000L)
+        engine.setTargetFps(120)
+        engine.stepFrame(forward = true, fps = 120)
+        assertEquals(8L, engine.currentTimeMs.value)
+        engine.release()
     }
 }
 

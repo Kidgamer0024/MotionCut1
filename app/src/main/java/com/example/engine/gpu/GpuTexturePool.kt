@@ -39,6 +39,8 @@ object GpuTexturePool {
 
     private val retrieverPool = ConcurrentHashMap<String, MediaMetadataRetriever>()
     private val videoDurationCache = ConcurrentHashMap<String, Long>()
+    private val clipFrameIntervalCache = ConcurrentHashMap<String, Long>()
+    private val clipMaxFpsCache = ConcurrentHashMap<String, Float>()
     private val latestFrameByUriScale = ConcurrentHashMap<String, Pair<Long, Bitmap>>()
     private val glTextureIds = ConcurrentHashMap<String, GlTexEntry>()
 
@@ -48,6 +50,41 @@ object GpuTexturePool {
 
     fun cacheKey(uriString: String, timeBucketMs: Long, maxEdgePx: Int): String =
         "$uriString@$timeBucketMs@$maxEdgePx"
+
+    fun getCachedClipFrameIntervalMs(uriString: String): Long =
+        clipFrameIntervalCache[uriString] ?: 16L
+
+    fun getCachedClipMaxFps(uriString: String): Float =
+        clipMaxFpsCache[uriString] ?: 60f
+
+    fun getClipMaxFps(context: Context, uriString: String, isVideoHint: Boolean): Float {
+        clipMaxFpsCache[uriString]?.let { return it }
+        val isVideo = DeviceMediaScanner.isVideoUri(context, uriString, isVideoHint)
+        val fps = if (isVideo) {
+            SequentialVideoDecoder.getVideoMaxFps(context, uriString)
+        } else if (DeviceMediaScanner.isGifUri(context, uriString)) {
+            val cachedSeq = GifFrameDecoder.getCachedSequence(uriString, 1080)
+            if (cachedSeq != null) {
+                cachedSeq.maxFps
+            } else {
+                val bytes = getOrReadGifBytes(context, uriString)
+                val meta = bytes?.let { GifFrameDecoder.parseMetadata(it) }
+                meta?.maxFps ?: 10f
+            }
+        } else {
+            60f
+        }.coerceIn(1f, 120f)
+        clipMaxFpsCache[uriString] = fps
+        val intervalMs = (1000.0 / fps.toDouble()).roundToInt().toLong().coerceIn(8L, 100L)
+        clipFrameIntervalCache[uriString] = intervalMs
+        return fps
+    }
+
+    fun getClipFrameIntervalMs(context: Context, uriString: String, isVideoHint: Boolean): Long {
+        clipFrameIntervalCache[uriString]?.let { return it }
+        getClipMaxFps(context, uriString, isVideoHint)
+        return clipFrameIntervalCache[uriString] ?: 16L
+    }
 
     fun getCachedPreviewFrame(uriString: String, timeBucketMs: Long, maxEdgePx: Int): Bitmap? {
         val key = cacheKey(uriString, timeBucketMs, maxEdgePx)
@@ -60,18 +97,28 @@ object GpuTexturePool {
     }
 
     /**
-     * Returns `(actualBucketMs, bitmap)` preferring exact bucket, then most recently decoded bucket
-     * for `(uriString, maxEdgePx)`, then `0L` so playback never flashes blank or poisons bucket keys.
+     * Returns `(actualBucketMs, bitmap)` preferring exact decoded GIF/preview frame for [sourceTimeMs],
+     * then exact bucket in `previewFrameCache`, then most recently decoded bucket for `(uriString, maxEdgePx)`,
+     * then `0L` so playback never flashes blank or drops to 1fps waiting on IO roundtrips.
      */
     fun getBestCachedPreviewFrame(
         uriString: String,
         timeBucketMs: Long,
-        maxEdgePx: Int
+        maxEdgePx: Int,
+        sourceTimeMs: Long = timeBucketMs
     ): Pair<Long, Bitmap>? {
         val exactKey = cacheKey(uriString, timeBucketMs, maxEdgePx)
         previewFrameCache.get(exactKey)?.let { bmp ->
             if (!bmp.isRecycled) {
                 return timeBucketMs to bmp
+            }
+        }
+        // If this clip is a decoded animated GIF already resident in RAM, return its exact frame immediately
+        GifFrameDecoder.getCachedFrameAt(uriString, maxEdgePx, sourceTimeMs)?.let { gifBmp ->
+            if (!gifBmp.isRecycled) {
+                previewFrameCache.put(exactKey, gifBmp)
+                latestFrameByUriScale["$uriString@$maxEdgePx"] = timeBucketMs to gifBmp
+                return timeBucketMs to gifBmp
             }
         }
         latestFrameByUriScale["$uriString@$maxEdgePx"]?.let { pair ->
@@ -91,10 +138,26 @@ object GpuTexturePool {
 
     private val gifDataCache = ConcurrentHashMap<String, ByteArray>()
 
+    private fun getOrReadGifBytes(context: Context, uriString: String): ByteArray? {
+        gifDataCache[uriString]?.let { return it }
+        val read = runCatching {
+            val uri = Uri.parse(uriString)
+            DeviceMediaScanner.openInputStreamForUri(context, uri)?.use { it.readBytes() }
+        }.getOrNull()
+        if (read != null && read.isNotEmpty()) {
+            if (gifDataCache.size > 8) {
+                gifDataCache.keys.firstOrNull()?.let { gifDataCache.remove(it) }
+            }
+            gifDataCache[uriString] = read
+            return read
+        }
+        return null
+    }
+
     /**
      * Decodes a preview-resolution-capped bitmap for either an image, GIF, or a video frame at [sourceTimeMs].
-     * Uses two-pass inSampleSize for images, GifFrameDecoder for animated GIFs, and frame-accurate
-     * MediaMetadataRetriever frame extraction for videos.
+     * Uses two-pass inSampleSize for images, GifFrameDecoder for animated GIFs, and sequential
+     * MediaCodec decoding (with MediaMetadataRetriever fallback) for videos at their native clip FPS.
      */
     fun decodeOrFetchPreviewFrame(
         context: Context,
@@ -102,11 +165,20 @@ object GpuTexturePool {
         isVideoHint: Boolean,
         sourceTimeMs: Long,
         previewScale: PreviewRenderScale,
-        frameBucketMs: Long = 66L
+        frameBucketMs: Long = 0L
     ): Bitmap? {
         val isVideo = DeviceMediaScanner.isVideoUri(context, uriString, isVideoHint)
         val isGif = !isVideo && DeviceMediaScanner.isGifUri(context, uriString)
-        val bucket = if (isVideo || isGif) (sourceTimeMs / frameBucketMs.coerceAtLeast(16L)) * frameBucketMs.coerceAtLeast(16L) else 0L
+        val effectiveBucketMs = when {
+            frameBucketMs > 0L -> frameBucketMs.coerceAtLeast(8L)
+            isVideo || isGif -> getClipFrameIntervalMs(context, uriString, isVideo)
+            else -> 0L
+        }
+        val bucket = if (isVideo || isGif) {
+            (sourceTimeMs / effectiveBucketMs.coerceAtLeast(8L)) * effectiveBucketMs.coerceAtLeast(8L)
+        } else {
+            0L
+        }
         val maxEdge = previewScale.maxEdgePx
         val key = cacheKey(uriString, bucket, maxEdge)
 
@@ -170,22 +242,15 @@ object GpuTexturePool {
         maxEdgePx: Int
     ): Bitmap? {
         return runCatching {
-            val uri = Uri.parse(uriString)
-            val bytes = gifDataCache[uriString] ?: run {
-                val read = DeviceMediaScanner.openInputStreamForUri(context, uri)?.use { it.readBytes() }
-                if (read != null && read.isNotEmpty()) {
-                    if (gifDataCache.size > 8) {
-                        gifDataCache.keys.firstOrNull()?.let { gifDataCache.remove(it) }
-                    }
-                    gifDataCache[uriString] = read
-                    read
-                } else null
-            } ?: return@runCatching null
+            val bytes = getOrReadGifBytes(context, uriString) ?: return@runCatching null
 
             // Primary path: pure-Kotlin GIF87a/89a decoder with full GCE disposal & multi-frame caching
-            GifFrameDecoder.getOrDecodeSequence(uriString, bytes, maxEdgePx)
-                ?.frameAt(sourceTimeMs)
-                ?.let { return@runCatching ensureSoftwareBitmap(it) }
+            GifFrameDecoder.getOrDecodeSequence(uriString, bytes, maxEdgePx)?.let { seq ->
+                val fps = seq.maxFps.coerceIn(1f, 60f)
+                clipMaxFpsCache[uriString] = fps
+                clipFrameIntervalCache[uriString] = seq.minFrameDelayMs.coerceIn(16L, 100L)
+                seq.frameAt(sourceTimeMs)?.let { return@runCatching ensureSoftwareBitmap(it) }
+            }
 
             // Fallback path 1: Android Movie
             @Suppress("DEPRECATION")
@@ -292,6 +357,11 @@ object GpuTexturePool {
         sourceTimeMs: Long,
         maxEdgePx: Int
     ): Bitmap? {
+        // Primary path: sequential MediaCodec + SurfaceTexture OES FBO (runs at native clip max FPS)
+        SequentialVideoDecoder.decodeFrameSequential(context, uriString, sourceTimeMs, maxEdgePx)?.let {
+            return it
+        }
+
         return runCatching {
             val retriever = getOrCreateRetriever(context, uriString) ?: return@runCatching null
             synchronized(retriever) {
@@ -432,6 +502,9 @@ object GpuTexturePool {
         timelineThumbCache.evictAll()
         gifDataCache.clear()
         GifFrameDecoder.clearCache()
+        SequentialVideoDecoder.releaseAll()
+        clipFrameIntervalCache.clear()
+        clipMaxFpsCache.clear()
         latestFrameByUriScale.clear()
         videoDurationCache.clear()
         retrieverPool.values.forEach { runCatching { it.release() } }
