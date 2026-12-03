@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -118,6 +119,7 @@ fun VideoMonitorCanvas(
     renderPipeline: HardwareRenderPipeline? = null,
     hardwareAccelerationEnabled: Boolean = true,
     previewRenderScale: PreviewRenderScale = PreviewRenderScale.FULL,
+    playbackSpeed: Float = 1.0f,
     pipelineTelemetry: PipelineTelemetry? = null,
     cachedTransformLookup: ((String) -> TransformState?)? = null,
     onCyclePreviewScale: () -> Unit = {},
@@ -127,8 +129,8 @@ fun VideoMonitorCanvas(
     val context = LocalContext.current
     val textMeasurer = rememberTextMeasurer()
     val activePipeline = renderPipeline ?: remember { HardwareRenderPipeline() }
-    val observedTelemetry by activePipeline.telemetry.collectAsState()
-    val telemetry = pipelineTelemetry ?: observedTelemetry
+    val observedBackend by activePipeline.backend.collectAsState()
+    val activeBackend = pipelineTelemetry?.backend ?: observedBackend
 
     // Bounded TextLayoutResult cache to avoid redundant text measurement at 60fps
     val textLayoutCache = remember { mutableMapOf<String, TextLayoutResult>() }
@@ -163,7 +165,7 @@ fun VideoMonitorCanvas(
         previewRenderScale,
         hardwareAccelerationEnabled,
         ramPreviewEnabled,
-        telemetry.backend
+        activeBackend
     ) {
         activePipeline.buildFramePlan(
             project = project,
@@ -176,14 +178,15 @@ fun VideoMonitorCanvas(
     // Stream video frames & high-res photo/GIF textures asynchronously into GpuTexturePool
     // without cancelling in-flight frame decodes when playhead ticks at 60fps.
     var frameRevision by remember { mutableIntStateOf(0) }
-    val decodeSignal = remember { MutableStateFlow(framePlan to useProxies) }
-    decodeSignal.value = framePlan to useProxies
+    val decodeSignal = remember { MutableStateFlow(Triple(framePlan, useProxies, isPlaying)) }
+    decodeSignal.value = Triple(framePlan, useProxies, isPlaying)
     LaunchedEffect(activePipeline, decodeSignal) {
         var lastDecodeSignature: String? = null
-        decodeSignal.collect { (planToDecode, proxiesEnabled) ->
+        decodeSignal.collect { (planToDecode, proxiesEnabled, playingNow) ->
             val signature = buildString {
                 append(planToDecode.previewScale.name)
                 append('|').append(proxiesEnabled)
+                append('|').append(playingNow)
                 planToDecode.layers.forEach { layer ->
                     val c = layer.clip
                     val u = if (proxiesEnabled && !c.proxyUri.isNullOrBlank()) c.proxyUri else c.mediaUri
@@ -198,7 +201,12 @@ fun VideoMonitorCanvas(
             }
             if (signature == lastDecodeSignature) return@collect
             lastDecodeSignature = signature
-            val loaded = activePipeline.preloadFramesForPlan(context, planToDecode, proxiesEnabled)
+            val loaded = activePipeline.preloadFramesForPlan(
+                context = context,
+                plan = planToDecode,
+                useProxies = proxiesEnabled,
+                isPlaying = playingNow
+            )
             if (loaded > 0) {
                 frameRevision++
             }
@@ -250,62 +258,74 @@ fun VideoMonitorCanvas(
                 }
                 .testTag("video_monitor_viewport")
         ) {
-            // 0. Subtle dark transparency checkerboard & safety margins behind GL & Compose layers
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val canvasW = size.width
-                val canvasH = size.height
-                val checkSize = 12.dp.toPx()
-                val cols = (canvasW / checkSize).toInt() + 1
-                val rows = (canvasH / checkSize).toInt() + 1
-                for (r in 0 until rows) {
-                    for (c in 0 until cols) {
-                        val isLightCell = ((r + c) % 2) == 0
-                        drawRect(
-                            color = if (isLightCell) Color(0xFF141414) else Color(0xFF0A0A0A),
-                            topLeft = Offset(c * checkSize, r * checkSize),
-                            size = Size(checkSize, checkSize)
-                        )
+            // 0. Cached transparency checkerboard & safety margins behind GL & Compose layers
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val canvasW = size.width
+                        val canvasH = size.height
+                        val checkSize = 12.dp.toPx()
+                        val cols = (canvasW / checkSize).toInt() + 1
+                        val rows = (canvasH / checkSize).toInt() + 1
+                        val lightCheckerPath = Path().apply {
+                            for (r in 0 until rows) {
+                                for (c in 0 until cols) {
+                                    if (((r + c) % 2) == 0) {
+                                        addRect(
+                                            Rect(
+                                                c * checkSize,
+                                                r * checkSize,
+                                                (c + 1) * checkSize,
+                                                (r + 1) * checkSize
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        onDrawBehind {
+                            drawRect(color = Color(0xFF0A0A0A))
+                            drawPath(lightCheckerPath, color = Color(0xFF141414))
+                            drawRect(
+                                color = Color(0x15FFFFFF),
+                                topLeft = Offset(canvasW * 0.05f, canvasH * 0.05f),
+                                size = Size(canvasW * 0.90f, canvasH * 0.90f),
+                                style = Stroke(width = 1f)
+                            )
+                            drawRect(
+                                color = Color(0x10FFFFFF),
+                                topLeft = Offset(canvasW * 0.10f, canvasH * 0.10f),
+                                size = Size(canvasW * 0.80f, canvasH * 0.80f),
+                                style = Stroke(width = 1f)
+                            )
+                        }
                     }
-                }
-                drawRect(
-                    color = Color(0x15FFFFFF),
-                    topLeft = Offset(canvasW * 0.05f, canvasH * 0.05f),
-                    size = Size(canvasW * 0.90f, canvasH * 0.90f),
-                    style = Stroke(width = 1f)
-                )
-                drawRect(
-                    color = Color(0x10FFFFFF),
-                    topLeft = Offset(canvasW * 0.10f, canvasH * 0.10f),
-                    size = Size(canvasW * 0.80f, canvasH * 0.80f),
-                    style = Stroke(width = 1f)
-                )
-            }
+            )
 
             var glPair by remember { mutableStateOf<Pair<GLTextureView, GpuTimelineRenderer>?>(null) }
-            LaunchedEffect(glPair, framePlan, frameRevision) {
+            LaunchedEffect(glPair, framePlan, frameRevision, isPlaying, playbackSpeed) {
                 glPair?.let { (glView, renderer) ->
-                    renderer.submitFramePlan(framePlan)
+                    renderer.submitFramePlan(framePlan, isPlaying, playbackSpeed)
                     glView.requestRender()
                 }
             }
             if (hardwareAccelerationEnabled) {
                 AndroidView(
                     factory = { ctx ->
+                        val glView = GLTextureView(ctx)
                         val renderer = GpuTimelineRenderer(
                             context = ctx,
                             pipeline = activePipeline,
-                            useProxiesProvider = { useProxies }
-                        ).also { it.submitFramePlan(framePlan) }
-                        GLTextureView(ctx).apply {
-                            setRenderer(renderer)
-                            glPair = this to renderer
-                        }
+                            useProxiesProvider = { useProxies },
+                            onRequestRender = { glView.requestRender() }
+                        ).also { it.submitFramePlan(framePlan, isPlaying, playbackSpeed) }
+                        glView.setRenderer(renderer)
+                        glPair = glView to renderer
+                        glView
                     },
-                    update = { view ->
-                        @Suppress("UNUSED_VARIABLE")
-                        val rev = frameRevision
-                        glPair?.second?.submitFramePlan(framePlan)
-                        view.requestRender()
+                    update = { _ ->
+                        // Render scheduling handled cleanly by LaunchedEffect & OES onFrameAvailableListener
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -329,7 +349,7 @@ fun VideoMonitorCanvas(
                 val canvasH = size.height
 
                 val glHandlesBasePass = hardwareAccelerationEnabled &&
-                    telemetry.backend == HardwareBackend.GLES20_GPU &&
+                    activeBackend == HardwareBackend.GLES20_GPU &&
                     framePlan.layers.any { it.isRenderableByGlBasePass }
 
                 val activeCamera = framePlan.activeCamera
@@ -386,14 +406,16 @@ fun VideoMonitorCanvas(
                             opacity = layer.effectiveAlpha
                         )
                         val resolvedBlend = resolveComposeBlendMode(clip)
-                        val glTextureReady = if (clip.type == ClipType.VIDEO_SAMPLE && !clip.mediaUri.isNullOrBlank()) {
-                            activePipeline.getFrameImageBitmapForClip(
-                                clip = clip,
-                                sourceTimeMs = layer.sourceTimeMs,
-                                useProxies = useProxies,
-                                previewScale = previewRenderScale,
-                                resourceBitmaps = clipBitmaps
-                            ) != null
+                        val preferredUri = if (useProxies && !clip.proxyUri.isNullOrBlank()) clip.proxyUri else clip.mediaUri
+                        val glTextureReady = if (clip.type == ClipType.VIDEO_SAMPLE && !preferredUri.isNullOrBlank()) {
+                            activePipeline.isOesActive(preferredUri) ||
+                                activePipeline.getFrameImageBitmapForClip(
+                                    clip = clip,
+                                    sourceTimeMs = layer.sourceTimeMs,
+                                    useProxies = useProxies,
+                                    previewScale = previewRenderScale,
+                                    resourceBitmaps = clipBitmaps
+                                ) != null
                         } else {
                             true
                         }

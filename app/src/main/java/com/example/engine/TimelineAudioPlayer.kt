@@ -37,7 +37,48 @@ class TimelineAudioPlayer(context: Context) {
         var completed: Boolean = false
     )
 
+    private data class SyncRequest(
+        val project: Project,
+        val isPlaying: Boolean,
+        val currentTimeMs: Long,
+        val globalSpeed: Float
+    )
+
     private val activePlayers = mutableMapOf<String, PlayerEntry>()
+    private val playerLock = Any()
+    private val pendingSync = java.util.concurrent.atomic.AtomicReference<SyncRequest?>(null)
+    private val syncExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "NovaCut-AudioSync").apply { isDaemon = true }
+    }
+    @Volatile
+    private var isShutdown = false
+
+    fun syncAsync(
+        project: Project,
+        isPlaying: Boolean,
+        currentTimeMs: Long,
+        globalSpeed: Float = 1.0f
+    ) {
+        if (isShutdown) return
+        val wasEmpty = pendingSync.getAndSet(
+            SyncRequest(project, isPlaying, currentTimeMs, globalSpeed)
+        ) == null
+        if (wasEmpty) {
+            runCatching {
+                syncExecutor.execute {
+                    while (!isShutdown) {
+                        val req = pendingSync.getAndSet(null) ?: break
+                        sync(
+                            project = req.project,
+                            isPlaying = req.isPlaying,
+                            currentTimeMs = req.currentTimeMs,
+                            globalSpeed = req.globalSpeed
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     fun sync(
         project: Project,
@@ -45,62 +86,64 @@ class TimelineAudioPlayer(context: Context) {
         currentTimeMs: Long,
         globalSpeed: Float = 1.0f
     ) {
-        if (!isPlaying) {
-            if (activePlayers.isNotEmpty()) {
-                releaseAll()
-            }
-            return
-        }
-
-        val activeClips = project.tracks
-            .filter { !it.isMuted && (it.type == TrackType.AUDIO || it.isVisible) }
-            .flatMap { it.clips }
-            .filter { clip ->
-                val uri = clip.mediaUri
-                !uri.isNullOrBlank() &&
-                    clip.volume > 0.001f &&
-                    currentTimeMs in clip.startTimeMs until clip.endTimeMs &&
-                    (clip.type == ClipType.AUDIO ||
-                        (clip.type == ClipType.VIDEO_SAMPLE && hasPlayableAudioTrack(uri)))
-            }
-
-        val activeMap = activeClips.associateBy { it.id }
-
-        // Release any clips no longer under the playhead or whose URI changed
-        val staleIds = activePlayers.keys.filter { id ->
-            val currentClip = activeMap[id]
-            currentClip == null || currentClip.mediaUri != activePlayers[id]?.mediaUri
-        }
-        staleIds.forEach { id ->
-            releaseEntry(activePlayers.remove(id))
-        }
-
-        for (clip in activeClips) {
-            val uriString = clip.mediaUri ?: continue
-            val desiredSourceMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, currentTimeMs)
-            val targetSpeed = (clip.speed * globalSpeed).coerceIn(0.25f, 4.0f)
-            val targetVolume = clip.volume.coerceIn(0f, 1f)
-
-            val existing = activePlayers[clip.id]
-            if (existing == null) {
-                val created = createPreparedPlayer(
-                    uriString = uriString,
-                    initialSeekMs = desiredSourceMs,
-                    speed = targetSpeed,
-                    preservePitch = clip.preserveAudioPitch,
-                    volume = targetVolume
-                )
-                if (created != null) {
-                    activePlayers[clip.id] = created
+        synchronized(playerLock) {
+            if (!isPlaying) {
+                if (activePlayers.isNotEmpty()) {
+                    releaseAllLocked()
                 }
-            } else {
-                updateExistingPlayer(
-                    entry = existing,
-                    desiredSourceMs = desiredSourceMs,
-                    speed = targetSpeed,
-                    preservePitch = clip.preserveAudioPitch,
-                    volume = targetVolume
-                )
+                return
+            }
+
+            val activeClips = project.tracks
+                .filter { !it.isMuted && (it.type == TrackType.AUDIO || it.isVisible) }
+                .flatMap { it.clips }
+                .filter { clip ->
+                    val uri = clip.mediaUri
+                    !uri.isNullOrBlank() &&
+                        clip.volume > 0.001f &&
+                        currentTimeMs in clip.startTimeMs until clip.endTimeMs &&
+                        (clip.type == ClipType.AUDIO ||
+                            (clip.type == ClipType.VIDEO_SAMPLE && hasPlayableAudioTrack(uri)))
+                }
+
+            val activeMap = activeClips.associateBy { it.id }
+
+            // Release any clips no longer under the playhead or whose URI changed
+            val staleIds = activePlayers.keys.filter { id ->
+                val currentClip = activeMap[id]
+                currentClip == null || currentClip.mediaUri != activePlayers[id]?.mediaUri
+            }
+            staleIds.forEach { id ->
+                releaseEntry(activePlayers.remove(id))
+            }
+
+            for (clip in activeClips) {
+                val uriString = clip.mediaUri ?: continue
+                val desiredSourceMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, currentTimeMs)
+                val targetSpeed = (clip.speed * globalSpeed).coerceIn(0.25f, 4.0f)
+                val targetVolume = clip.volume.coerceIn(0f, 1f)
+
+                val existing = activePlayers[clip.id]
+                if (existing == null) {
+                    val created = createPreparedPlayer(
+                        uriString = uriString,
+                        initialSeekMs = desiredSourceMs,
+                        speed = targetSpeed,
+                        preservePitch = clip.preserveAudioPitch,
+                        volume = targetVolume
+                    )
+                    if (created != null) {
+                        activePlayers[clip.id] = created
+                    }
+                } else {
+                    updateExistingPlayer(
+                        entry = existing,
+                        desiredSourceMs = desiredSourceMs,
+                        speed = targetSpeed,
+                        preservePitch = clip.preserveAudioPitch,
+                        volume = targetVolume
+                    )
+                }
             }
         }
     }
@@ -253,8 +296,24 @@ class TimelineAudioPlayer(context: Context) {
         return hasAudio
     }
 
-    fun releaseAll() {
+    private fun releaseAllLocked() {
         activePlayers.values.forEach { releaseEntry(it) }
         activePlayers.clear()
+    }
+
+    fun releaseAll() {
+        synchronized(playerLock) {
+            releaseAllLocked()
+        }
+    }
+
+    fun shutdown() {
+        isShutdown = true
+        pendingSync.set(null)
+        runCatching {
+            syncExecutor.execute { releaseAll() }
+            syncExecutor.shutdown()
+        }
+        releaseAll()
     }
 }

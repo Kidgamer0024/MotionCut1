@@ -23,6 +23,7 @@ class GpuShaderProgram(
     private var aPositionLoc = -1
     private var aTexCoordLoc = -1
     private var uMvpMatrixLoc = -1
+    private var uTexMatrixLoc = -1
     private var uTextureLoc = -1
     private var uSolidColorLoc = -1
     private var uUseTextureLoc = -1
@@ -76,6 +77,7 @@ class GpuShaderProgram(
         aPositionLoc = GLES20.glGetAttribLocation(prog, "aPosition")
         aTexCoordLoc = GLES20.glGetAttribLocation(prog, "aTexCoord")
         uMvpMatrixLoc = GLES20.glGetUniformLocation(prog, "uMvpMatrix")
+        uTexMatrixLoc = GLES20.glGetUniformLocation(prog, "uTexMatrix")
         uTextureLoc = GLES20.glGetUniformLocation(prog, "uTexture")
         uSolidColorLoc = GLES20.glGetUniformLocation(prog, "uSolidColor")
         uUseTextureLoc = GLES20.glGetUniformLocation(prog, "uUseTexture")
@@ -101,6 +103,7 @@ class GpuShaderProgram(
         wipeProgress: Float,
         colorMatrixValues: FloatArray,
         saturation: Float,
+        texMatrix: FloatArray = IDENTITY_MATRIX,
         isLight: Boolean = false,
         lightTypeIndex: Int = 0,
         lightIntensity: Float = 1f,
@@ -120,6 +123,9 @@ class GpuShaderProgram(
         GLES20.glVertexAttribPointer(aTexCoordLoc, 2, GLES20.GL_FLOAT, false, 16, vertexBuffer)
 
         GLES20.glUniformMatrix4fv(uMvpMatrixLoc, 1, false, mvpMatrix, 0)
+        if (uTexMatrixLoc >= 0) {
+            GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0)
+        }
         GLES20.glUniform4fv(uSolidColorLoc, 1, solidColorRgba, 0)
         GLES20.glUniform1f(uUseTextureLoc, if (useTexture && textureId != 0) 1f else 0f)
         GLES20.glUniform1f(uOpacityLoc, opacity.coerceIn(0f, 1f))
@@ -180,6 +186,13 @@ class GpuShaderProgram(
     companion object {
         private const val TAG = "GpuShaderProgram"
 
+        val IDENTITY_MATRIX = floatArrayOf(
+            1f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f
+        )
+
         // x, y, u, v
         private val QUAD_VERTICES = floatArrayOf(
             -1f, -1f, 0f, 0f,
@@ -192,9 +205,10 @@ class GpuShaderProgram(
             attribute vec2 aPosition;
             attribute vec2 aTexCoord;
             uniform mat4 uMvpMatrix;
+            uniform mat4 uTexMatrix;
             varying vec2 vTexCoord;
             void main() {
-                vTexCoord = aTexCoord;
+                vTexCoord = (uTexMatrix * vec4(aTexCoord, 0.0, 1.0)).xy;
                 gl_Position = uMvpMatrix * vec4(aPosition, 0.0, 1.0);
             }
         """

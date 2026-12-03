@@ -292,6 +292,7 @@ object SequentialVideoDecoder {
         private var inputEos = false
         private var outputEos = false
         private var lastDecodedPtsUs = Long.MIN_VALUE
+        private var lastRequestedTargetUs = Long.MIN_VALUE
         private var lastRenderedBitmap: Bitmap? = null
         private var lastRenderedMaxEdge = 0
 
@@ -393,6 +394,7 @@ object SequentialVideoDecoder {
                 codec = dec
 
                 lastDecodedPtsUs = Long.MIN_VALUE
+                lastRequestedTargetUs = Long.MIN_VALUE
                 lastRenderedBitmap = null
                 inputEos = false
                 outputEos = false
@@ -418,23 +420,30 @@ object SequentialVideoDecoder {
                 sourceTimeMs.coerceAtLeast(0L)
             }
             val targetUs = clampedMs * 1000L
+            val movingForward = lastRequestedTargetUs != Long.MIN_VALUE && targetUs >= lastRequestedTargetUs
 
-            // If target timestamp still belongs to the frame already decoded, reuse it immediately
+            // If target timestamp still belongs to the frame already decoded (or ahead of first B-frame PTS), reuse immediately
             val prevBmp = lastRenderedBitmap
             if (prevBmp != null &&
                 !prevBmp.isRecycled &&
                 lastRenderedMaxEdge == maxEdgePx &&
                 lastDecodedPtsUs != Long.MIN_VALUE &&
-                targetUs >= (lastDecodedPtsUs - frameStepUs / 2L) &&
-                targetUs < (lastDecodedPtsUs + frameStepUs * 3L / 4L)
+                (
+                    (movingForward && targetUs < lastDecodedPtsUs + frameStepUs * 3L / 4L) ||
+                        (targetUs >= (lastDecodedPtsUs - frameStepUs / 2L) &&
+                            targetUs < (lastDecodedPtsUs + frameStepUs * 3L / 4L))
+                    )
             ) {
+                lastRequestedTargetUs = targetUs
                 return prevBmp
             }
 
-            // Decide between sequential advance vs sync seek
+            // Decide between sequential advance vs sync seek (never flush backward if timeline is moving forward!)
             val needSeek = lastDecodedPtsUs == Long.MIN_VALUE ||
-                targetUs < (lastDecodedPtsUs - frameStepUs / 2L) ||
+                (!movingForward && targetUs < (lastDecodedPtsUs - frameStepUs / 2L)) ||
                 (targetUs - lastDecodedPtsUs) > FORWARD_STEP_THRESHOLD_US
+
+            lastRequestedTargetUs = targetUs
 
             if (needSeek) {
                 runCatching {

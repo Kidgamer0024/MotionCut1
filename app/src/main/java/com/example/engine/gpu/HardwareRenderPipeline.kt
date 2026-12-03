@@ -46,10 +46,15 @@ class HardwareRenderPipeline {
     private val _previewRenderScale = MutableStateFlow(PreviewRenderScale.FULL)
     val previewRenderScale: StateFlow<PreviewRenderScale> = _previewRenderScale.asStateFlow()
 
+    private val _backend = MutableStateFlow(HardwareBackend.RENDER_NODE_HW)
+    val backend: StateFlow<HardwareBackend> = _backend.asStateFlow()
+
     private val _telemetry = MutableStateFlow(PipelineTelemetry())
     val telemetry: StateFlow<PipelineTelemetry> = _telemetry.asStateFlow()
 
     private val defaultGrading = ColorGradingSettings()
+    private val oesFailedUris = ConcurrentHashMap.newKeySet<String>()
+    private val activeOesUris = ConcurrentHashMap.newKeySet<String>()
 
     private val colorFilterCache = object : LruCache<ColorGradingSettings, CachedColorMatrixEntry>(64) {
         override fun sizeOf(key: ColorGradingSettings, value: CachedColorMatrixEntry): Int = 1
@@ -65,12 +70,29 @@ class HardwareRenderPipeline {
     @Volatile
     private var lastGpuDrawTimeMs = 0f
 
+    @Volatile
+    private var lastTelemetryEmitNs = 0L
+
+    fun markOesFailed(uriString: String) {
+        oesFailedUris.add(uriString)
+        activeOesUris.remove(uriString)
+    }
+
+    fun isOesFailed(uriString: String): Boolean = oesFailedUris.contains(uriString)
+
+    fun markOesActive(uriString: String, active: Boolean) {
+        if (active) activeOesUris.add(uriString) else activeOesUris.remove(uriString)
+    }
+
+    fun isOesActive(uriString: String): Boolean = activeOesUris.contains(uriString)
+
     fun setHardwareAccelerationEnabled(enabled: Boolean) {
         _hardwareAccelerationEnabled.value = enabled
         updateTelemetrySnapshot(
             activeLayers = _telemetry.value.activeLayerCount,
             culledLayers = _telemetry.value.culledLayerCount,
-            buildTimeMs = _telemetry.value.lastFrameBuildMs
+            buildTimeMs = _telemetry.value.lastFrameBuildMs,
+            forceEmit = true
         )
     }
 
@@ -79,7 +101,8 @@ class HardwareRenderPipeline {
         updateTelemetrySnapshot(
             activeLayers = _telemetry.value.activeLayerCount,
             culledLayers = _telemetry.value.culledLayerCount,
-            buildTimeMs = _telemetry.value.lastFrameBuildMs
+            buildTimeMs = _telemetry.value.lastFrameBuildMs,
+            forceEmit = true
         )
     }
 
@@ -94,7 +117,8 @@ class HardwareRenderPipeline {
         updateTelemetrySnapshot(
             activeLayers = _telemetry.value.activeLayerCount,
             culledLayers = _telemetry.value.culledLayerCount,
-            buildTimeMs = _telemetry.value.lastFrameBuildMs
+            buildTimeMs = _telemetry.value.lastFrameBuildMs,
+            forceEmit = true
         )
     }
 
@@ -103,7 +127,8 @@ class HardwareRenderPipeline {
         updateTelemetrySnapshot(
             activeLayers = _telemetry.value.activeLayerCount,
             culledLayers = _telemetry.value.culledLayerCount,
-            buildTimeMs = _telemetry.value.lastFrameBuildMs
+            buildTimeMs = _telemetry.value.lastFrameBuildMs,
+            forceEmit = false
         )
     }
 
@@ -249,7 +274,8 @@ class HardwareRenderPipeline {
         updateTelemetrySnapshot(
             activeLayers = layerPlans.size,
             culledLayers = culledCount,
-            buildTimeMs = buildMs
+            buildTimeMs = buildMs,
+            forceEmit = false
         )
 
         return RenderFramePlan(
@@ -305,13 +331,15 @@ class HardwareRenderPipeline {
 
     /**
      * Decodes/streams visible clip frames and 3D texture URIs on Dispatchers.IO into GpuTexturePool.
+     * Returns only the count of newly decoded frames/sequences so Compose only invalidates when new data lands.
      */
     suspend fun preloadFramesForPlan(
         context: Context,
         plan: RenderFramePlan,
-        useProxies: Boolean
+        useProxies: Boolean,
+        isPlaying: Boolean = false
     ): Int = withContext(Dispatchers.IO) {
-        var loadedCount = 0
+        var newlyLoadedCount = 0
         val appCtx = context.applicationContext
         val scale = plan.previewScale
         for (layer in plan.layers) {
@@ -328,57 +356,91 @@ class HardwareRenderPipeline {
                 val isVid = clip.type == ClipType.VIDEO_SAMPLE &&
                     DeviceMediaScanner.isVideoUri(appCtx, targetUri, isVideoHint = likelyVideoHint)
                 val isGif = !isVid && DeviceMediaScanner.isGifUri(appCtx, targetUri)
-                val maxEdge = if (useProxies && clip.proxyStatus == ProxyStatus.READY) {
-                    minOf(720, scale.maxEdgePx)
+
+                // Zero-copy OES path handles forward base-pass videos directly on GL hardware without CPU readback.
+                val handledByOes = layer.isRenderableByGlBasePass &&
+                    isVid &&
+                    !clip.isReversed &&
+                    clip.speedRampPoints.isEmpty() &&
+                    !isOesFailed(targetUri)
+
+                if (handledByOes && isPlaying) {
+                    // Only ensure native clip FPS/metadata is known without stalling on glReadPixels.
+                    GpuTexturePool.getClipMaxFps(appCtx, targetUri, isVideoHint = true)
+                    continue
+                }
+
+                val effectiveScale = if (isVid && isPlaying && scale.maxEdgePx > PreviewRenderScale.HALF.maxEdgePx) {
+                    PreviewRenderScale.HALF
                 } else {
-                    scale.maxEdgePx
+                    scale
+                }
+                val maxEdge = if (useProxies && clip.proxyStatus == ProxyStatus.READY) {
+                    minOf(720, effectiveScale.maxEdgePx)
+                } else {
+                    effectiveScale.maxEdgePx
                 }
                 val intervalMs = if (isVid || isGif) {
                     GpuTexturePool.getClipFrameIntervalMs(appCtx, targetUri, isVid).coerceAtLeast(8L)
                 } else {
                     0L
                 }
+                val bucket = if (isVid || isGif) {
+                    (layer.sourceTimeMs / intervalMs.coerceAtLeast(8L)) * intervalMs.coerceAtLeast(8L)
+                } else {
+                    0L
+                }
+
+                val alreadyCached = GpuTexturePool.getCachedPreviewFrame(targetUri, bucket, maxEdge) != null ||
+                    (isGif && com.example.engine.GifFrameDecoder.getCachedFrameAt(targetUri, maxEdge, layer.sourceTimeMs) != null)
+                if (alreadyCached) {
+                    continue
+                }
+
                 val bmp = GpuTexturePool.decodeOrFetchPreviewFrame(
                     context = appCtx,
                     uriString = targetUri,
                     isVideoHint = isVid,
                     sourceTimeMs = layer.sourceTimeMs,
-                    previewScale = scale,
+                    previewScale = effectiveScale,
                     frameBucketMs = intervalMs
                 )
                 if (bmp != null && !bmp.isRecycled) {
-                    val bucket = if (isVid || isGif) (layer.sourceTimeMs / intervalMs.coerceAtLeast(8L)) * intervalMs.coerceAtLeast(8L) else 0L
                     val key = GpuTexturePool.cacheKey(targetUri, bucket, maxEdge)
                     synchronized(decodedResourceImageCache) {
                         decodedResourceImageCache.put(key, bmp.asImageBitmap())
                     }
-                    loadedCount++
+                    newlyLoadedCount++
                 }
             }
             val modelTexUri = clip.model3dConfig?.imageUri
             if (!modelTexUri.isNullOrBlank()) {
-                val bmp = GpuTexturePool.decodeOrFetchPreviewFrame(
-                    context = appCtx,
-                    uriString = modelTexUri,
-                    isVideoHint = false,
-                    sourceTimeMs = 0L,
-                    previewScale = scale
-                )
-                if (bmp != null && !bmp.isRecycled) {
-                    val key = GpuTexturePool.cacheKey(modelTexUri, 0L, scale.maxEdgePx)
-                    synchronized(decodedResourceImageCache) {
-                        decodedResourceImageCache.put(key, bmp.asImageBitmap())
+                val cachedTex = GpuTexturePool.getCachedPreviewFrame(modelTexUri, 0L, scale.maxEdgePx)
+                if (cachedTex == null) {
+                    val bmp = GpuTexturePool.decodeOrFetchPreviewFrame(
+                        context = appCtx,
+                        uriString = modelTexUri,
+                        isVideoHint = false,
+                        sourceTimeMs = 0L,
+                        previewScale = scale
+                    )
+                    if (bmp != null && !bmp.isRecycled) {
+                        val key = GpuTexturePool.cacheKey(modelTexUri, 0L, scale.maxEdgePx)
+                        synchronized(decodedResourceImageCache) {
+                            decodedResourceImageCache.put(key, bmp.asImageBitmap())
+                        }
+                        newlyLoadedCount++
                     }
-                    loadedCount++
                 }
             }
         }
         updateTelemetrySnapshot(
             activeLayers = plan.layers.size,
             culledLayers = plan.culledCount,
-            buildTimeMs = plan.buildTimeMs
+            buildTimeMs = plan.buildTimeMs,
+            forceEmit = false
         )
-        loadedCount
+        newlyLoadedCount
     }
 
     fun getCachedTextureImageBitmap(uriString: String, previewScale: PreviewRenderScale): ImageBitmap? {
@@ -412,17 +474,32 @@ class HardwareRenderPipeline {
     private fun updateTelemetrySnapshot(
         activeLayers: Int,
         culledLayers: Int,
-        buildTimeMs: Float
+        buildTimeMs: Float,
+        forceEmit: Boolean = false
     ) {
-        val backend = when {
+        val resolvedBackend = when {
             !_hardwareAccelerationEnabled.value -> HardwareBackend.SOFTWARE_COMPAT
             glSurfaceAttached -> HardwareBackend.GLES20_GPU
             else -> HardwareBackend.RENDER_NODE_HW
         }
+        if (_backend.value != resolvedBackend) {
+            _backend.value = resolvedBackend
+        }
+        val prev = _telemetry.value
+        val nowNs = System.nanoTime()
+        val structuralChange = prev.backend != resolvedBackend ||
+            prev.isHardwareAccelerated != _hardwareAccelerationEnabled.value ||
+            prev.previewScale != _previewRenderScale.value ||
+            prev.activeLayerCount != activeLayers
+        if (!forceEmit && !structuralChange && (nowNs - lastTelemetryEmitNs) < 450_000_000L) {
+            return
+        }
+        lastTelemetryEmitNs = nowNs
+
         val totalFrameCostMs = (buildTimeMs + lastGpuDrawTimeMs).coerceAtLeast(0.5f)
         val estFps = (1000f / totalFrameCostMs).coerceIn(1f, 120f)
         _telemetry.value = PipelineTelemetry(
-            backend = backend,
+            backend = resolvedBackend,
             isHardwareAccelerated = _hardwareAccelerationEnabled.value,
             previewScale = _previewRenderScale.value,
             activeLayerCount = activeLayers,

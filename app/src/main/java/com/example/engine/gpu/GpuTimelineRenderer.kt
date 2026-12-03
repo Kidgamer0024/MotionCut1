@@ -17,17 +17,27 @@ import javax.microedition.khronos.opengles.GL10
 
 /**
  * Hardware-accelerated OpenGL ES 2.0 GLSurfaceView.Renderer for timeline preview compositing.
- * Executes base video, color matte, and procedural lighting layers on the GPU GL thread with
- * pivot-anchored MVP transforms, fragment color grading, wipe transitions, and hardware blend modes.
+ * Streams video clips directly via zero-copy GL_TEXTURE_EXTERNAL_OES (VideoOesPlayerManager) at
+ * native clip FPS (24/30/60/120 fps), while rendering GIFs/images/lights/color mattes via a
+ * single persistent GL_TEXTURE_2D handle per clip.
  */
 class GpuTimelineRenderer(
     private val context: Context,
     private val pipeline: HardwareRenderPipeline,
-    private val useProxiesProvider: () -> Boolean
+    private val useProxiesProvider: () -> Boolean,
+    private val onRequestRender: () -> Unit = {}
 ) : GLSurfaceView.Renderer {
 
-    private val latestPlan = AtomicReference<RenderFramePlan?>(null)
+    private data class SubmittedState(
+        val plan: RenderFramePlan,
+        val isPlaying: Boolean,
+        val playbackSpeed: Float
+    )
+
+    private val latestState = AtomicReference<SubmittedState?>(null)
     private var shader2d: GpuShaderProgram? = null
+    private var shaderOes: GpuShaderProgram? = null
+    private var oesManager: VideoOesPlayerManager? = null
     private var viewportW = 1
     private var viewportH = 1
 
@@ -37,8 +47,12 @@ class GpuTimelineRenderer(
     private val tempMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
 
-    fun submitFramePlan(plan: RenderFramePlan) {
-        latestPlan.set(plan)
+    fun submitFramePlan(
+        plan: RenderFramePlan,
+        isPlaying: Boolean = false,
+        playbackSpeed: Float = 1.0f
+    ) {
+        latestState.set(SubmittedState(plan, isPlaying, playbackSpeed))
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -46,6 +60,8 @@ class GpuTimelineRenderer(
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         shader2d = GpuShaderProgram(useExternalOes = false).apply { compile() }
+        shaderOes = GpuShaderProgram(useExternalOes = true).apply { compile() }
+        oesManager = VideoOesPlayerManager(context, pipeline, onRequestRender)
         pipeline.markGlSurfaceState(true)
     }
 
@@ -59,8 +75,10 @@ class GpuTimelineRenderer(
         val startNs = System.nanoTime()
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
-        val plan = latestPlan.get() ?: return
-        val program = shader2d ?: return
+        val submitted = latestState.get() ?: return
+        val plan = submitted.plan
+        val program2d = shader2d ?: return
+        val programOes = shaderOes ?: program2d
         val w = viewportW.toFloat()
         val h = viewportH.toFloat()
         val useProxies = useProxiesProvider()
@@ -77,6 +95,22 @@ class GpuTimelineRenderer(
         }
 
         val glLayers = plan.layers.filter { it.isRenderableByGlBasePass }
+        val activeOesKeys = HashSet<String>(glLayers.size)
+        for (layer in glLayers) {
+            val c = layer.clip
+            if (c.type == ClipType.VIDEO_SAMPLE && !c.isReversed && c.speedRampPoints.isEmpty()) {
+                val u = if (useProxies && c.proxyStatus == ProxyStatus.READY && !c.proxyUri.isNullOrBlank()) {
+                    c.proxyUri
+                } else {
+                    c.mediaUri
+                }
+                if (!u.isNullOrBlank() && DeviceMediaScanner.isVideoUri(context, u, isVideoHint = true)) {
+                    activeOesKeys.add("${c.id}::$u")
+                }
+            }
+        }
+        oesManager?.retainOnlyKeys(activeOesKeys)
+
         for (layer in glLayers) {
             val clip = layer.clip
             applyGlBlendMode(clip.blendMode, clip.type, clip.lightConfig)
@@ -89,6 +123,8 @@ class GpuTimelineRenderer(
             var quadH = h / 2f
             var texId = 0
             var useTexture = false
+            var useOesForLayer = false
+            var texMatrix = GpuShaderProgram.IDENTITY_MATRIX
 
             when (clip.type) {
                 ClipType.VIDEO_SAMPLE -> {
@@ -98,32 +134,65 @@ class GpuTimelineRenderer(
                         clip.mediaUri
                     }
                     if (!preferredUri.isNullOrBlank()) {
-                        val intervalMs = GpuTexturePool.getCachedClipFrameIntervalMs(preferredUri).coerceAtLeast(8L)
-                        val bucket = (layer.sourceTimeMs / intervalMs) * intervalMs
-                        val maxEdge = plan.previewScale.maxEdgePx
-                        val best = GpuTexturePool.getBestCachedPreviewFrame(
-                            uriString = preferredUri,
-                            timeBucketMs = bucket,
-                            maxEdgePx = maxEdge,
-                            sourceTimeMs = layer.sourceTimeMs
-                        )
-                        val bmp = best?.second
-                        if (bmp != null && !bmp.isRecycled) {
-                            val texKey = GpuTexturePool.cacheKey(preferredUri, best.first, maxEdge)
-                            texId = GpuTexturePool.bindOrUploadGlTexture(texKey, bmp)
-                            useTexture = texId != 0
-                            val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+                        val likelyVideoHint = clip.colorHex != 0x00000000L && !preferredUri.contains("/images/")
+                        val isVideo = DeviceMediaScanner.isVideoUri(context, preferredUri, isVideoHint = likelyVideoHint)
+                        val canUseOes = isVideo && !clip.isReversed && clip.speedRampPoints.isEmpty() && !pipeline.isOesFailed(preferredUri)
+
+                        val oesResult = if (canUseOes) {
+                            oesManager?.acquireAndSyncFrame(
+                                slotKey = "${clip.id}::$preferredUri",
+                                uriString = preferredUri,
+                                sourceTimeMs = layer.sourceTimeMs,
+                                isPlaying = submitted.isPlaying,
+                                speed = (clip.speed * submitted.playbackSpeed).coerceIn(0.25f, 4.0f)
+                            )
+                        } else {
+                            null
+                        }
+
+                        if (oesResult != null && oesResult.hasFrame && oesResult.oesTexId != 0) {
+                            texId = oesResult.oesTexId
+                            useTexture = true
+                            useOesForLayer = true
+                            texMatrix = oesResult.texMatrix
+                            val vidRatio = oesResult.videoWidth.toFloat() / oesResult.videoHeight.toFloat().coerceAtLeast(1f)
                             val canvasRatio = w / h.coerceAtLeast(1f)
-                            if (bmpRatio > canvasRatio) {
+                            if (vidRatio > canvasRatio) {
                                 quadW = w / 2f
-                                quadH = (w / bmpRatio) / 2f
+                                quadH = (w / vidRatio) / 2f
                             } else {
                                 quadH = h / 2f
-                                quadW = (h * bmpRatio) / 2f
+                                quadW = (h * vidRatio) / 2f
                             }
                         } else {
-                            // Still decoding asynchronously on IO; skip drawing solid block so first-import doesn't flash/occlude
-                            continue
+                            val intervalMs = GpuTexturePool.getCachedClipFrameIntervalMs(preferredUri).coerceAtLeast(8L)
+                            val bucket = (layer.sourceTimeMs / intervalMs) * intervalMs
+                            val maxEdge = plan.previewScale.maxEdgePx
+                            val best = GpuTexturePool.getBestCachedPreviewFrame(
+                                uriString = preferredUri,
+                                timeBucketMs = bucket,
+                                maxEdgePx = maxEdge,
+                                sourceTimeMs = layer.sourceTimeMs
+                            )
+                            val bmp = best?.second
+                            if (bmp != null && !bmp.isRecycled) {
+                                // Single persistent GL texture key per (URI, maxEdge) eliminates glGenTextures/glDeleteTextures churn
+                                val persistentTexKey = "${preferredUri}@${maxEdge}"
+                                texId = GpuTexturePool.bindOrUploadGlTexture(persistentTexKey, bmp)
+                                useTexture = texId != 0
+                                val bmpRatio = bmp.width.toFloat() / bmp.height.toFloat().coerceAtLeast(1f)
+                                val canvasRatio = w / h.coerceAtLeast(1f)
+                                if (bmpRatio > canvasRatio) {
+                                    quadW = w / 2f
+                                    quadH = (w / bmpRatio) / 2f
+                                } else {
+                                    quadH = h / 2f
+                                    quadW = (h * bmpRatio) / 2f
+                                }
+                            } else {
+                                // Still preparing asynchronously; skip drawing solid block so first-import doesn't flash/occlude
+                                continue
+                            }
                         }
                     } else if (clip.assetResId != null) {
                         val resKey = "res:${clip.assetResId}@${plan.previewScale.maxEdgePx}"
@@ -192,7 +261,8 @@ class GpuTimelineRenderer(
                 null -> 0
             }
 
-            program.drawQuad(
+            val activeProgram = if (useOesForLayer) programOes else program2d
+            activeProgram.drawQuad(
                 mvpMatrix = mvpMatrix,
                 textureId = texId,
                 solidColorRgba = solidColor,
@@ -201,6 +271,7 @@ class GpuTimelineRenderer(
                 wipeProgress = layer.wipeFraction,
                 colorMatrixValues = layer.colorMatrixValues,
                 saturation = layer.colorGrading.saturation,
+                texMatrix = texMatrix,
                 isLight = clip.type == ClipType.LIGHT,
                 lightTypeIndex = lightIdx,
                 lightIntensity = lc?.intensity ?: 1f,
@@ -229,8 +300,12 @@ class GpuTimelineRenderer(
     }
 
     fun releaseOnGlThread() {
+        oesManager?.releaseAllOnGlThread()
+        oesManager = null
         shader2d?.release()
         shader2d = null
+        shaderOes?.release()
+        shaderOes = null
         GpuTexturePool.releaseGlTexturesOnGlThread()
         pipeline.markGlSurfaceState(false)
     }

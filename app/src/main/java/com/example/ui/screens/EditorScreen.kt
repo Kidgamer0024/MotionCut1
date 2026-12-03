@@ -176,17 +176,16 @@ fun EditorScreen(
     val isBatchExporting by viewModel.isBatchExporting.collectAsState()
     val hardwareAccelerationEnabled by viewModel.hardwareAccelerationEnabled.collectAsState()
     val previewRenderScale by viewModel.previewRenderScale.collectAsState()
-    val pipelineTelemetry by viewModel.pipelineTelemetry.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
 
     val timelineAudioPlayer = remember(context) { TimelineAudioPlayer(context) }
     DisposableEffect(timelineAudioPlayer) {
         onDispose {
-            timelineAudioPlayer.releaseAll()
+            timelineAudioPlayer.shutdown()
         }
     }
     LaunchedEffect(isPlaying, currentTimeMs / 50L, project, playbackSpeed) {
-        timelineAudioPlayer.sync(
+        timelineAudioPlayer.syncAsync(
             project = project,
             isPlaying = isPlaying,
             currentTimeMs = currentTimeMs,
@@ -475,7 +474,7 @@ fun EditorScreen(
                     renderPipeline = viewModel.renderPipeline,
                     hardwareAccelerationEnabled = hardwareAccelerationEnabled,
                     previewRenderScale = previewRenderScale,
-                    pipelineTelemetry = pipelineTelemetry,
+                    playbackSpeed = playbackSpeed,
                     cachedTransformLookup = { clipId -> viewModel.getCachedRamTransform(currentTimeMs, clipId) },
                     onCyclePreviewScale = { viewModel.cyclePreviewRenderScale() },
                     modifier = Modifier.fillMaxSize()

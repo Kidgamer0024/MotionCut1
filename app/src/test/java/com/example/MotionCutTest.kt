@@ -2944,5 +2944,67 @@ class MotionCutTest {
         assertEquals(8L, engine.currentTimeMs.value)
         engine.release()
     }
+
+    @Test
+    fun testPipelineTelemetryThrottlingOesTrackingAndAsyncAudioSync() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pipeline = com.example.engine.gpu.HardwareRenderPipeline()
+
+        // Backend transitions emit immediately
+        assertEquals(com.example.engine.gpu.HardwareBackend.RENDER_NODE_HW, pipeline.backend.value)
+        pipeline.markGlSurfaceState(true)
+        assertEquals(com.example.engine.gpu.HardwareBackend.GLES20_GPU, pipeline.backend.value)
+        assertEquals(com.example.engine.gpu.HardwareBackend.GLES20_GPU, pipeline.telemetry.value.backend)
+
+        // Rapid reportGpuFrameDrawn ticks must throttle telemetry StateFlow updates (avoiding 60fps UI storms)
+        pipeline.reportGpuFrameDrawn(1.2f)
+        val firstSnapshot = pipeline.telemetry.value
+        pipeline.reportGpuFrameDrawn(4.8f)
+        assertEquals(firstSnapshot, pipeline.telemetry.value)
+
+        // OES active & failed tracking
+        val testVidUri = "file:///tmp/oes_test_60fps.mp4"
+        assertFalse(pipeline.isOesActive(testVidUri))
+        assertFalse(pipeline.isOesFailed(testVidUri))
+        pipeline.markOesActive(testVidUri, true)
+        assertTrue(pipeline.isOesActive(testVidUri))
+        pipeline.markOesFailed(testVidUri)
+        assertTrue(pipeline.isOesFailed(testVidUri))
+        assertFalse(pipeline.isOesActive(testVidUri))
+
+        // TimelineAudioPlayer async sync & clean shutdown never throw or block
+        val repo = ProjectRepository(seedSampleProjects = true)
+        val audioPlayer = com.example.engine.TimelineAudioPlayer(context)
+        audioPlayer.syncAsync(repo.currentProject.value, isPlaying = false, currentTimeMs = 0L, globalSpeed = 1f)
+        audioPlayer.syncAsync(repo.currentProject.value, isPlaying = true, currentTimeMs = 150L, globalSpeed = 1.25f)
+        audioPlayer.shutdown()
+
+        // Downscaled GIF scratch-bitmap path preserves exact dimensions & colors
+        val gif4x4Bytes = byteArrayOf(
+            0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
+            0x04, 0x00, 0x04, 0x00, 0x91.toByte(), 0x00, 0x00,
+            0x00, 0x00, 0x00,
+            0x00, 0xFF.toByte(), 0x00,
+            0xFF.toByte(), 0x00, 0xFF.toByte(),
+            0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(),
+            // GCE Frame 0: 1cs (16ms = 60fps)
+            0x21, 0xF9.toByte(), 0x04, 0x04, 0x01, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x8C.toByte(), 0x53, 0x00,
+            // GCE Frame 1: 1cs (16ms = 60fps)
+            0x21, 0xF9.toByte(), 0x04, 0x04, 0x01, 0x00, 0x00, 0x00,
+            0x2C, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00,
+            0x02, 0x02, 0x94.toByte(), 0x55, 0x00,
+            0x3B
+        )
+        val scaledSeq = com.example.engine.GifFrameDecoder.decodeSequence(gif4x4Bytes, maxEdgePx = 2)
+        assertNotNull(scaledSeq)
+        assertEquals(2, scaledSeq!!.width)
+        assertEquals(2, scaledSeq.height)
+        assertEquals(16L, scaledSeq.minFrameDelayMs)
+        assertTrue(scaledSeq.maxFps >= 59f)
+        assertEquals(2, scaledSeq.frames.size)
+        pipeline.release()
+    }
 }
 

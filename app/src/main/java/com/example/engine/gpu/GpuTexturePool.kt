@@ -34,7 +34,9 @@ object GpuTexturePool {
 
     private data class GlTexEntry(
         val texId: Int,
-        var bitmapIdentity: Int
+        var bitmapIdentity: Int,
+        var width: Int,
+        var height: Int
     )
 
     private val retrieverPool = ConcurrentHashMap<String, MediaMetadataRetriever>()
@@ -455,11 +457,19 @@ object GpuTexturePool {
         if (bitmap.isRecycled) return 0
         val uploadBmp = ensureSoftwareBitmap(bitmap)
         val bmpId = System.identityHashCode(uploadBmp)
+        val bmpW = uploadBmp.width
+        val bmpH = uploadBmp.height
         val existing = glTextureIds[key]
         if (existing != null && existing.texId != 0) {
             if (existing.bitmapIdentity != bmpId) {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, existing.texId)
-                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, uploadBmp, 0)
+                if (existing.width == bmpW && existing.height == bmpH) {
+                    GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, uploadBmp)
+                } else {
+                    GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, uploadBmp, 0)
+                    existing.width = bmpW
+                    existing.height = bmpH
+                }
                 existing.bitmapIdentity = bmpId
             }
             return existing.texId
@@ -481,7 +491,7 @@ object GpuTexturePool {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, uploadBmp, 0)
-        glTextureIds[key] = GlTexEntry(texId, bmpId)
+        glTextureIds[key] = GlTexEntry(texId, bmpId, bmpW, bmpH)
         return texId
     }
 

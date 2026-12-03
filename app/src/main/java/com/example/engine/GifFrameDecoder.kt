@@ -210,7 +210,8 @@ object GifFrameDecoder {
             val rawMaxDim = maxOf(meta.width, meta.height)
             val aspectScale = sqrt(maxPixelsPerFrame.toDouble() / (meta.width.toDouble() * meta.height.toDouble()))
             val budgetEdge = (rawMaxDim * aspectScale).roundToInt().coerceIn(160, maxEdgePx.coerceAtLeast(160))
-            min(maxEdgePx, budgetEdge)
+            val multiFrameCap = if (meta.frameCount > 24) 540 else maxEdgePx
+            min(min(maxEdgePx, multiFrameCap), budgetEdge)
         } else {
             maxEdgePx
         }
@@ -263,142 +264,161 @@ object GifFrameDecoder {
         var accumMs = 0L
         var minDelayMs = Long.MAX_VALUE
 
-        while (reader.remaining() > 0 && frames.size < MAX_DECODED_FRAMES) {
-            when (reader.readU8()) {
-                0x3B -> break
-                0x21 -> {
-                    if (reader.remaining() <= 0) break
-                    val label = reader.readU8()
-                    if (label == 0xF9 && reader.remaining() >= 5) {
-                        val subSize = reader.readU8()
-                        if (subSize >= 4 && reader.remaining() >= subSize) {
-                            val gcePacked = reader.readU8()
-                            pendingDisposal = (gcePacked ushr 2) and 0x07
-                            pendingHasTransparency = (gcePacked and 0x01) != 0
-                            val delayCs = reader.readU16()
-                            pendingDelayMs = decodeDelayMs(delayCs)
-                            pendingTransparentIdx = reader.readU8()
-                            if (subSize > 4) reader.skip(subSize - 4)
+        val maxDim = maxOf(canvasW, canvasH)
+        val needDownscale = maxEdgePx in 1 until maxDim
+        val targetW: Int
+        val targetH: Int
+        if (needDownscale) {
+            val scale = maxEdgePx.toFloat() / maxDim.toFloat()
+            targetW = (canvasW * scale).roundToInt().coerceAtLeast(1)
+            targetH = (canvasH * scale).roundToInt().coerceAtLeast(1)
+        } else {
+            targetW = canvasW
+            targetH = canvasH
+        }
+        val scratchBmp = if (needDownscale) {
+            Bitmap.createBitmap(canvasW, canvasH, Bitmap.Config.ARGB_8888)
+        } else null
+        val srcRect = android.graphics.Rect(0, 0, canvasW, canvasH)
+        val dstRect = android.graphics.Rect(0, 0, targetW, targetH)
+        val filterPaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+
+        try {
+            while (reader.remaining() > 0 && frames.size < MAX_DECODED_FRAMES) {
+                when (reader.readU8()) {
+                    0x3B -> break
+                    0x21 -> {
+                        if (reader.remaining() <= 0) break
+                        val label = reader.readU8()
+                        if (label == 0xF9 && reader.remaining() >= 5) {
+                            val subSize = reader.readU8()
+                            if (subSize >= 4 && reader.remaining() >= subSize) {
+                                val gcePacked = reader.readU8()
+                                pendingDisposal = (gcePacked ushr 2) and 0x07
+                                pendingHasTransparency = (gcePacked and 0x01) != 0
+                                val delayCs = reader.readU16()
+                                pendingDelayMs = decodeDelayMs(delayCs)
+                                pendingTransparentIdx = reader.readU8()
+                                if (subSize > 4) reader.skip(subSize - 4)
+                            } else {
+                                reader.skip(subSize)
+                            }
+                            skipDataSubBlocks(reader)
                         } else {
-                            reader.skip(subSize)
+                            skipDataSubBlocks(reader)
                         }
-                        skipDataSubBlocks(reader)
-                    } else {
-                        skipDataSubBlocks(reader)
                     }
-                }
-                0x2C -> {
-                    if (reader.remaining() < 9) break
-                    val ix = reader.readU16()
-                    val iy = reader.readU16()
-                    val iw = reader.readU16()
-                    val ih = reader.readU16()
-                    val imgPacked = reader.readU8()
-                    val hasLct = (imgPacked and 0x80) != 0
-                    val interlaced = (imgPacked and 0x40) != 0
-                    val lct = if (hasLct) {
-                        val lctCount = 1 shl ((imgPacked and 0x07) + 1)
-                        readColorTable(reader, lctCount)
-                    } else {
-                        null
-                    }
-                    val colorTable = lct ?: gct
-                    if (reader.remaining() <= 0) break
-                    val minCodeSize = reader.readU8()
-                    val compressed = readAllSubBlocks(reader)
+                    0x2C -> {
+                        if (reader.remaining() < 9) break
+                        val ix = reader.readU16()
+                        val iy = reader.readU16()
+                        val iw = reader.readU16()
+                        val ih = reader.readU16()
+                        val imgPacked = reader.readU8()
+                        val hasLct = (imgPacked and 0x80) != 0
+                        val interlaced = (imgPacked and 0x40) != 0
+                        val lct = if (hasLct) {
+                            val lctCount = 1 shl ((imgPacked and 0x07) + 1)
+                            readColorTable(reader, lctCount)
+                        } else {
+                            null
+                        }
+                        val colorTable = lct ?: gct
+                        if (reader.remaining() <= 0) break
+                        val minCodeSize = reader.readU8()
+                        val compressed = readAllSubBlocks(reader)
 
-                    if (iw <= 0 || ih <= 0 || colorTable == null || minCodeSize !in 2..11) {
-                        pendingDisposal = 0
-                        pendingHasTransparency = false
-                        pendingDelayMs = 100L
-                        continue
-                    }
+                        if (iw <= 0 || ih <= 0 || colorTable == null || minCodeSize !in 2..11) {
+                            pendingDisposal = 0
+                            pendingHasTransparency = false
+                            pendingDelayMs = 100L
+                            continue
+                        }
 
-                    // Apply previous frame disposal BEFORE rendering current frame
-                    when (prevDisposal) {
-                        2 -> {
-                            val startX = prevX.coerceIn(0, canvasW)
-                            val endX = (prevX + prevW).coerceIn(0, canvasW)
-                            val startY = prevY.coerceIn(0, canvasH)
-                            val endY = (prevY + prevH).coerceIn(0, canvasH)
-                            for (row in startY until endY) {
-                                val rowOffset = row * canvasW
-                                for (col in startX until endX) {
-                                    workPixels[rowOffset + col] = 0x00000000
+                        // Apply previous frame disposal BEFORE rendering current frame
+                        when (prevDisposal) {
+                            2 -> {
+                                val startX = prevX.coerceIn(0, canvasW)
+                                val endX = (prevX + prevW).coerceIn(0, canvasW)
+                                val startY = prevY.coerceIn(0, canvasH)
+                                val endY = (prevY + prevH).coerceIn(0, canvasH)
+                                for (row in startY until endY) {
+                                    val rowOffset = row * canvasW
+                                    for (col in startX until endX) {
+                                        workPixels[rowOffset + col] = 0x00000000
+                                    }
+                                }
+                            }
+                            3 -> {
+                                val saved = prevPixels
+                                if (saved != null) {
+                                    System.arraycopy(saved, 0, workPixels, 0, pixelCount)
+                                } else {
+                                    workPixels.fill(0x00000000)
                                 }
                             }
                         }
-                        3 -> {
-                            val saved = prevPixels
-                            if (saved != null) {
-                                System.arraycopy(saved, 0, workPixels, 0, pixelCount)
+
+                        // Save snapshot if the current frame specifies restore-to-previous (disposal == 3)
+                        if (pendingDisposal == 3) {
+                            if (prevPixels == null || prevPixels.size != pixelCount) {
+                                prevPixels = workPixels.copyOf()
                             } else {
-                                workPixels.fill(0x00000000)
+                                System.arraycopy(workPixels, 0, prevPixels, 0, pixelCount)
                             }
                         }
-                    }
 
-                    // Save snapshot if the current frame specifies restore-to-previous (disposal == 3)
-                    if (pendingDisposal == 3) {
-                        if (prevPixels == null || prevPixels.size != pixelCount) {
-                            prevPixels = workPixels.copyOf()
+                        val indices = decodeLzwPixels(iw * ih, minCodeSize, compressed)
+                        writeFramePixels(
+                            dstPixels = workPixels,
+                            canvasW = canvasW,
+                            canvasH = canvasH,
+                            ix = ix,
+                            iy = iy,
+                            iw = iw,
+                            ih = ih,
+                            interlaced = interlaced,
+                            indices = indices,
+                            colorTable = colorTable,
+                            hasTransparency = pendingHasTransparency,
+                            transparentIndex = pendingTransparentIdx
+                        )
+
+                        val finalBmp = if (scratchBmp != null) {
+                            scratchBmp.setPixels(workPixels, 0, canvasW, 0, 0, canvasW, canvasH)
+                            val scaled = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                            android.graphics.Canvas(scaled).drawBitmap(scratchBmp, srcRect, dstRect, filterPaint)
+                            scaled
                         } else {
-                            System.arraycopy(workPixels, 0, prevPixels, 0, pixelCount)
+                            Bitmap.createBitmap(workPixels, canvasW, canvasH, Bitmap.Config.ARGB_8888)
                         }
+                        finalBmp.setHasAlpha(true)
+
+                        val startMs = accumMs
+                        val endMs = startMs + pendingDelayMs
+                        frames.add(GifDecodedFrame(finalBmp, startMs, endMs))
+                        accumMs = endMs
+                        if (pendingDelayMs < minDelayMs) {
+                            minDelayMs = pendingDelayMs
+                        }
+
+                        prevDisposal = pendingDisposal
+                        prevX = ix
+                        prevY = iy
+                        prevW = iw
+                        prevH = ih
+
+                        pendingDisposal = 0
+                        pendingHasTransparency = false
+                        pendingTransparentIdx = 0
+                        pendingDelayMs = 100L
                     }
-
-                    val indices = decodeLzwPixels(iw * ih, minCodeSize, compressed)
-                    writeFramePixels(
-                        dstPixels = workPixels,
-                        canvasW = canvasW,
-                        canvasH = canvasH,
-                        ix = ix,
-                        iy = iy,
-                        iw = iw,
-                        ih = ih,
-                        interlaced = interlaced,
-                        indices = indices,
-                        colorTable = colorTable,
-                        hasTransparency = pendingHasTransparency,
-                        transparentIndex = pendingTransparentIdx
-                    )
-
-                    val rawBmp = Bitmap.createBitmap(workPixels, canvasW, canvasH, Bitmap.Config.ARGB_8888)
-                    val maxDim = maxOf(canvasW, canvasH)
-                    val finalBmp = if (maxEdgePx in 1 until maxDim) {
-                        val scale = maxEdgePx.toFloat() / maxDim.toFloat()
-                        val targetW = (canvasW * scale).roundToInt().coerceAtLeast(1)
-                        val targetH = (canvasH * scale).roundToInt().coerceAtLeast(1)
-                        val scaled = Bitmap.createScaledBitmap(rawBmp, targetW, targetH, true)
-                        if (scaled !== rawBmp) rawBmp.recycle()
-                        scaled
-                    } else {
-                        rawBmp
-                    }
-                    finalBmp.setHasAlpha(true)
-
-                    val startMs = accumMs
-                    val endMs = startMs + pendingDelayMs
-                    frames.add(GifDecodedFrame(finalBmp, startMs, endMs))
-                    accumMs = endMs
-                    if (pendingDelayMs < minDelayMs) {
-                        minDelayMs = pendingDelayMs
-                    }
-
-                    prevDisposal = pendingDisposal
-                    prevX = ix
-                    prevY = iy
-                    prevW = iw
-                    prevH = ih
-
-                    pendingDisposal = 0
-                    pendingHasTransparency = false
-                    pendingTransparentIdx = 0
-                    pendingDelayMs = 100L
+                    0x00 -> Unit
+                    else -> break
                 }
-                0x00 -> Unit
-                else -> break
             }
+        } finally {
+            runCatching { scratchBmp?.recycle() }
         }
 
         if (frames.isEmpty()) return null
