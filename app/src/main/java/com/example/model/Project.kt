@@ -66,4 +66,44 @@ data class Project(
     fun findTrackForClip(clipId: String): Track? {
         return tracks.find { track -> track.clips.any { it.id == clipId } }
     }
+
+    fun orderedVisualLayers(includeAudioTracks: Boolean = false): List<OrderedVisualLayer> {
+        val list = mutableListOf<OrderedVisualLayer>()
+        tracks.forEachIndexed { trackIdx, track ->
+            if (!includeAudioTracks && track.type == TrackType.AUDIO) return@forEachIndexed
+            track.clips.forEachIndexed { clipIdx, clip ->
+                if (clip.type == ClipType.CAMERA) return@forEachIndexed
+                if (!includeAudioTracks && clip.type == ClipType.AUDIO) return@forEachIndexed
+                list.add(
+                    OrderedVisualLayer(
+                        clip = clip,
+                        track = track,
+                        trackIndex = trackIdx,
+                        clipIndex = clipIdx
+                    )
+                )
+            }
+        }
+        return list.sortedWith(
+            compareBy<OrderedVisualLayer> { it.clip.zOrder }
+                .thenBy { it.track.type.renderWeight() }
+                .thenBy { it.trackIndex }
+                .thenBy { it.clipIndex }
+        )
+    }
+}
+
+data class OrderedVisualLayer(
+    val clip: ClipItem,
+    val track: Track,
+    val trackIndex: Int,
+    val clipIndex: Int
+)
+
+fun TrackType.renderWeight(): Int = when (this) {
+    TrackType.MAIN_VIDEO -> 0
+    TrackType.OVERLAY -> 1
+    TrackType.TEXT_STICKER -> 2
+    TrackType.EFFECTS -> 3
+    TrackType.AUDIO -> 4
 }

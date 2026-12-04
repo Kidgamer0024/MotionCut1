@@ -325,6 +325,41 @@ internal fun ClipSplitGlyph(
 }
 
 @Composable
+internal fun ClipLayerUpGlyph(
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = StrokeStyle(1.8.dp.toPx())
+
+        // Lower stacked layer plane
+        val bottomPlane = Path().apply {
+            moveTo(w * 0.14f, h * 0.68f)
+            lineTo(w * 0.50f, h * 0.86f)
+            lineTo(w * 0.86f, h * 0.68f)
+        }
+        drawPath(bottomPlane, color = color.copy(alpha = 0.75f), style = stroke)
+
+        // Middle stacked layer plane
+        val midPlane = Path().apply {
+            moveTo(w * 0.14f, h * 0.52f)
+            lineTo(w * 0.50f, h * 0.70f)
+            lineTo(w * 0.86f, h * 0.52f)
+            lineTo(w * 0.66f, h * 0.42f)
+        }
+        drawPath(midPlane, color = color, style = stroke)
+        drawLine(color = color, start = Offset(w * 0.14f, h * 0.52f), end = Offset(w * 0.34f, h * 0.42f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+
+        // Upward promotion arrow above layers
+        drawLine(color = color, start = Offset(w * 0.50f, h * 0.46f), end = Offset(w * 0.50f, h * 0.14f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        drawLine(color = color, start = Offset(w * 0.36f, h * 0.28f), end = Offset(w * 0.50f, h * 0.14f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+        drawLine(color = color, start = Offset(w * 0.64f, h * 0.28f), end = Offset(w * 0.50f, h * 0.14f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
 internal fun ClipVolumeGlyph(
     color: Color,
     modifier: Modifier = Modifier

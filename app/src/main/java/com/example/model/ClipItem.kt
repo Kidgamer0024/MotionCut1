@@ -292,7 +292,8 @@ data class ClipItem(
     val proxyUri: String? = null,
     val waveformSamples: List<Float> = emptyList(),
     val cameraTrackPoints: List<CameraTrackPoint> = emptyList(),
-    val beatMarkersMs: List<Long> = emptyList()
+    val beatMarkersMs: List<Long> = emptyList(),
+    val zOrder: Int = 0
 ) {
     val endTimeMs: Long
         get() = startTimeMs + durationMs

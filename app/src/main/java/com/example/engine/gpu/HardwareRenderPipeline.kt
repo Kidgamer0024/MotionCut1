@@ -162,121 +162,145 @@ class HardwareRenderPipeline {
         var encounteredComposeOnlyLayer = false
         val layerPlans = mutableListOf<RenderLayerPlan>()
 
-        val orderedTracks = project.tracks.sortedBy { track ->
-            when (track.type) {
+        data class IndexedRenderClip(
+            val clip: ClipItem,
+            val trackWeight: Int,
+            val trackIndex: Int,
+            val clipIndex: Int
+        )
+
+        val candidateClips = mutableListOf<IndexedRenderClip>()
+        project.tracks.forEachIndexed { trackIdx, track ->
+            if (!track.isVisible) {
+                culledCount += track.clips.size
+                return@forEachIndexed
+            }
+            val trackWeight = when (track.type) {
                 com.example.model.TrackType.MAIN_VIDEO -> 0
                 com.example.model.TrackType.OVERLAY -> 1
                 com.example.model.TrackType.TEXT_STICKER -> 2
                 com.example.model.TrackType.EFFECTS -> 3
                 com.example.model.TrackType.AUDIO -> 4
             }
-        }
-        for (track in orderedTracks) {
-            if (!track.isVisible) {
-                culledCount += track.clips.size
-                continue
-            }
-            for (clip in track.clips) {
-                if (clip.type == ClipType.CAMERA) {
-                    culledCount++
-                    continue
-                }
-                if (currentTimeMs < clip.startTimeMs || currentTimeMs > clip.endTimeMs) {
-                    culledCount++
-                    continue
-                }
-
-                val transform = cachedTransformLookup?.invoke(clip.id)
-                    ?: KeyframeEvaluator.evaluateClipWorldTransform(
+            track.clips.forEachIndexed { clipIdx, clip ->
+                candidateClips.add(
+                    IndexedRenderClip(
                         clip = clip,
-                        project = project,
-                        currentTimeMs = currentTimeMs
-                    )
-
-                val isSelected = clip.id == selectedClipId
-                val activeTr = KeyframeEvaluator.evaluateInTransition(clip, currentTimeMs)
-                val trType = activeTr?.first ?: TransitionType.NONE
-                val trProg = activeTr?.second ?: 1f
-
-                val trAlpha = when (trType) {
-                    TransitionType.CROSS_FADE -> trProg
-                    TransitionType.WHIP_PAN -> (trProg * 1.4f).coerceIn(0.25f, 1f)
-                    else -> 1f
-                }
-                val effAlpha = (transform.opacity * trAlpha).coerceIn(0f, 1f)
-
-                // Alpha culling: skip completely transparent non-selected non-null layers
-                if (effAlpha <= 0.004f && !isSelected && clip.type != ClipType.NULL_OBJECT) {
-                    culledCount++
-                    continue
-                }
-
-                val trOffsetXRatio = when (trType) {
-                    TransitionType.SLIDE_LEFT -> (1f - trProg)
-                    TransitionType.SLIDE_RIGHT -> -(1f - trProg)
-                    TransitionType.WHIP_PAN -> (1f - trProg) * 1.2f
-                    else -> 0f
-                }
-                val trOffsetYRatio = when (trType) {
-                    TransitionType.SLIDE_UP -> (1f - trProg)
-                    else -> 0f
-                }
-                val trScale = when (trType) {
-                    TransitionType.ZOOM_IN -> 0.45f + 0.55f * trProg
-                    TransitionType.ZOOM_OUT -> 1.55f - 0.55f * trProg
-                    else -> 1f
-                }
-                val wipeFraction = if (trType == TransitionType.WIPE_RIGHT) {
-                    trProg.coerceIn(0.02f, 1f)
-                } else 1f
-
-                val clipGrading = if (clip.colorGrading != defaultGrading) {
-                    clip.colorGrading
-                } else {
-                    project.masterColorGrading
-                }
-                val (colorFilter, matrixVals) = getCachedColorFilterEntry(clipGrading)
-
-                val (velDx, velDy) = KeyframeEvaluator.evaluateClipVelocityDelta(clip, project, currentTimeMs)
-                val sourceTimeMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, currentTimeMs)
-
-                // Contiguous bottom layers (VIDEO_SAMPLE, COLOR_BG, LIGHT) without masks/effects/motion-blur
-                // can execute purely on the GLES20 surface pass while preserving exact z-order.
-                val eligibleForGl = !encounteredComposeOnlyLayer &&
-                    _hardwareAccelerationEnabled.value &&
-                    glSurfaceAttached &&
-                    (clip.type == ClipType.VIDEO_SAMPLE || clip.type == ClipType.COLOR_BG || clip.type == ClipType.LIGHT) &&
-                    clip.masks.isEmpty() &&
-                    clip.effects.none { it.isEnabled } &&
-                    !(clip.motionBlur.enabled && (abs(velDx) > 0.4f || abs(velDy) > 0.4f))
-
-                if (!eligibleForGl) {
-                    encounteredComposeOnlyLayer = true
-                }
-
-                layerPlans.add(
-                    RenderLayerPlan(
-                        clip = clip,
-                        isSelected = isSelected,
-                        worldTransform = transform,
-                        effectiveAlpha = effAlpha,
-                        effectiveScaleX = transform.scaleX * trScale,
-                        effectiveScaleY = transform.scaleY * trScale,
-                        colorGrading = clipGrading,
-                        colorFilter = colorFilter,
-                        colorMatrixValues = matrixVals,
-                        transitionType = trType,
-                        transitionProgress = trProg,
-                        wipeFraction = wipeFraction,
-                        transitionOffsetXRatio = trOffsetXRatio,
-                        transitionOffsetYRatio = trOffsetYRatio,
-                        motionBlurVelDx = velDx,
-                        motionBlurVelDy = velDy,
-                        sourceTimeMs = sourceTimeMs,
-                        isRenderableByGlBasePass = eligibleForGl
+                        trackWeight = trackWeight,
+                        trackIndex = trackIdx,
+                        clipIndex = clipIdx
                     )
                 )
             }
+        }
+        val orderedCandidates = candidateClips.sortedWith(
+            compareBy<IndexedRenderClip> { it.clip.zOrder }
+                .thenBy { it.trackWeight }
+                .thenBy { it.trackIndex }
+                .thenBy { it.clipIndex }
+        )
+
+        for (entry in orderedCandidates) {
+            val clip = entry.clip
+            if (clip.type == ClipType.CAMERA) {
+                culledCount++
+                continue
+            }
+            if (currentTimeMs < clip.startTimeMs || currentTimeMs > clip.endTimeMs) {
+                culledCount++
+                continue
+            }
+
+            val transform = cachedTransformLookup?.invoke(clip.id)
+                ?: KeyframeEvaluator.evaluateClipWorldTransform(
+                    clip = clip,
+                    project = project,
+                    currentTimeMs = currentTimeMs
+                )
+
+            val isSelected = clip.id == selectedClipId
+            val activeTr = KeyframeEvaluator.evaluateInTransition(clip, currentTimeMs)
+            val trType = activeTr?.first ?: TransitionType.NONE
+            val trProg = activeTr?.second ?: 1f
+
+            val trAlpha = when (trType) {
+                TransitionType.CROSS_FADE -> trProg
+                TransitionType.WHIP_PAN -> (trProg * 1.4f).coerceIn(0.25f, 1f)
+                else -> 1f
+            }
+            val effAlpha = (transform.opacity * trAlpha).coerceIn(0f, 1f)
+
+            // Alpha culling: skip completely transparent non-selected non-null layers
+            if (effAlpha <= 0.004f && !isSelected && clip.type != ClipType.NULL_OBJECT) {
+                culledCount++
+                continue
+            }
+
+            val trOffsetXRatio = when (trType) {
+                TransitionType.SLIDE_LEFT -> (1f - trProg)
+                TransitionType.SLIDE_RIGHT -> -(1f - trProg)
+                TransitionType.WHIP_PAN -> (1f - trProg) * 1.2f
+                else -> 0f
+            }
+            val trOffsetYRatio = when (trType) {
+                TransitionType.SLIDE_UP -> (1f - trProg)
+                else -> 0f
+            }
+            val trScale = when (trType) {
+                TransitionType.ZOOM_IN -> 0.45f + 0.55f * trProg
+                TransitionType.ZOOM_OUT -> 1.55f - 0.55f * trProg
+                else -> 1f
+            }
+            val wipeFraction = if (trType == TransitionType.WIPE_RIGHT) {
+                trProg.coerceIn(0.02f, 1f)
+            } else 1f
+
+            val clipGrading = if (clip.colorGrading != defaultGrading) {
+                clip.colorGrading
+            } else {
+                project.masterColorGrading
+            }
+            val (colorFilter, matrixVals) = getCachedColorFilterEntry(clipGrading)
+
+            val (velDx, velDy) = KeyframeEvaluator.evaluateClipVelocityDelta(clip, project, currentTimeMs)
+            val sourceTimeMs = KeyframeEvaluator.mapTimelineToSourceTimeMs(clip, currentTimeMs)
+
+            // Contiguous bottom layers (VIDEO_SAMPLE, COLOR_BG, LIGHT) without masks/effects/motion-blur
+            // can execute purely on the GLES20 surface pass while preserving exact z-order.
+            val eligibleForGl = !encounteredComposeOnlyLayer &&
+                _hardwareAccelerationEnabled.value &&
+                glSurfaceAttached &&
+                (clip.type == ClipType.VIDEO_SAMPLE || clip.type == ClipType.COLOR_BG || clip.type == ClipType.LIGHT) &&
+                clip.masks.isEmpty() &&
+                clip.effects.none { it.isEnabled } &&
+                !(clip.motionBlur.enabled && (abs(velDx) > 0.4f || abs(velDy) > 0.4f))
+
+            if (!eligibleForGl) {
+                encounteredComposeOnlyLayer = true
+            }
+
+            layerPlans.add(
+                RenderLayerPlan(
+                    clip = clip,
+                    isSelected = isSelected,
+                    worldTransform = transform,
+                    effectiveAlpha = effAlpha,
+                    effectiveScaleX = transform.scaleX * trScale,
+                    effectiveScaleY = transform.scaleY * trScale,
+                    colorGrading = clipGrading,
+                    colorFilter = colorFilter,
+                    colorMatrixValues = matrixVals,
+                    transitionType = trType,
+                    transitionProgress = trProg,
+                    wipeFraction = wipeFraction,
+                    transitionOffsetXRatio = trOffsetXRatio,
+                    transitionOffsetYRatio = trOffsetYRatio,
+                    motionBlurVelDx = velDx,
+                    motionBlurVelDy = velDy,
+                    sourceTimeMs = sourceTimeMs,
+                    isRenderableByGlBasePass = eligibleForGl
+                )
+            )
         }
 
         val buildMs = ((System.nanoTime() - tStartNs) / 1_000_000.0).toFloat()

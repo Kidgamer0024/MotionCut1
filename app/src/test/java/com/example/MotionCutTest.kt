@@ -1475,6 +1475,34 @@ class MotionCutTest {
     }
 
     @Test
+    fun testAppCheckConfigurationAndStaleDebugTokenCleanup() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        assertTrue(com.example.ui.auth.ensureFirebaseInitialized(app))
+        val recaptchaRes = app.resources.getIdentifier("recaptcha_site_key", "string", app.packageName)
+        assertTrue("Expected recaptcha_site_key resource from Firebase provisioning", recaptchaRes != 0)
+        assertTrue(app.getString(recaptchaRes).isNotBlank())
+
+        val persistenceKey = com.google.firebase.FirebaseApp.getInstance().persistenceKey
+        val debugPrefs = app.getSharedPreferences("com.google.firebase.appcheck.debug.store.$persistenceKey", Context.MODE_PRIVATE)
+        val metaPrefs = app.getSharedPreferences("motioncut_appcheck_meta", Context.MODE_PRIVATE)
+
+        // 1. Stale unverified debug secret (e.g. from older physical-device install) is cleared when launching without intent token
+        debugPrefs.edit().putString("com.google.firebase.appcheck.debug.DEBUG_SECRET", "stale-random-uuid").commit()
+        metaPrefs.edit().clear().commit()
+        com.example.util.configureAppCheck(app, android.content.Intent())
+        assertEquals(null, debugPrefs.getString("com.google.firebase.appcheck.debug.DEBUG_SECRET", null))
+
+        // 2. Verified emulator intent token persists synchronously and survives subsequent launches without intent extra
+        val intentWithToken = android.content.Intent().putExtra("FIREBASE_APPCHECK_DEBUG_TOKEN", "verified-harness-token-123")
+        com.example.util.configureAppCheck(app, intentWithToken)
+        assertEquals("verified-harness-token-123", debugPrefs.getString("com.google.firebase.appcheck.debug.DEBUG_SECRET", null))
+        assertTrue(metaPrefs.getBoolean("has_verified_intent_debug_token", false))
+
+        com.example.util.configureAppCheck(app, android.content.Intent())
+        assertEquals("verified-harness-token-123", debugPrefs.getString("com.google.firebase.appcheck.debug.DEBUG_SECRET", null))
+    }
+
+    @Test
     fun testEditorDockOptionsForDefaultAndClipSelectedStates() {
         val defaultOptions = com.example.ui.components.EditorDockOption.forSelectionState(hasSelectedClip = false)
         assertEquals(
@@ -1499,6 +1527,7 @@ class MotionCutTest {
             listOf(
                 com.example.ui.components.EditorDockOption.ADD,
                 com.example.ui.components.EditorDockOption.CLIP_SPLIT,
+                com.example.ui.components.EditorDockOption.CLIP_LAYER_UP,
                 com.example.ui.components.EditorDockOption.CLIP_VOLUME,
                 com.example.ui.components.EditorDockOption.CLIP_ANIMATIONS,
                 com.example.ui.components.EditorDockOption.CLIP_EFFECTS,
@@ -3196,6 +3225,155 @@ class MotionCutTest {
         audioPlayer.syncAsync(testProject, isPlaying = true, currentTimeMs = 1500L)
         audioPlayer.releaseAll()
         audioPlayer.shutdown()
+    }
+
+    @Test
+    fun testMoveLayersUpZOrderTrackReorderAndSerialization() {
+        val repo = ProjectRepository()
+        val mainTrack = com.example.model.Track(
+            id = "track_main",
+            name = "Main Video",
+            type = com.example.model.TrackType.MAIN_VIDEO,
+            clips = listOf(
+                com.example.model.ClipItem(
+                    id = "clip_bg",
+                    trackId = "track_main",
+                    title = "Background Video",
+                    type = com.example.model.ClipType.VIDEO_SAMPLE,
+                    startTimeMs = 0L,
+                    durationMs = 5000L
+                )
+            )
+        )
+        val overlayTrack = com.example.model.Track(
+            id = "track_overlay",
+            name = "Overlay",
+            type = com.example.model.TrackType.OVERLAY,
+            clips = listOf(
+                com.example.model.ClipItem(
+                    id = "clip_overlay",
+                    trackId = "track_overlay",
+                    title = "Overlay Card",
+                    type = com.example.model.ClipType.VIDEO_SAMPLE,
+                    startTimeMs = 0L,
+                    durationMs = 5000L
+                )
+            )
+        )
+        val textTrack = com.example.model.Track(
+            id = "track_text",
+            name = "Text & Stickers",
+            type = com.example.model.TrackType.TEXT_STICKER,
+            clips = listOf(
+                com.example.model.ClipItem(
+                    id = "clip_text_a",
+                    trackId = "track_text",
+                    title = "Title A",
+                    type = com.example.model.ClipType.TEXT,
+                    startTimeMs = 0L,
+                    durationMs = 5000L
+                ),
+                com.example.model.ClipItem(
+                    id = "clip_text_b",
+                    trackId = "track_text",
+                    title = "Sticker B",
+                    type = com.example.model.ClipType.STICKER,
+                    startTimeMs = 0L,
+                    durationMs = 5000L
+                )
+            )
+        )
+
+        val initialProject = com.example.model.Project(
+            id = "proj_layers_test",
+            title = "Layer Reorder Project",
+            tracks = listOf(mainTrack, overlayTrack, textTrack)
+        )
+        repo.createNewProject(initialProject)
+
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+        val pipeline = com.example.engine.gpu.HardwareRenderPipeline()
+
+        // Default render order: clip_bg -> clip_overlay -> clip_text_a -> clip_text_b
+        val initialPlan = pipeline.buildFramePlan(repo.currentProject.value, 500L)
+        assertEquals(
+            listOf("clip_bg", "clip_overlay", "clip_text_a", "clip_text_b"),
+            initialPlan.layers.map { it.clip.id }
+        )
+
+        // Move clip_overlay up over clip_text_a
+        vm.selectClip("clip_overlay")
+        vm.moveSelectedClipLayerUp()
+        val afterFirstUp = pipeline.buildFramePlan(repo.currentProject.value, 500L)
+        assertEquals(
+            listOf("clip_bg", "clip_text_a", "clip_overlay", "clip_text_b"),
+            afterFirstUp.layers.map { it.clip.id }
+        )
+
+        // Move clip_text_a (same-track overlap with clip_text_b) up all the way to the top
+        assertTrue(repo.moveClipLayerUp("clip_text_a"))
+        assertTrue(repo.moveClipLayerUp("clip_text_a"))
+        val afterTextUp = pipeline.buildFramePlan(repo.currentProject.value, 500L)
+        assertEquals(
+            listOf("clip_bg", "clip_overlay", "clip_text_b", "clip_text_a"),
+            afterTextUp.layers.map { it.clip.id }
+        )
+
+        // Already at top returns false and posts feedback
+        vm.moveClipLayerUp("clip_text_a")
+        assertFalse(repo.moveClipLayerUp("clip_text_a"))
+
+        // Adding a new non-main clip places it above existing custom zOrder layers
+        val extraText = com.example.model.ClipItem(
+            id = "clip_text_c",
+            trackId = "track_text",
+            title = "Top Caption C",
+            type = com.example.model.ClipType.TEXT,
+            startTimeMs = 0L,
+            durationMs = 5000L
+        )
+        repo.addClipToTrack("track_text", extraText)
+        val afterAddPlan = pipeline.buildFramePlan(repo.currentProject.value, 500L)
+        assertEquals("clip_text_c", afterAddPlan.layers.last().clip.id)
+
+        // Move clip_text_c down one layer
+        assertTrue(repo.moveClipLayerDown("clip_text_c"))
+        val afterDownPlan = pipeline.buildFramePlan(repo.currentProject.value, 500L)
+        assertEquals("clip_text_a", afterDownPlan.layers.last().clip.id)
+
+        // JSON codec round-trip preserves zOrder
+        val encodedJson = com.example.data.local.ProjectJsonCodec.encode(repo.currentProject.value)
+        val decodedProject = com.example.data.local.ProjectJsonCodec.decode(encodedJson)
+        assertNotNull(decodedProject)
+        val decodedC = decodedProject!!.findClip("clip_text_c")!!
+        val currentC = repo.currentProject.value.findClip("clip_text_c")!!
+        assertEquals(currentC.zOrder, decodedC.zOrder)
+
+        // Timeline track reordering: move track_text up -> swaps with track_overlay
+        assertTrue(repo.moveTrackUp("track_text"))
+        assertEquals(
+            listOf("track_main", "track_text", "track_overlay"),
+            repo.currentProject.value.tracks.map { it.id }
+        )
+        assertTrue(repo.moveTrackDown("track_text"))
+        assertEquals(
+            listOf("track_main", "track_overlay", "track_text"),
+            repo.currentProject.value.tracks.map { it.id }
+        )
+
+        // Undo track move restores order
+        assertTrue(repo.undo() != null)
+        assertEquals(
+            listOf("track_main", "track_text", "track_overlay"),
+            repo.currentProject.value.tracks.map { it.id }
+        )
+        assertTrue(repo.redo() != null)
+        assertEquals(
+            listOf("track_main", "track_overlay", "track_text"),
+            repo.currentProject.value.tracks.map { it.id }
+        )
+
+        pipeline.release()
     }
 }
 

@@ -20,16 +20,22 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Pause
@@ -37,12 +43,17 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -119,9 +130,15 @@ fun TimelineView(
     onToggleRamPreview: () -> Unit = {},
     onMoveClip: (String, Long) -> Unit = { _, _ -> },
     onOpenTransitionEditor: (String) -> Unit = {},
+    onMoveTrackUp: (String) -> Unit = {},
+    onMoveTrackDown: (String) -> Unit = {},
+    onMoveClipLayerUp: (String) -> Unit = {},
+    onMoveClipLayerDown: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    val verticalScrollState = rememberScrollState()
+    var showLayersDialog by remember { mutableStateOf(false) }
     var snapGuideTimeMs by remember { mutableStateOf<Long?>(null) }
     val pxPerSecond = 80f // 80dp per second zoom level
     val totalWidthDp = (project.durationMs / 1000f * pxPerSecond).coerceAtLeast(360f).dp
@@ -326,6 +343,37 @@ fun TimelineView(
                         )
                     }
                 }
+
+                Surface(
+                    color = if (showLayersDialog) palette.accentPrimary.copy(alpha = 0.16f) else palette.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (showLayersDialog) palette.accentPrimary.copy(alpha = 0.55f) else palette.border
+                    ),
+                    modifier = Modifier
+                        .clickable { showLayersDialog = true }
+                        .testTag("timeline_layers_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Layers,
+                            contentDescription = "Manage Layer Order",
+                            tint = palette.accentPrimary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = "Layers",
+                            color = palette.accentPrimary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
             }
 
             if (ramPreviewEnabled) {
@@ -348,114 +396,242 @@ fun TimelineView(
             }
         }
 
-        // Timeline Scroll Container
-        Box(
+        // Timeline Body: Left Pinned Track Header Rail + Right Scrollable Tracks
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .horizontalScroll(scrollState)
         ) {
-            Column(modifier = Modifier.width(totalWidthDp)) {
-                // 1. Time Ruler Bar (plus RAM Preview green cache line along bottom edge)
-                Canvas(
+            Column(
+                modifier = Modifier
+                    .width(56.dp)
+                    .fillMaxHeight()
+                    .background(palette.surface)
+                    .border(1.dp, palette.border)
+            ) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(24.dp)
                         .background(palette.darkBg)
-                        .pointerInput(project.durationMs) {
-                            detectTapGestures { offset ->
-                                val timeMs = (offset.x / (pxPerSecond * density) * 1000f).toLong()
-                                onSeek(timeMs.coerceIn(0L, project.durationMs))
-                            }
-                        }
+                        .border(0.5.dp, palette.border),
+                    contentAlignment = Alignment.Center
                 ) {
-                    val w = size.width
-                    val h = size.height
-                    val pxSec = pxPerSecond * density
-                    val totalSec = (project.durationMs / 1000).toInt()
-
-                    drawLine(palette.border, Offset(0f, h), Offset(w, h), strokeWidth = 1f)
-
-                    if (ramPreviewEnabled && ramCacheProgress > 0.01f) {
-                        val cachedW = (project.durationMs / 1000f * pxSec) * ramCacheProgress.coerceIn(0f, 1f)
-                        drawLine(
-                            color = palette.success,
-                            start = Offset(0f, h - 2.dp.toPx()),
-                            end = Offset(cachedW.coerceAtMost(w), h - 2.dp.toPx()),
-                            strokeWidth = 3.dp.toPx()
-                        )
-                    }
-
-                    for (sec in 0..totalSec) {
-                        val x = sec * pxSec
-                        drawLine(
-                            color = palette.textPrimary.copy(alpha = 0.55f),
-                            start = Offset(x, h - 10.dp.toPx()),
-                            end = Offset(x, h),
-                            strokeWidth = 1.5f
-                        )
-                        for (sub in 1..3) {
-                            val subX = x + (sub / 4f) * pxSec
-                            if (subX < w) {
-                                drawLine(
-                                    color = Color(0x33FFFFFF),
-                                    start = Offset(subX, h - 5.dp.toPx()),
-                                    end = Offset(subX, h),
-                                    strokeWidth = 1f
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = "LYR",
+                        color = palette.textMuted,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
-                // 2. Track Rows
-                project.tracks.forEach { track ->
-                    TrackRow(
-                        track = track,
-                        projectDurationMs = project.durationMs,
-                        currentTimeMsFlow = currentTimeMsFlow,
-                        fallbackTimeMs = currentTimeMs,
-                        playheadTimeProvider = playheadTimeProvider,
-                        activeProperty = activeProperty,
-                        pxPerSecond = pxPerSecond,
-                        selectedClipId = selectedClipId,
-                        isMagneticSnapEnabled = isMagneticSnapEnabled,
-                        allClipEdges = allClipEdges,
-                        onSnapGuideChange = { snapGuideTimeMs = it },
-                        onMoveClip = onMoveClip,
-                        onOpenTransitionEditor = onOpenTransitionEditor,
-                        onSelectClip = onSelectClip,
-                        onSeek = onSeek,
-                        onSelectProperty = onSelectProperty
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(verticalScrollState)
+                ) {
+                    project.tracks.forEachIndexed { trackIdx, track ->
+                        val shortLabel = when (track.type) {
+                            TrackType.MAIN_VIDEO -> "Main"
+                            TrackType.OVERLAY -> "Ovly"
+                            TrackType.TEXT_STICKER -> "Text"
+                            TrackType.EFFECTS -> "FX"
+                            TrackType.AUDIO -> "Aud"
+                        }
+                        Surface(
+                            color = Color(track.type.colorHex).copy(alpha = 0.22f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .border(0.5.dp, palette.divider)
+                                .then(
+                                    if (trackIdx > 0) {
+                                        Modifier
+                                            .clickable { onMoveTrackUp(track.id) }
+                                            .testTag("timeline_track_move_up_${track.id}")
+                                    } else Modifier
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                Text(
+                                    text = shortLabel,
+                                    color = palette.textPrimary,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                if (trackIdx > 0) {
+                                    Surface(
+                                        color = palette.surfaceVariant.copy(alpha = 0.9f),
+                                        shape = RoundedCornerShape(4.dp),
+                                        border = BorderStroke(0.5.dp, palette.accentPrimary.copy(alpha = 0.45f))
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowUp,
+                                            contentDescription = "Move ${track.name} Layer Up",
+                                            tint = palette.accentPrimary,
+                                            modifier = Modifier
+                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                                .size(13.dp)
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = "TOP",
+                                        color = palette.textMuted.copy(alpha = 0.65f),
+                                        fontSize = 7.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                    }
                 }
             }
 
-            // Active Magnetic Snap Guide Line (GPU graphicsLayer translation — zero layout pass)
-            val activeSnap = snapGuideTimeMs
-            if (activeSnap != null) {
-                Box(
+            // Timeline Scroll Container
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .horizontalScroll(scrollState)
+            ) {
+                Column(
                     modifier = Modifier
-                        .graphicsLayer {
-                            translationX = (activeSnap / 1000f * pxPerSecond).dp.toPx()
-                        }
-                        .width(2.dp)
+                        .width(totalWidthDp)
                         .fillMaxHeight()
-                        .background(palette.accentPrimary)
+                ) {
+                    // 1. Time Ruler Bar (plus RAM Preview green cache line along bottom edge)
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(24.dp)
+                            .background(palette.darkBg)
+                            .pointerInput(project.durationMs) {
+                                detectTapGestures { offset ->
+                                    val timeMs = (offset.x / (pxPerSecond * density) * 1000f).toLong()
+                                    onSeek(timeMs.coerceIn(0L, project.durationMs))
+                                }
+                            }
+                    ) {
+                        val w = size.width
+                        val h = size.height
+                        val pxSec = pxPerSecond * density
+                        val totalSec = (project.durationMs / 1000).toInt()
+
+                        drawLine(palette.border, Offset(0f, h), Offset(w, h), strokeWidth = 1f)
+
+                        if (ramPreviewEnabled && ramCacheProgress > 0.01f) {
+                            val cachedW = (project.durationMs / 1000f * pxSec) * ramCacheProgress.coerceIn(0f, 1f)
+                            drawLine(
+                                color = palette.success,
+                                start = Offset(0f, h - 2.dp.toPx()),
+                                end = Offset(cachedW.coerceAtMost(w), h - 2.dp.toPx()),
+                                strokeWidth = 3.dp.toPx()
+                            )
+                        }
+
+                        for (sec in 0..totalSec) {
+                            val x = sec * pxSec
+                            drawLine(
+                                color = palette.textPrimary.copy(alpha = 0.55f),
+                                start = Offset(x, h - 10.dp.toPx()),
+                                end = Offset(x, h),
+                                strokeWidth = 1.5f
+                            )
+                            for (sub in 1..3) {
+                                val subX = x + (sub / 4f) * pxSec
+                                if (subX < w) {
+                                    drawLine(
+                                        color = Color(0x33FFFFFF),
+                                        start = Offset(subX, h - 5.dp.toPx()),
+                                        end = Offset(subX, h),
+                                        strokeWidth = 1f
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Track Rows (vertically synced with left track header rail)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(verticalScrollState)
+                    ) {
+                        project.tracks.forEach { track ->
+                            TrackRow(
+                                track = track,
+                                projectDurationMs = project.durationMs,
+                                currentTimeMsFlow = currentTimeMsFlow,
+                                fallbackTimeMs = currentTimeMs,
+                                playheadTimeProvider = playheadTimeProvider,
+                                activeProperty = activeProperty,
+                                pxPerSecond = pxPerSecond,
+                                selectedClipId = selectedClipId,
+                                isMagneticSnapEnabled = isMagneticSnapEnabled,
+                                allClipEdges = allClipEdges,
+                                onSnapGuideChange = { snapGuideTimeMs = it },
+                                onMoveClip = onMoveClip,
+                                onOpenTransitionEditor = onOpenTransitionEditor,
+                                onSelectClip = onSelectClip,
+                                onSeek = onSeek,
+                                onSelectProperty = onSelectProperty
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                        }
+                    }
+                }
+
+                // Active Magnetic Snap Guide Line (GPU graphicsLayer translation — zero layout pass)
+                val activeSnap = snapGuideTimeMs
+                if (activeSnap != null) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                translationX = (activeSnap / 1000f * pxPerSecond).dp.toPx()
+                            }
+                            .width(2.dp)
+                            .fillMaxHeight()
+                            .background(palette.accentPrimary)
+                    )
+                }
+
+                // 3. Playhead Indicator Line (Isolated layer-phase graphicsLayer translation — zero Compose recomposition)
+                TimelinePlayheadOverlay(
+                    timeMsFlow = currentTimeMsFlow,
+                    fallbackTimeMs = currentTimeMs,
+                    projectDurationMs = project.durationMs,
+                    pxPerSecond = pxPerSecond,
+                    accentColor = palette.accentTertiary,
+                    onSeek = onSeek
                 )
             }
-
-            // 3. Playhead Indicator Line (Isolated layer-phase graphicsLayer translation — zero Compose recomposition)
-            TimelinePlayheadOverlay(
-                timeMsFlow = currentTimeMsFlow,
-                fallbackTimeMs = currentTimeMs,
-                projectDurationMs = project.durationMs,
-                pxPerSecond = pxPerSecond,
-                accentColor = palette.accentTertiary,
-                onSeek = onSeek
-            )
         }
+    }
+
+    if (showLayersDialog) {
+        LayersOrderDialog(
+            project = project,
+            selectedClipId = selectedClipId,
+            onSelectClip = onSelectClip,
+            onMoveClipLayerUp = onMoveClipLayerUp,
+            onMoveClipLayerDown = onMoveClipLayerDown,
+            onMoveTrackUp = onMoveTrackUp,
+            onMoveTrackDown = onMoveTrackDown,
+            onDismiss = { showLayersDialog = false }
+        )
     }
 }
 
@@ -1154,6 +1330,238 @@ private fun TrackClipKeyframeOverlay(
                 color = Color.Black.copy(alpha = 0.55f),
                 style = Stroke(width = 1.dp.toPx())
             )
+        }
+    }
+}
+
+@Composable
+private fun LayersOrderDialog(
+    project: Project,
+    selectedClipId: String?,
+    onSelectClip: (String?) -> Unit,
+    onMoveClipLayerUp: (String) -> Unit,
+    onMoveClipLayerDown: (String) -> Unit,
+    onMoveTrackUp: (String) -> Unit,
+    onMoveTrackDown: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val palette = studioPalette()
+    val visualLayers = remember(project) {
+        project.orderedVisualLayers(includeAudioTracks = false).asReversed()
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                .testTag("layers_order_dialog"),
+            color = palette.darkBg
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Layers,
+                            contentDescription = null,
+                            tint = palette.accentPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Layers & Track Order",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("layers_dialog_close_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close Layers Dialog",
+                            tint = palette.textSecondary
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Visual Layers (Front to Back)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.accentPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+
+                if (visualLayers.isEmpty()) {
+                    Text(
+                        text = "No visual layers on timeline yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textMuted
+                    )
+                } else {
+                    visualLayers.forEachIndexed { revIdx, layer ->
+                        val isSel = layer.clip.id == selectedClipId
+                        val canMoveUp = revIdx > 0
+                        val canMoveDown = revIdx < visualLayers.lastIndex
+                        Surface(
+                            color = if (isSel) palette.accentPrimary.copy(alpha = 0.16f) else palette.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSel) palette.accentPrimary else palette.border
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectClip(layer.clip.id) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = layer.clip.title.ifBlank { layer.clip.type.label },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${layer.track.name} • ${layer.clip.type.label} • #${visualLayers.size - revIdx}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = palette.textMuted,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { onMoveClipLayerUp(layer.clip.id) },
+                                        enabled = canMoveUp,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("layer_dialog_move_up_${layer.clip.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowUp,
+                                            contentDescription = "Move ${layer.clip.title} Layer Up",
+                                            tint = if (canMoveUp) palette.accentPrimary else palette.textMuted.copy(alpha = 0.3f)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onMoveClipLayerDown(layer.clip.id) },
+                                        enabled = canMoveDown,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("layer_dialog_move_down_${layer.clip.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowDown,
+                                            contentDescription = "Move ${layer.clip.title} Layer Down",
+                                            tint = if (canMoveDown) palette.textSecondary else palette.textMuted.copy(alpha = 0.3f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = palette.divider)
+
+                Text(
+                    text = "Timeline Tracks (Top to Bottom)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = palette.accentSecondary,
+                    fontWeight = FontWeight.Bold
+                )
+
+                project.tracks.forEachIndexed { idx, track ->
+                    val canMoveUp = idx > 0
+                    val canMoveDown = idx < project.tracks.lastIndex
+                    Surface(
+                        color = Color(track.type.colorHex).copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, palette.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = track.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.textPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${track.clips.size} clip(s)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { onMoveTrackUp(track.id) },
+                                    enabled = canMoveUp,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("track_dialog_move_up_${track.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowUp,
+                                        contentDescription = "Move ${track.name} Track Up",
+                                        tint = if (canMoveUp) palette.accentSecondary else palette.textMuted.copy(alpha = 0.3f)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onMoveTrackDown(track.id) },
+                                    enabled = canMoveDown,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("track_dialog_move_down_${track.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Move ${track.name} Track Down",
+                                        tint = if (canMoveDown) palette.textSecondary else palette.textMuted.copy(alpha = 0.3f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

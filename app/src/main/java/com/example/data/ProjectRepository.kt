@@ -469,9 +469,21 @@ class ProjectRepository(
         val targetTrack = cur.tracks.find { it.id == trackId }
             ?: cur.tracks.find { it.type == desiredType }
 
+        val resolvedTrackType = targetTrack?.type ?: desiredType
+        val allExistingClips = cur.tracks.flatMap { it.clips }
+        val hasCustomZOrder = allExistingClips.any { it.zOrder != 0 }
+        val resolvedZOrder = if (clip.zOrder != 0 || !hasCustomZOrder) {
+            clip.zOrder
+        } else if (resolvedTrackType == TrackType.MAIN_VIDEO) {
+            minOf(0, allExistingClips.minOfOrNull { it.zOrder } ?: 0)
+        } else {
+            (allExistingClips.maxOfOrNull { it.zOrder } ?: 0) + 1
+        }
+        val normalizedClip = if (clip.zOrder == resolvedZOrder) clip else clip.copy(zOrder = resolvedZOrder)
+
         val finalClip: ClipItem
         val updatedTracks = if (targetTrack != null) {
-            finalClip = if (clip.trackId == targetTrack.id) clip else clip.copy(trackId = targetTrack.id)
+            finalClip = if (normalizedClip.trackId == targetTrack.id) normalizedClip else normalizedClip.copy(trackId = targetTrack.id)
             cur.tracks.map { track ->
                 if (track.id == targetTrack.id) {
                     track.copy(clips = track.clips + finalClip)
@@ -479,7 +491,7 @@ class ProjectRepository(
             }
         } else {
             val newTrackId = "track_${desiredType.name.lowercase()}_${UUID.randomUUID().toString().take(4)}"
-            finalClip = clip.copy(trackId = newTrackId)
+            finalClip = normalizedClip.copy(trackId = newTrackId)
             val newTrack = Track(
                 id = newTrackId,
                 name = desiredType.label,
@@ -1911,5 +1923,109 @@ class ProjectRepository(
         }
         updateClip(clipId, "Unlink '${clip.title}'") { it.copy(isLocked = false) }
         return "Unlinked '${clip.title}'"
+    }
+
+    fun moveClipLayerUp(clipId: String): Boolean {
+        val cur = _currentProject.value
+        val layers = cur.orderedVisualLayers(includeAudioTracks = false)
+        val currentIdx = layers.indexOfFirst { it.clip.id == clipId }
+        if (currentIdx < 0 || currentIdx >= layers.lastIndex) return false
+
+        val currentLayer = layers[currentIdx]
+        val currentClip = currentLayer.clip
+        val overlappingHigherIdx = ((currentIdx + 1)..layers.lastIndex).firstOrNull { j ->
+            val other = layers[j].clip
+            other.startTimeMs < currentClip.endTimeMs && currentClip.startTimeMs < other.endTimeMs
+        }
+        val targetIdx = overlappingHigherIdx ?: (currentIdx + 1)
+
+        val reordered = layers.toMutableList()
+        val moved = reordered.removeAt(currentIdx)
+        reordered.add(targetIdx, moved)
+
+        val zMap = reordered.withIndex().associate { (idx, item) -> item.clip.id to idx }
+        val targetLayer = layers[targetIdx]
+        val sameTrack = currentLayer.track.id == targetLayer.track.id
+
+        val updatedTracks = cur.tracks.map { track ->
+            val updatedClips = if (sameTrack && track.id == currentLayer.track.id) {
+                val mutableClips = track.clips.toMutableList()
+                val oldClipPos = mutableClips.indexOfFirst { it.id == currentClip.id }
+                val targetClipPos = mutableClips.indexOfFirst { it.id == targetLayer.clip.id }
+                if (oldClipPos >= 0 && targetClipPos >= 0 && oldClipPos < targetClipPos) {
+                    val c = mutableClips.removeAt(oldClipPos)
+                    mutableClips.add(targetClipPos, c)
+                }
+                mutableClips.map { c -> c.copy(zOrder = zMap[c.id] ?: c.zOrder) }
+            } else {
+                track.clips.map { c -> c.copy(zOrder = zMap[c.id] ?: c.zOrder) }
+            }
+            track.copy(clips = updatedClips)
+        }
+        updateCurrentProject(cur.copy(tracks = updatedTracks), "Move '${currentClip.title}' Layer Up")
+        return true
+    }
+
+    fun moveClipLayerDown(clipId: String): Boolean {
+        val cur = _currentProject.value
+        val layers = cur.orderedVisualLayers(includeAudioTracks = false)
+        val currentIdx = layers.indexOfFirst { it.clip.id == clipId }
+        if (currentIdx <= 0) return false
+
+        val currentLayer = layers[currentIdx]
+        val currentClip = currentLayer.clip
+        val overlappingLowerIdx = (currentIdx - 1 downTo 0).firstOrNull { j ->
+            val other = layers[j].clip
+            other.startTimeMs < currentClip.endTimeMs && currentClip.startTimeMs < other.endTimeMs
+        }
+        val targetIdx = overlappingLowerIdx ?: (currentIdx - 1)
+
+        val reordered = layers.toMutableList()
+        val moved = reordered.removeAt(currentIdx)
+        reordered.add(targetIdx, moved)
+
+        val zMap = reordered.withIndex().associate { (idx, item) -> item.clip.id to idx }
+        val targetLayer = layers[targetIdx]
+        val sameTrack = currentLayer.track.id == targetLayer.track.id
+
+        val updatedTracks = cur.tracks.map { track ->
+            val updatedClips = if (sameTrack && track.id == currentLayer.track.id) {
+                val mutableClips = track.clips.toMutableList()
+                val oldClipPos = mutableClips.indexOfFirst { it.id == currentClip.id }
+                val targetClipPos = mutableClips.indexOfFirst { it.id == targetLayer.clip.id }
+                if (oldClipPos >= 0 && targetClipPos >= 0 && oldClipPos > targetClipPos) {
+                    val c = mutableClips.removeAt(oldClipPos)
+                    mutableClips.add(targetClipPos, c)
+                }
+                mutableClips.map { c -> c.copy(zOrder = zMap[c.id] ?: c.zOrder) }
+            } else {
+                track.clips.map { c -> c.copy(zOrder = zMap[c.id] ?: c.zOrder) }
+            }
+            track.copy(clips = updatedClips)
+        }
+        updateCurrentProject(cur.copy(tracks = updatedTracks), "Move '${currentClip.title}' Layer Down")
+        return true
+    }
+
+    fun moveTrackUp(trackId: String): Boolean {
+        val cur = _currentProject.value
+        val idx = cur.tracks.indexOfFirst { it.id == trackId }
+        if (idx <= 0) return false
+        val mutable = cur.tracks.toMutableList()
+        val track = mutable.removeAt(idx)
+        mutable.add(idx - 1, track)
+        updateCurrentProject(cur.copy(tracks = mutable), "Move Layer '${track.name}' Up")
+        return true
+    }
+
+    fun moveTrackDown(trackId: String): Boolean {
+        val cur = _currentProject.value
+        val idx = cur.tracks.indexOfFirst { it.id == trackId }
+        if (idx < 0 || idx >= cur.tracks.lastIndex) return false
+        val mutable = cur.tracks.toMutableList()
+        val track = mutable.removeAt(idx)
+        mutable.add(idx + 1, track)
+        updateCurrentProject(cur.copy(tracks = mutable), "Move Layer '${track.name}' Down")
+        return true
     }
 }

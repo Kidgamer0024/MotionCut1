@@ -211,8 +211,11 @@ fun EditorScreen(
     val selectedClip = selectedClipId?.let { project.findClip(it) }
 
     LaunchedEffect(undoToastMessage) {
-        if (undoToastMessage != null) {
-            kotlinx.coroutines.delay(2200L)
+        val currentMsg = undoToastMessage
+        if (currentMsg != null) {
+            val isErr = currentMsg.contains("failed", ignoreCase = true) ||
+                currentMsg.contains("error", ignoreCase = true)
+            kotlinx.coroutines.delay(if (isErr) 4500L else 2200L)
             viewModel.clearUndoToast()
         }
     }
@@ -244,6 +247,7 @@ fun EditorScreen(
 
                         // Clip-selected dock actions
                         EditorDockOption.CLIP_SPLIT -> viewModel.splitActiveClipAtPlayhead()
+                        EditorDockOption.CLIP_LAYER_UP -> viewModel.moveSelectedClipLayerUp()
                         EditorDockOption.CLIP_VOLUME -> viewModel.setShowVolumeDialog(true)
                         EditorDockOption.CLIP_ANIMATIONS -> viewModel.setShowAnimationsDialog(true)
                         EditorDockOption.CLIP_EFFECTS -> viewModel.openEffectLibraryCategory("All")
@@ -594,6 +598,10 @@ fun EditorScreen(
                             onToggleRamPreview = { viewModel.toggleRamPreview() },
                             onMoveClip = { id, newStartMs -> viewModel.moveClipWithMagneticSnap(id, newStartMs) },
                             onOpenTransitionEditor = { id -> viewModel.openTransitionEditor(id) },
+                            onMoveTrackUp = { id -> viewModel.moveTrackUp(id) },
+                            onMoveTrackDown = { id -> viewModel.moveTrackDown(id) },
+                            onMoveClipLayerUp = { id -> viewModel.moveClipLayerUp(id) },
+                            onMoveClipLayerDown = { id -> viewModel.moveClipLayerDown(id) },
                             modifier = Modifier.fillMaxSize()
                         )
                     }

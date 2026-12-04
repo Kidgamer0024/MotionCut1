@@ -356,19 +356,11 @@ object VideoExporter {
     ) {
         canvas.drawColor(Color.parseColor("#0A0A0F"))
 
-        val activeClips = project.tracks
-            .filter { it.isVisible }
-            .sortedBy { track ->
-                when (track.type) {
-                    TrackType.MAIN_VIDEO -> 0
-                    TrackType.OVERLAY -> 1
-                    TrackType.AUDIO -> 2
-                    TrackType.TEXT_STICKER -> 3
-                    TrackType.EFFECTS -> 4
-                }
-            }
-            .flatMap { it.clips }
-            .filter { clip -> timeMs in clip.startTimeMs..clip.endTimeMs }
+        val activeClips = project.orderedVisualLayers(includeAudioTracks = false)
+            .asSequence()
+            .filter { it.track.isVisible && timeMs in it.clip.startTimeMs..it.clip.endTimeMs }
+            .map { it.clip }
+            .toList()
 
         val scaleRef = min(canvasW, canvasH) / 420f
         val activeCamera = KeyframeEvaluator.evaluateActiveCameraTransform(project, timeMs)

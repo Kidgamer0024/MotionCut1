@@ -1628,9 +1628,12 @@ class EditorViewModel(
                     frameBitmap = frameBmp
                 )
 
+                val isStillImageClip = clip.type != com.example.model.ClipType.VIDEO_SAMPLE ||
+                    (!clip.mediaUri.isNullOrBlank() && appContext != null && !DeviceMediaScanner.isVideoUri(appContext, clip.mediaUri, isVideoHint = false))
+
                 val cutoutUri = if (
                     appContext != null &&
-                    clip.type != com.example.model.ClipType.VIDEO_SAMPLE &&
+                    isStillImageClip &&
                     (clip.mediaUri != null || clip.assetResId != null)
                 ) {
                     AutoBackgroundRemover.removeBackground(appContext, clip).getOrNull()
@@ -1653,6 +1656,7 @@ class EditorViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                android.util.Log.e("EditorViewModel", "Remove BG failed", e)
                 val msg = "Remove BG failed: ${e.message ?: "Gemini request failed"}"
                 _aiStatusMessage.value = msg
                 _undoToastMessage.value = msg
@@ -1940,6 +1944,55 @@ class EditorViewModel(
         val msg = repository.unlinkClipAudioOrLock(clipId) ?: return
         _undoToastMessage.value = msg
         syncCurrentProjectToCloud()
+    }
+
+    fun moveSelectedClipLayerUp() {
+        val clipId = resolveTargetClipId() ?: return
+        moveClipLayerUp(clipId)
+    }
+
+    fun moveClipLayerUp(clipId: String) {
+        val title = currentProject.value.findClip(clipId)?.title ?: "Clip"
+        val moved = repository.moveClipLayerUp(clipId)
+        if (moved) {
+            _undoToastMessage.value = "Moved '$title' up a layer"
+            syncCurrentProjectToCloud()
+        } else {
+            _undoToastMessage.value = "'$title' is already at the top layer"
+        }
+    }
+
+    fun moveClipLayerDown(clipId: String) {
+        val title = currentProject.value.findClip(clipId)?.title ?: "Clip"
+        val moved = repository.moveClipLayerDown(clipId)
+        if (moved) {
+            _undoToastMessage.value = "Moved '$title' down a layer"
+            syncCurrentProjectToCloud()
+        } else {
+            _undoToastMessage.value = "'$title' is already at the bottom layer"
+        }
+    }
+
+    fun moveTrackUp(trackId: String) {
+        val trackName = currentProject.value.tracks.find { it.id == trackId }?.name ?: "Track"
+        val moved = repository.moveTrackUp(trackId)
+        if (moved) {
+            _undoToastMessage.value = "Moved '$trackName' layer up"
+            syncCurrentProjectToCloud()
+        } else {
+            _undoToastMessage.value = "'$trackName' is already the top track"
+        }
+    }
+
+    fun moveTrackDown(trackId: String) {
+        val trackName = currentProject.value.tracks.find { it.id == trackId }?.name ?: "Track"
+        val moved = repository.moveTrackDown(trackId)
+        if (moved) {
+            _undoToastMessage.value = "Moved '$trackName' layer down"
+            syncCurrentProjectToCloud()
+        } else {
+            _undoToastMessage.value = "'$trackName' is already the bottom track"
+        }
     }
 
     // --- NULL OBJECT, CAMERA & PARENTING RIG ACTIONS ---

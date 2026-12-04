@@ -75,6 +75,7 @@ enum class EditorDockOption(
 
     // Clip-selected dock (when a clip is selected on the timeline)
     CLIP_SPLIT("clip_split", clipSelectedOnly = true),
+    CLIP_LAYER_UP("clip_layer_up", clipSelectedOnly = true),
     CLIP_VOLUME("clip_volume", clipSelectedOnly = true),
     CLIP_ANIMATIONS("clip_animations", clipSelectedOnly = true),
     CLIP_EFFECTS("clip_effects", clipSelectedOnly = true),
@@ -266,6 +267,16 @@ fun EditorBottomBar(
                                 onClick = { onOptionClick(option) }
                             ) { glyphColor ->
                                 ClipSplitGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_LAYER_UP -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_layer_up),
+                                tint = dockIconSlate,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                ClipLayerUpGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
                             }
                         }
                         EditorDockOption.CLIP_VOLUME -> {

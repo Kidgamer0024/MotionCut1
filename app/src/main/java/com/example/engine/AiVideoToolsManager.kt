@@ -11,19 +11,46 @@ import com.example.model.MaskShapeType
 import com.example.model.MaskVertex
 import com.example.model.VideoEffect
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.util.UUID
 
 private const val TAG = "AiVideoToolsManager"
+private const val PRIMARY_MODEL = "gemini-4-hydrogen"
+private const val FALLBACK_MODEL = "gemini-3.5-flash-lite"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded"
+)
 
 data class AiCutoutResult(
     val mask: MaskConfig,
@@ -63,14 +90,31 @@ data class AiUpscaleProfile(
 
 open class AiVideoToolsManager {
 
-    private val cutoutModel by lazy {
+    private fun createJsonModel(
+        modelName: String,
+        level: ThinkingLevel,
+        schema: Schema,
+        maxTokens: Int = 4096
+    ): GenerativeModel = Firebase.ai.generativeModel(
+        modelName = modelName,
+        generationConfig = generationConfig {
+            responseMimeType = "application/json"
+            responseSchema = schema
+            maxOutputTokens = maxTokens
+            thinkingConfig = thinkingConfig {
+                thinkingLevel = level
+            }
+        }
+    )
+
+    private val cutoutSchema by lazy {
         val vertexSchema = Schema.obj(
             properties = mapOf(
                 "x" to Schema.double(description = "Normalized offset X from -220 to 220"),
                 "y" to Schema.double(description = "Normalized offset Y from -220 to 220")
             )
         )
-        val cutoutSchema = Schema.obj(
+        Schema.obj(
             properties = mapOf(
                 "subject" to Schema.string(description = "Identified primary subject name"),
                 "confidence" to Schema.double(description = "Segmentation confidence 0.5 to 1.0"),
@@ -83,17 +127,17 @@ open class AiVideoToolsManager {
                 )
             )
         )
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = cutoutSchema
-            }
-        )
     }
 
-    private val colorGradeModel by lazy {
-        val colorGradeSchema = Schema.obj(
+    private val cutoutPrimaryModel by lazy {
+        createJsonModel(PRIMARY_MODEL, ThinkingLevel.LOW, cutoutSchema)
+    }
+    private val cutoutFallbackModel by lazy {
+        createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, cutoutSchema)
+    }
+
+    private val colorGradeSchema by lazy {
+        Schema.obj(
             properties = mapOf(
                 "styleName" to Schema.string(description = "Descriptive film style title"),
                 "exposure" to Schema.double(description = "Exposure adjustment from -1.5 to 1.5"),
@@ -109,18 +153,17 @@ open class AiVideoToolsManager {
                 "recommendedLut" to Schema.string(description = "One of TEAL_AND_ORANGE, CYBER_NEON, BLEACH_BYPASS, KODACHROME, FUJI_ETERNA, GOLDEN_HOUR, BLACK_AND_GOLD, NONE")
             )
         )
-
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = colorGradeSchema
-            }
-        )
     }
 
-    private val captionModel by lazy {
-        val captionSchema = Schema.obj(
+    private val colorGradePrimaryModel by lazy {
+        createJsonModel(PRIMARY_MODEL, ThinkingLevel.LOW, colorGradeSchema)
+    }
+    private val colorGradeFallbackModel by lazy {
+        createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, colorGradeSchema)
+    }
+
+    private val captionSchema by lazy {
+        Schema.obj(
             properties = mapOf(
                 "captions" to Schema.array(
                     items = Schema.obj(
@@ -134,18 +177,17 @@ open class AiVideoToolsManager {
                 )
             )
         )
-
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = captionSchema
-            }
-        )
     }
 
-    private val depthModel by lazy {
-        val depthSchema = Schema.obj(
+    private val captionPrimaryModel by lazy {
+        createJsonModel(PRIMARY_MODEL, ThinkingLevel.LOW, captionSchema, maxTokens = 8192)
+    }
+    private val captionFallbackModel by lazy {
+        createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, captionSchema, maxTokens = 8192)
+    }
+
+    private val depthSchema by lazy {
+        Schema.obj(
             properties = mapOf(
                 "depthFocusScale" to Schema.double(description = "Focus mask scale 0.40 to 0.95"),
                 "featherPx" to Schema.double(description = "Bokeh edge feather px 8.0 to 45.0"),
@@ -154,30 +196,77 @@ open class AiVideoToolsManager {
                 "summary" to Schema.string(description = "Concise depth separation summary")
             )
         )
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = depthSchema
-            }
-        )
     }
 
-    private val upscaleModel by lazy {
-        val upscaleSchema = Schema.obj(
+    private val depthPrimaryModel by lazy {
+        createJsonModel(PRIMARY_MODEL, ThinkingLevel.LOW, depthSchema)
+    }
+    private val depthFallbackModel by lazy {
+        createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, depthSchema)
+    }
+
+    private val upscaleSchema by lazy {
+        Schema.obj(
             properties = mapOf(
                 "contrastBoost" to Schema.double(description = "Micro-contrast multiplier 1.0 to 1.35"),
                 "saturationBoost" to Schema.double(description = "Vibrance/saturation multiplier 1.0 to 1.25"),
                 "clarityNote" to Schema.string(description = "Concise detail enhancement summary")
             )
         )
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
-                responseSchema = upscaleSchema
+    }
+
+    private val upscalePrimaryModel by lazy {
+        createJsonModel(PRIMARY_MODEL, ThinkingLevel.LOW, upscaleSchema)
+    }
+    private val upscaleFallbackModel by lazy {
+        createJsonModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL, upscaleSchema)
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
             }
-        )
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun streamJsonWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        promptContent: Content
+    ): String {
+        suspend fun collectStream(model: GenerativeModel): String {
+            val buffer = StringBuilder()
+            model.generateContentStream(promptContent).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
+            }
+            return buffer.toString()
+        }
+
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { collectStream(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model ($PRIMARY_MODEL) timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back to $FALLBACK_MODEL", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary model ($PRIMARY_MODEL) hit transient error; falling back to $FALLBACK_MODEL", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { collectStream(fallback) }
     }
 
     /**
@@ -200,16 +289,14 @@ open class AiVideoToolsManager {
         """.trimIndent()
 
         try {
-            val response = withTimeout(60_000L) {
-                cutoutModel.generateContent(
-                    content {
-                        if (frameBitmap != null) image(frameBitmap)
-                        text(prompt)
-                    }
-                )
-            }
-            val jsonString = response.text
-                ?.takeIf { it.isNotBlank() }
+            val jsonString = streamJsonWithFallback(
+                primary = cutoutPrimaryModel,
+                fallback = cutoutFallbackModel,
+                promptContent = content {
+                    if (frameBitmap != null) image(frameBitmap)
+                    text(prompt)
+                }
+            ).takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("Gemini returned an empty response for subject cutout.")
             val json = JSONObject(jsonString)
 
@@ -256,7 +343,7 @@ open class AiVideoToolsManager {
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Gemini AI cutout timed out", e)
-            throw IllegalStateException("Gemini AI cutout timed out after 60s. Please retry.", e)
+            throw IllegalStateException("Gemini AI cutout timed out. Please retry.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -283,16 +370,14 @@ open class AiVideoToolsManager {
         }
 
         try {
-            val response = withTimeout(60_000L) {
-                colorGradeModel.generateContent(
-                    content {
-                        if (frameBitmap != null) image(frameBitmap)
-                        text(prompt)
-                    }
-                )
-            }
-            val jsonString = response.text
-                ?.takeIf { it.isNotBlank() }
+            val jsonString = streamJsonWithFallback(
+                primary = colorGradePrimaryModel,
+                fallback = colorGradeFallbackModel,
+                promptContent = content {
+                    if (frameBitmap != null) image(frameBitmap)
+                    text(prompt)
+                }
+            ).takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("Gemini returned an empty response for color grading.")
             val json = JSONObject(jsonString)
 
@@ -325,7 +410,7 @@ open class AiVideoToolsManager {
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Gemini AI color grading timed out", e)
-            throw IllegalStateException("Gemini AI color grading timed out after 60s. Please retry.", e)
+            throw IllegalStateException("Gemini AI color grading timed out. Please retry.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -351,16 +436,14 @@ open class AiVideoToolsManager {
         }
 
         try {
-            val response = withTimeout(60_000L) {
-                captionModel.generateContent(
-                    content {
-                        if (frameBitmap != null) image(frameBitmap)
-                        text(prompt)
-                    }
-                )
-            }
-            val jsonString = response.text
-                ?.takeIf { it.isNotBlank() }
+            val jsonString = streamJsonWithFallback(
+                primary = captionPrimaryModel,
+                fallback = captionFallbackModel,
+                promptContent = content {
+                    if (frameBitmap != null) image(frameBitmap)
+                    text(prompt)
+                }
+            ).takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("Gemini returned an empty response for captions.")
             val json = JSONObject(jsonString)
             val captionsArr = json.getJSONArray("captions")
@@ -391,7 +474,7 @@ open class AiVideoToolsManager {
             result
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Gemini AI caption generation timed out", e)
-            throw IllegalStateException("Gemini AI caption generation timed out after 60s. Please retry.", e)
+            throw IllegalStateException("Gemini AI caption generation timed out. Please retry.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -417,16 +500,14 @@ open class AiVideoToolsManager {
         """.trimIndent()
 
         try {
-            val response = withTimeout(60_000L) {
-                depthModel.generateContent(
-                    content {
-                        if (frameBitmap != null) image(frameBitmap)
-                        text(prompt)
-                    }
-                )
-            }
-            val jsonString = response.text
-                ?.takeIf { it.isNotBlank() }
+            val jsonString = streamJsonWithFallback(
+                primary = depthPrimaryModel,
+                fallback = depthFallbackModel,
+                promptContent = content {
+                    if (frameBitmap != null) image(frameBitmap)
+                    text(prompt)
+                }
+            ).takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("Gemini returned an empty response for depth pass.")
             val json = JSONObject(jsonString)
 
@@ -458,7 +539,7 @@ open class AiVideoToolsManager {
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Gemini cloud depth estimation timed out", e)
-            throw IllegalStateException("Gemini depth estimation timed out after 60s. Please retry.", e)
+            throw IllegalStateException("Gemini depth estimation timed out. Please retry.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -484,16 +565,14 @@ open class AiVideoToolsManager {
         """.trimIndent()
 
         try {
-            val response = withTimeout(60_000L) {
-                upscaleModel.generateContent(
-                    content {
-                        if (frameBitmap != null) image(frameBitmap)
-                        text(prompt)
-                    }
-                )
-            }
-            val jsonString = response.text
-                ?.takeIf { it.isNotBlank() }
+            val jsonString = streamJsonWithFallback(
+                primary = upscalePrimaryModel,
+                fallback = upscaleFallbackModel,
+                promptContent = content {
+                    if (frameBitmap != null) image(frameBitmap)
+                    text(prompt)
+                }
+            ).takeIf { it.isNotBlank() }
                 ?: throw IllegalStateException("Gemini returned an empty response for HD upscale.")
             val json = JSONObject(jsonString)
             AiUpscaleProfile(
@@ -504,7 +583,7 @@ open class AiVideoToolsManager {
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Gemini AI HD upscale profile timed out", e)
-            throw IllegalStateException("Gemini HD upscale timed out after 60s. Please retry.", e)
+            throw IllegalStateException("Gemini HD upscale timed out. Please retry.", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

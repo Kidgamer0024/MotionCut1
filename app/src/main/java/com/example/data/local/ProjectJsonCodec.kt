@@ -202,6 +202,7 @@ object ProjectJsonCodec {
         obj.put("isReversed", clip.isReversed)
         obj.put("volume", clip.volume.toDouble())
         obj.put("isLocked", clip.isLocked)
+        if (clip.zOrder != 0) obj.put("zOrder", clip.zOrder)
         if (clip.parentClipId != null) obj.put("parentClipId", clip.parentClipId)
 
         obj.put("baseTransform", JSONObject().apply {
@@ -716,7 +717,8 @@ object ProjectJsonCodec {
             proxyUri = proxyUri,
             waveformSamples = waveform,
             cameraTrackPoints = trackPts,
-            beatMarkersMs = beatMarkers.distinct().sorted()
+            beatMarkersMs = beatMarkers.distinct().sorted(),
+            zOrder = obj.optInt("zOrder", 0)
         )
     }
 
