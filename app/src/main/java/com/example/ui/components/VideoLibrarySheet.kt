@@ -436,7 +436,7 @@ fun VideoLibrarySheet(
                                 .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            availableCategories.forEach { cat ->
+                            for (cat in availableCategories) {
                                 val selected = selectedCategory.equals(cat, ignoreCase = true)
                                 FilterChip(
                                     selected = selected,
@@ -1172,7 +1172,7 @@ fun AddOrEditVideoLibraryClipDialog(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    VideoLibraryCategory.editableCategories.forEach { cat ->
+                    for (cat in VideoLibraryCategory.editableCategories) {
                         val isSel = category.equals(cat.label, ignoreCase = true)
                         FilterChip(
                             selected = isSel,

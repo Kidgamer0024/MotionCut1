@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,6 +99,7 @@ import com.example.ui.components.ThemePickerDialog
 import com.example.ui.components.TimelineView
 import com.example.ui.components.TransitionsPanelDialog
 import com.example.ui.components.UpscaleResolutionDialog
+import com.example.ui.components.VideoLibrarySheet
 import com.example.ui.components.VideoMonitorCanvas
 import com.example.ui.components.VoiceOverRecordSheet
 import com.example.ui.theme.ThemeManager
@@ -151,6 +153,7 @@ fun EditorScreen(
     var showAdd3DModelDialog by remember { mutableStateOf(false) }
     var showThemePicker by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showVideoLibrarySheet by remember { mutableStateOf(false) }
 
     val showVoiceOverSheet by viewModel.showVoiceOverSheet.collectAsState()
     val currentTheme by ThemeManager.currentTheme.collectAsStateWithLifecycle()
@@ -424,6 +427,27 @@ fun EditorScreen(
                                     Icon(
                                         imageVector = Icons.Default.Palette,
                                         contentDescription = "App Theme: $activeThemeName",
+                                        tint = palette.accentPrimary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = palette.surfaceVariant,
+                                shape = RoundedCornerShape(6.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, palette.border),
+                                modifier = Modifier
+                                    .clickable { showVideoLibrarySheet = true }
+                                    .testTag("editor_video_library_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.VideoLibrary,
+                                        contentDescription = "Video Library",
                                         tint = palette.accentPrimary,
                                         modifier = Modifier.size(15.dp)
                                     )
@@ -908,8 +932,30 @@ fun EditorScreen(
         if (showSettingsDialog) {
             SettingsDialog(
                 viewModel = viewModel,
-                onOpenThemePicker = { showThemePicker = true },
+                onOpenThemePicker = {
+                    showSettingsDialog = false
+                    showThemePicker = true
+                },
+                onOpenVideoLibrary = {
+                    showSettingsDialog = false
+                    showVideoLibrarySheet = true
+                },
+                onAddVideoToLibrary = {
+                    showSettingsDialog = false
+                    showVideoLibrarySheet = true
+                },
                 onDismiss = { showSettingsDialog = false }
+            )
+        }
+
+        if (showVideoLibrarySheet) {
+            VideoLibrarySheet(
+                viewModel = viewModel,
+                onDismiss = { showVideoLibrarySheet = false },
+                onImportClipToProject = { clip, localUri ->
+                    viewModel.importDownloadedVideoClipToTimeline(clip, localUri)
+                    showVideoLibrarySheet = false
+                }
             )
         }
 

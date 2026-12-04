@@ -57,6 +57,21 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.StudioSettingsManager
 import com.example.engine.gpu.PreviewRenderScale
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import com.example.model.AspectRatio
 import com.example.model.ExportResolution
 import com.example.model.FrameRate
@@ -68,6 +83,8 @@ import com.example.ui.theme.studioPalette
 fun SettingsDialog(
     viewModel: EditorViewModel? = null,
     onOpenThemePicker: () -> Unit,
+    onOpenVideoLibrary: (() -> Unit)? = null,
+    onAddVideoToLibrary: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val palette = studioPalette()
@@ -80,6 +97,13 @@ fun SettingsDialog(
     val cacheStats = remember(cacheRefreshTick) {
         StudioSettingsManager.computeCacheStats(context)
     }
+
+    var adminKeyInput by remember { mutableStateOf("") }
+    var adminKeyVisible by remember { mutableStateOf(false) }
+    var adminStatusFeedback by remember { mutableStateOf<String?>(null) }
+    var adminIsSubmitting by remember { mutableStateOf(false) }
+    val isAdminUnlocked = viewModel?.videoLibraryAdminUnlocked?.collectAsStateWithLifecycle()?.value ?: false
+
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -438,7 +462,232 @@ fun SettingsDialog(
                     }
                 }
 
-                // 5. Reset & Release Footer
+                // 5. Video Library Admin Access
+                if (viewModel != null) {
+                    HorizontalDivider(color = palette.border.copy(alpha = 0.5f))
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SettingsSectionHeader("VIDEO LIBRARY ADMIN")
+                            if (isAdminUnlocked) {
+                                Surface(
+                                    color = palette.success.copy(alpha = 0.15f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(1.dp, palette.success.copy(alpha = 0.4f))
+                                ) {
+                                    Text(
+                                        text = "ADMIN ACTIVE",
+                                        color = palette.success,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (!isAdminUnlocked) {
+                            Text(
+                                text = "Enter your admin master key to publish new videos to the cloud video library, update metadata, or delete clips.",
+                                color = palette.textSecondary,
+                                fontSize = 11.sp
+                            )
+
+                            OutlinedTextField(
+                                value = adminKeyInput,
+                                onValueChange = {
+                                    adminKeyInput = it
+                                    adminStatusFeedback = null
+                                },
+                                label = { Text("Admin Master Key", fontSize = 12.sp) },
+                                singleLine = true,
+                                visualTransformation = if (adminKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (adminKeyInput.isNotBlank() && !adminIsSubmitting) {
+                                            adminIsSubmitting = true
+                                            viewModel.unlockVideoLibraryAdmin(adminKeyInput.trim()) { res ->
+                                                adminIsSubmitting = false
+                                                if (res.isSuccess) {
+                                                    adminStatusFeedback = "Admin privileges unlocked."
+                                                    adminKeyInput = ""
+                                                } else {
+                                                    adminStatusFeedback = res.exceptionOrNull()?.message ?: "Invalid admin key"
+                                                }
+                                            }
+                                        }
+                                    }
+                                ),
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { adminKeyVisible = !adminKeyVisible },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = if (adminKeyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (adminKeyVisible) "Hide key" else "Show key",
+                                            tint = palette.textMuted
+                                        )
+                                    }
+                                },
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = palette.accentPrimary,
+                                    unfocusedBorderColor = palette.border,
+                                    focusedTextColor = palette.textPrimary,
+                                    unfocusedTextColor = palette.textPrimary,
+                                    focusedContainerColor = palette.cardBg,
+                                    unfocusedContainerColor = palette.cardBg
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("settings_admin_key_input")
+                            )
+
+                            if (adminStatusFeedback != null) {
+                                Text(
+                                    text = adminStatusFeedback.orEmpty(),
+                                    color = if (isAdminUnlocked) palette.success else palette.danger,
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            Button(
+                                onClick = {
+                                    if (adminKeyInput.isNotBlank() && !adminIsSubmitting) {
+                                        adminIsSubmitting = true
+                                        viewModel.unlockVideoLibraryAdmin(adminKeyInput.trim()) { res ->
+                                            adminIsSubmitting = false
+                                            if (res.isSuccess) {
+                                                adminStatusFeedback = "Admin privileges unlocked."
+                                                adminKeyInput = ""
+                                            } else {
+                                                adminStatusFeedback = res.exceptionOrNull()?.message ?: "Invalid admin key"
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = adminKeyInput.isNotBlank() && !adminIsSubmitting,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.accentPrimary,
+                                    contentColor = palette.onAccentPrimary
+                                ),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_admin_unlock_button")
+                            ) {
+                                if (adminIsSubmitting) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(16.dp),
+                                        color = palette.onAccentPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Key,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Text("Unlock Admin Access", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        } else {
+                            Text(
+                                text = "Admin permissions are unlocked. You can add new video assets to the shared database, modify titles and categories, or remove clips.",
+                                color = palette.textSecondary,
+                                fontSize = 11.sp
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (onOpenVideoLibrary != null) {
+                                    Button(
+                                        onClick = onOpenVideoLibrary,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = palette.cardBg,
+                                            contentColor = palette.textPrimary
+                                        ),
+                                        border = BorderStroke(1.dp, palette.border),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("settings_admin_open_library_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.VideoLibrary,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = palette.accentPrimary
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Open Library", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+
+                                if (onAddVideoToLibrary != null) {
+                                    Button(
+                                        onClick = onAddVideoToLibrary,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = palette.accentPrimary,
+                                            contentColor = palette.onAccentPrimary
+                                        ),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("settings_admin_add_video_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CloudUpload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Add Video", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.lockVideoLibraryAdmin {
+                                        adminStatusFeedback = null
+                                    }
+                                },
+                                border = BorderStroke(1.dp, palette.border),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("settings_admin_lock_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = null,
+                                    tint = palette.textMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Relock Admin Mode", color = palette.textSecondary, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                // 6. Reset & Release Footer
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

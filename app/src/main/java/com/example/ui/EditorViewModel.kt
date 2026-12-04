@@ -11,8 +11,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.DeviceMediaScanner
 import com.example.data.ProjectRepository
 import com.example.data.StudioSettingsManager
+import com.example.data.VideoLibraryAdminManager
+import com.example.data.VideoLibraryDownloadStore
 import com.example.data.local.ProjectEntity
 import com.example.data.remote.FirestoreProjectRepository
+import com.example.data.remote.FirestoreVideoLibraryRepository
 import com.example.engine.AiVideoToolsManager
 import com.example.engine.AudioSynthesizerEngine
 import com.example.engine.AutoBackgroundRemover
@@ -55,6 +58,8 @@ import com.example.model.Track
 import com.example.model.TrackType
 import com.example.model.TransformState
 import com.example.model.VideoEffect
+import com.example.model.VideoLibraryCategory
+import com.example.model.VideoLibraryClip
 import com.example.ui.components.AddLayerTab
 import com.example.ui.components.ScopeMode
 import com.example.ui.components.computeMagneticSnapTime
@@ -117,7 +122,8 @@ class EditorViewModel(
     val currentUserId: String? = null,
     val currentUserDisplayName: String? = null,
     val currentUserPhotoUrl: String? = null,
-    val aiToolsManager: AiVideoToolsManager = AiVideoToolsManager()
+    val aiToolsManager: AiVideoToolsManager = AiVideoToolsManager(),
+    private val videoLibraryRepository: FirestoreVideoLibraryRepository? = null
 ) : ViewModel() {
 
     val playbackEngine = PlaybackEngine(viewModelScope)
@@ -197,6 +203,74 @@ class EditorViewModel(
             initialValue = CloudSyncState.LocalOnly
         )
     }
+
+    val isCloudVideoLibraryAvailable: Boolean
+        get() = videoLibraryRepository != null && currentUserId != null
+
+    private val _videoLibraryLoading = MutableStateFlow(false)
+    val videoLibraryLoading: StateFlow<Boolean> = _videoLibraryLoading.asStateFlow()
+
+    private val _videoLibraryError = MutableStateFlow<String?>(null)
+    val videoLibraryError: StateFlow<String?> = _videoLibraryError.asStateFlow()
+
+    private val _videoLibraryRetryTrigger = MutableStateFlow(0)
+    private val _localVideoLibraryClips = MutableStateFlow<List<VideoLibraryClip>>(emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val videoLibraryClips: StateFlow<List<VideoLibraryClip>> =
+        if (videoLibraryRepository != null && currentUserId != null) {
+            _videoLibraryRetryTrigger
+                .flatMapLatest {
+                    _videoLibraryLoading.value = true
+                    _videoLibraryError.value = null
+                    videoLibraryRepository.observePublicClips()
+                        .onEach {
+                            _videoLibraryLoading.value = false
+                            _videoLibraryError.value = null
+                        }
+                        .catch { error ->
+                            val firestoreError = generateSequence(error) { it.cause }
+                                .filterIsInstance<FirebaseFirestoreException>()
+                                .firstOrNull()
+                            if (firestoreError == null && error is CancellationException) throw error
+                            val rootError = firestoreError ?: error
+                            Log.w(TAG, "Error observing video library clips", rootError)
+                            _videoLibraryLoading.value = false
+                            _videoLibraryError.value = rootError.localizedMessage
+                                ?: "Failed to load shared video library"
+                            emit(emptyList())
+                        }
+                }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = emptyList()
+                )
+        } else {
+            _localVideoLibraryClips.asStateFlow()
+        }
+
+    private val _localAdminUnlocked = MutableStateFlow(false)
+    val videoLibraryAdminUnlocked: StateFlow<Boolean> =
+        if (videoLibraryRepository != null && currentUserId != null) {
+            videoLibraryRepository.observeIsAdmin(currentUserId)
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = false
+                )
+        } else {
+            _localAdminUnlocked.asStateFlow()
+        }
+
+    private val _downloadingClipProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val downloadingClipProgress: StateFlow<Map<String, Float>> = _downloadingClipProgress.asStateFlow()
+
+    private val _downloadedClipUris = MutableStateFlow<Map<String, String>>(emptyMap())
+    val downloadedClipUris: StateFlow<Map<String, String>> = _downloadedClipUris.asStateFlow()
+
+    private val _isVideoLibraryBusy = MutableStateFlow(false)
+    val isVideoLibraryBusy: StateFlow<Boolean> = _isVideoLibraryBusy.asStateFlow()
 
     // Landing View search & sorting state
     private val _projectSearchQuery = MutableStateFlow("")
@@ -2546,6 +2620,308 @@ class EditorViewModel(
     fun cyclePreviewRenderScale() {
         val next = renderPipeline.cyclePreviewRenderScale()
         _undoToastMessage.value = "Preview Quality: ${next.label}"
+    }
+
+    fun refreshDownloadedVideoClips(context: Context) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _downloadedClipUris.value = VideoLibraryDownloadStore.getDownloadedUriMap(context)
+        }
+    }
+
+    fun retryVideoLibrarySync() {
+        _videoLibraryError.value = null
+        _videoLibraryRetryTrigger.value = _videoLibraryRetryTrigger.value + 1
+    }
+
+    fun unlockVideoLibraryAdmin(
+        adminKey: String,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        if (!VideoLibraryAdminManager.verifyAdminKey(adminKey)) {
+            onResult(Result.failure(IllegalArgumentException("Incorrect admin key.")))
+            return
+        }
+        val repo = videoLibraryRepository
+        if (repo != null && currentUserId != null) {
+            viewModelScope.launch {
+                _isVideoLibraryBusy.value = true
+                try {
+                    val res = repo.unlockAdmin(adminKey)
+                    if (res.isSuccess) {
+                        _undoToastMessage.value = "Video Library Admin Unlocked"
+                    }
+                    onResult(res)
+                } finally {
+                    _isVideoLibraryBusy.value = false
+                }
+            }
+        } else {
+            _localAdminUnlocked.value = true
+            _undoToastMessage.value = "Video Library Admin Unlocked"
+            onResult(Result.success(Unit))
+        }
+    }
+
+    fun lockVideoLibraryAdmin(onResult: (Result<Unit>) -> Unit = {}) {
+        val repo = videoLibraryRepository
+        if (repo != null && currentUserId != null) {
+            viewModelScope.launch {
+                _isVideoLibraryBusy.value = true
+                try {
+                    val res = repo.lockAdmin()
+                    if (res.isSuccess) {
+                        _undoToastMessage.value = "Video Library Admin Locked"
+                    }
+                    onResult(res)
+                } finally {
+                    _isVideoLibraryBusy.value = false
+                }
+            }
+        } else {
+            _localAdminUnlocked.value = false
+            _undoToastMessage.value = "Video Library Admin Locked"
+            onResult(Result.success(Unit))
+        }
+    }
+
+    fun addVideoLibraryUrlClip(
+        title: String,
+        description: String,
+        category: String,
+        videoUrl: String,
+        onResult: (Result<VideoLibraryClip>) -> Unit = {}
+    ) {
+        val repo = videoLibraryRepository
+        if (repo != null && currentUserId != null) {
+            viewModelScope.launch {
+                _isVideoLibraryBusy.value = true
+                try {
+                    val res = repo.addVideoFromUrl(
+                        title = title,
+                        description = description,
+                        category = category,
+                        videoUrl = videoUrl
+                    )
+                    if (res.isSuccess) {
+                        _undoToastMessage.value = "Added '${res.getOrNull()?.title}' to Video Library"
+                    }
+                    onResult(res)
+                } finally {
+                    _isVideoLibraryBusy.value = false
+                }
+            }
+        } else {
+            if (!_localAdminUnlocked.value) {
+                onResult(Result.failure(SecurityException("Admin key required to add videos.")))
+                return
+            }
+            val cleanTitle = title.trim()
+            if (cleanTitle.isEmpty()) {
+                onResult(Result.failure(IllegalArgumentException("Clip name cannot be empty.")))
+                return
+            }
+            val cleanUrl = videoUrl.trim()
+            if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
+                onResult(Result.failure(IllegalArgumentException("Enter a valid https:// or http:// video URL.")))
+                return
+            }
+            val clip = VideoLibraryClip(
+                id = "clip_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                title = cleanTitle.take(120),
+                description = description.trim().take(500),
+                category = VideoLibraryCategory.normalize(category),
+                videoUrl = cleanUrl.take(1000),
+                sourceKind = VideoLibraryClip.SOURCE_KIND_URL,
+                uploadedByUid = currentUserId ?: "local_admin",
+                visibility = VideoLibraryClip.VISIBILITY_PUBLIC
+            )
+            _localVideoLibraryClips.value = listOf(clip) + _localVideoLibraryClips.value
+            onResult(Result.success(clip))
+        }
+    }
+
+    fun addVideoLibraryUriClip(
+        context: Context,
+        uri: Uri,
+        title: String,
+        description: String,
+        category: String,
+        onProgress: (Float) -> Unit = {},
+        onResult: (Result<VideoLibraryClip>) -> Unit = {}
+    ) {
+        val repo = videoLibraryRepository
+        if (repo != null && currentUserId != null) {
+            viewModelScope.launch {
+                _isVideoLibraryBusy.value = true
+                try {
+                    val res = repo.addVideoFromUri(
+                        context = context,
+                        uri = uri,
+                        title = title,
+                        description = description,
+                        category = category,
+                        onUploadProgress = onProgress
+                    )
+                    if (res.isSuccess) {
+                        _undoToastMessage.value = "Uploaded '${res.getOrNull()?.title}' to Video Library"
+                    }
+                    onResult(res)
+                } finally {
+                    _isVideoLibraryBusy.value = false
+                }
+            }
+        } else {
+            if (!_localAdminUnlocked.value) {
+                onResult(Result.failure(SecurityException("Admin key required to add videos.")))
+                return
+            }
+            val cleanTitle = title.trim()
+            if (cleanTitle.isEmpty()) {
+                onResult(Result.failure(IllegalArgumentException("Clip name cannot be empty.")))
+                return
+            }
+            val clip = VideoLibraryClip(
+                id = "clip_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                title = cleanTitle.take(120),
+                description = description.trim().take(500),
+                category = VideoLibraryCategory.normalize(category),
+                videoUrl = null,
+                sourceKind = VideoLibraryClip.SOURCE_KIND_FIRESTORE_CHUNKS,
+                uploadedByUid = currentUserId ?: "local_admin",
+                visibility = VideoLibraryClip.VISIBILITY_PUBLIC
+            )
+            _localVideoLibraryClips.value = listOf(clip) + _localVideoLibraryClips.value
+            onResult(Result.success(clip))
+        }
+    }
+
+    fun updateVideoLibraryClipMetadata(
+        clipId: String,
+        title: String,
+        description: String,
+        category: String,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        val repo = videoLibraryRepository
+        if (repo != null && currentUserId != null) {
+            viewModelScope.launch {
+                _isVideoLibraryBusy.value = true
+                try {
+                    val res = repo.updateClipMetadata(
+                        clipId = clipId,
+                        title = title,
+                        description = description,
+                        category = category
+                    )
+                    if (res.isSuccess) {
+                        _undoToastMessage.value = "Updated '${title.trim()}'"
+                    }
+                    onResult(res)
+                } finally {
+                    _isVideoLibraryBusy.value = false
+                }
+            }
+        } else {
+            if (!_localAdminUnlocked.value) {
+                onResult(Result.failure(SecurityException("Admin key required to edit clips.")))
+                return
+            }
+            val cleanTitle = title.trim()
+            if (cleanTitle.isEmpty()) {
+                onResult(Result.failure(IllegalArgumentException("Clip name cannot be empty.")))
+                return
+            }
+            _localVideoLibraryClips.value = _localVideoLibraryClips.value.map { clip ->
+                if (clip.id == clipId) {
+                    clip.copy(
+                        title = cleanTitle.take(120),
+                        description = description.trim().take(500),
+                        category = VideoLibraryCategory.normalize(category)
+                    )
+                } else clip
+            }
+            onResult(Result.success(Unit))
+        }
+    }
+
+    fun deleteVideoLibraryClip(
+        clip: VideoLibraryClip,
+        context: Context? = null,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        val repo = videoLibraryRepository
+        if (repo != null && currentUserId != null) {
+            viewModelScope.launch {
+                _isVideoLibraryBusy.value = true
+                try {
+                    val res = repo.deleteClip(clip)
+                    if (res.isSuccess) {
+                        if (context != null) {
+                            VideoLibraryDownloadStore.removeDownloadRecord(context, clip.id)
+                            _downloadedClipUris.value = _downloadedClipUris.value - clip.id
+                        }
+                        _undoToastMessage.value = "Deleted '${clip.title}'"
+                    }
+                    onResult(res)
+                } finally {
+                    _isVideoLibraryBusy.value = false
+                }
+            }
+        } else {
+            if (!_localAdminUnlocked.value) {
+                onResult(Result.failure(SecurityException("Admin key required to delete clips.")))
+                return
+            }
+            _localVideoLibraryClips.value = _localVideoLibraryClips.value.filterNot { it.id == clip.id }
+            if (context != null) {
+                VideoLibraryDownloadStore.removeDownloadRecord(context, clip.id)
+                _downloadedClipUris.value = _downloadedClipUris.value - clip.id
+            }
+            onResult(Result.success(Unit))
+        }
+    }
+
+    fun downloadVideoLibraryClip(
+        context: Context,
+        clip: VideoLibraryClip,
+        onResult: (Result<Uri>) -> Unit = {}
+    ) {
+        val repo = videoLibraryRepository
+        if (repo == null || currentUserId == null) {
+            onResult(Result.failure(IllegalStateException("Sign in with Google to download shared clips.")))
+            return
+        }
+        if (_downloadingClipProgress.value.containsKey(clip.id)) return
+        viewModelScope.launch {
+            _downloadingClipProgress.value = _downloadingClipProgress.value + (clip.id to 0.05f)
+            try {
+                val res = repo.downloadClipToDevice(context, clip) { prog ->
+                    _downloadingClipProgress.value = _downloadingClipProgress.value + (clip.id to prog.coerceIn(0.05f, 1f))
+                }
+                res.getOrNull()?.let { savedUri ->
+                    _downloadedClipUris.value = _downloadedClipUris.value + (clip.id to savedUri.toString())
+                    _undoToastMessage.value = "Downloaded '${clip.title}'"
+                }
+                onResult(res)
+            } finally {
+                _downloadingClipProgress.value = _downloadingClipProgress.value - clip.id
+            }
+        }
+    }
+
+    fun importDownloadedVideoClipToTimeline(
+        clip: VideoLibraryClip,
+        localUri: Uri
+    ) {
+        val clipDuration = clip.durationMs.takeIf { it > 0L }?.coerceIn(1000L, 120_000L) ?: 5000L
+        val editorClip = ClipItem(
+            title = clip.title,
+            type = com.example.model.ClipType.VIDEO_SAMPLE,
+            mediaUri = localUri.toString(),
+            startTimeMs = playbackEngine.currentTimeMs.value,
+            durationMs = clipDuration
+        )
+        onAddLayerClipConfirmed(editorClip)
     }
 
     override fun onCleared() {

@@ -28,6 +28,22 @@ service cloud.firestore {
       return resource.data;
     }
 
+    // --- Admin Verification ---
+    function isValidAdminGrant(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.keyProof is string &&
+             data.keyProof.size() >= 1 &&
+             data.keyProof.size() <= 128 &&
+             hashing.sha256(data.keyProof.toUtf8()) == bytes.fromBase64('waPHtvyj+FrDepjvjst521DmsKWaRCHwsP7VsxOM3+U=') &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
     // --- Entity Validators ---
     function isValidUserProfile(data) {
       return data.userId is string &&
@@ -78,6 +94,57 @@ service cloud.firestore {
              data.createdAt <= request.time &&
              data.updatedAt is timestamp &&
              data.updatedAt <= request.time;
+    }
+
+    function isValidVideoLibraryClip(data) {
+      return data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 120 &&
+             data.description is string &&
+             data.description.size() <= 500 &&
+             data.category is string &&
+             data.category.size() >= 1 &&
+             data.category.size() <= 50 &&
+             (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 1000)) &&
+             data.sourceKind is string &&
+             (data.sourceKind == 'url' || data.sourceKind == 'firestore_chunks') &&
+             data.chunkCount is int &&
+             data.chunkCount >= 0 &&
+             data.chunkCount <= 50 &&
+             data.fileSizeBytes is int &&
+             data.fileSizeBytes >= 0 &&
+             data.fileSizeBytes <= 524288000 &&
+             data.durationMs is int &&
+             data.durationMs >= 0 &&
+             data.durationMs <= 3600000 &&
+             data.mimeType is string &&
+             data.mimeType.size() >= 1 &&
+             data.mimeType.size() <= 100 &&
+             data.uploadedByUid is string &&
+             data.uploadedByUid.size() >= 1 &&
+             data.uploadedByUid.size() <= 128 &&
+             data.visibility is string &&
+             data.visibility == 'public' &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidVideoLibraryChunk(data) {
+      return data.index is int &&
+             data.index >= 0 &&
+             data.index <= 50 &&
+             data.dataBase64 is string &&
+             data.dataBase64.size() >= 1 &&
+             data.dataBase64.size() <= 600000 &&
+             data.uploadedByUid is string &&
+             data.uploadedByUid.size() >= 1 &&
+             data.uploadedByUid.size() <= 128 &&
+             data.visibility is string &&
+             data.visibility == 'public' &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
     }
 
     // --- User Profile Collection ---
@@ -167,6 +234,70 @@ service cloud.firestore {
                          );
 
         allow delete: if isOwner(userId) && isValidId(projectId);
+      }
+    }
+
+    // --- Admin Verification Grants ---
+    match /admins/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'keyProof', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'keyProof', 'createdAt']) &&
+                       isValidAdminGrant(incoming());
+      allow update: if false;
+      allow delete: if isOwner(userId) && isValidId(userId);
+    }
+
+    // --- Shared Video Library ---
+    match /video_library/{clipId} {
+      allow get: if isSignedIn() && isValidId(clipId) && resource.data.visibility == 'public';
+      allow list: if isSignedIn();
+      allow create: if isAdmin() &&
+                       isValidId(clipId) &&
+                       incoming().uploadedByUid == request.auth.uid &&
+                       incoming().visibility == 'public' &&
+                       incoming().keys().hasAll([
+                         'title', 'description', 'category', 'sourceKind',
+                         'chunkCount', 'fileSizeBytes', 'durationMs',
+                         'mimeType', 'uploadedByUid', 'visibility',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'title', 'description', 'category', 'videoUrl',
+                         'sourceKind', 'chunkCount', 'fileSizeBytes',
+                         'durationMs', 'mimeType', 'uploadedByUid',
+                         'visibility', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidVideoLibraryClip(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(clipId) &&
+                       isValidVideoLibraryClip(incoming()) &&
+                       incoming().uploadedByUid == existing().uploadedByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().sourceKind == existing().sourceKind &&
+                       incoming().chunkCount == existing().chunkCount &&
+                       incoming().fileSizeBytes == existing().fileSizeBytes &&
+                       incoming().visibility == existing().visibility &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'category', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(clipId);
+
+      // --- Binary Video Chunks Subcollection ---
+      match /chunks/{chunkId} {
+        allow get: if isSignedIn() && isValidId(chunkId) && resource.data.visibility == 'public';
+        allow list: if isSignedIn();
+        allow create: if isAdmin() &&
+                         isValidId(chunkId) &&
+                         incoming().uploadedByUid == request.auth.uid &&
+                         incoming().visibility == 'public' &&
+                         incoming().keys().hasAll(['index', 'dataBase64', 'uploadedByUid', 'visibility', 'createdAt']) &&
+                         incoming().keys().hasOnly(['index', 'dataBase64', 'uploadedByUid', 'visibility', 'createdAt']) &&
+                         isValidVideoLibraryChunk(incoming());
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(chunkId);
       }
     }
   }

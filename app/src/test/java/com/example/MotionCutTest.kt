@@ -3613,7 +3613,46 @@ class MotionCutTest {
         assertEquals(10.0f, localDx, 0.05f)
         assertEquals(0.0f, localDy, 0.05f)
     }
+
+    @Test
+    fun testVideoLibraryAdminKeyAndModels() {
+        val validKey = "84yo9&j@e+n(s0d7u6mfrQ2lzh)ai3bct-gwkx5pb$#_1"
+        assertTrue(com.example.data.VideoLibraryAdminManager.verifyAdminKey(validKey))
+        assertFalse(com.example.data.VideoLibraryAdminManager.verifyAdminKey(""))
+        assertFalse(com.example.data.VideoLibraryAdminManager.verifyAdminKey("wrong_admin_key"))
+
+        val clip = com.example.model.VideoLibraryClip(
+            id = "clip_123",
+            title = "Cyberpunk VFX Overlay",
+            description = "Neon light leak overlay for transitions",
+            category = com.example.model.VideoLibraryCategory.VFX.label,
+            videoUrl = "https://example.com/assets/neon.mp4",
+            sourceKind = com.example.model.VideoLibraryClip.SOURCE_KIND_URL,
+            fileSizeBytes = 5000000L,
+            durationMs = 6000L,
+            mimeType = "video/mp4"
+        )
+        val createMap = clip.toCreateMap("admin_uid_1")
+        assertEquals("Cyberpunk VFX Overlay", createMap["title"])
+        assertEquals("VFX & Overlays", createMap["category"])
+        assertEquals("public", createMap["visibility"])
+        assertEquals("admin_uid_1", createMap["uploadedByUid"])
+
+        val editMap = com.example.model.VideoLibraryClip.toEditMetadataMap(
+            title = "Updated Title",
+            description = "New description",
+            category = "Cinematic"
+        )
+        assertEquals("Updated Title", editMap["title"])
+        assertEquals("New description", editMap["description"])
+        assertEquals("Cinematic", editMap["category"])
+        assertNotNull(editMap["updatedAt"])
+
+        val safeId = com.example.data.VideoLibraryDownloadStore.sanitizeClipId("clip/bad#name!123")
+        assertTrue(safeId.matches(Regex("^[a-zA-Z0-9_\\-]+$")))
+    }
 }
+
 
 
 

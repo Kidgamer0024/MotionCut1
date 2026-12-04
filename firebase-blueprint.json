@@ -108,6 +108,131 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Admin authorization grant document under /admins/{userId}.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching the document ID."
+        },
+        "keyProof": {
+          "type": "string",
+          "description": "Candidate key string verified against expected SHA-256 digest in security rules."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the admin key was verified."
+        }
+      },
+      "required": ["userId", "keyProof", "createdAt"]
+    },
+    "VideoLibraryClip": {
+      "title": "VideoLibraryClip",
+      "description": "Shared video library clip metadata under /video_library/{clipId}.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Human-readable clip name."
+        },
+        "description": {
+          "type": "string",
+          "description": "Clip description or tags."
+        },
+        "category": {
+          "type": "string",
+          "description": "Video category (Cinematic, VFX, Transitions, Backgrounds, Nature, Action, Other)."
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "Optional direct video URL for URL-hosted clips."
+        },
+        "sourceKind": {
+          "type": "string",
+          "description": "Source kind: url or firestore_chunks."
+        },
+        "chunkCount": {
+          "type": "integer",
+          "description": "Number of binary chunks in /chunks subcollection if sourceKind is firestore_chunks."
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "Clip file size in bytes."
+        },
+        "durationMs": {
+          "type": "integer",
+          "description": "Clip duration in milliseconds."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "Video MIME type (e.g. video/mp4)."
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "description": "Admin UID who added the clip."
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Public visibility flag for client queries (must be 'public')."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when clip was added."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when clip was last edited."
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "category",
+        "sourceKind",
+        "chunkCount",
+        "fileSizeBytes",
+        "durationMs",
+        "mimeType",
+        "uploadedByUid",
+        "visibility",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VideoLibraryChunk": {
+      "title": "VideoLibraryChunk",
+      "description": "Base64-encoded chunk slice under /video_library/{clipId}/chunks/{chunkId}.",
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "description": "0-based chunk index."
+        },
+        "dataBase64": {
+          "type": "string",
+          "description": "Base64-encoded chunk payload."
+        },
+        "uploadedByUid": {
+          "type": "string",
+          "description": "Admin UID who uploaded the chunk."
+        },
+        "visibility": {
+          "type": "string",
+          "description": "Public visibility flag (must be 'public')."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when chunk was stored."
+        }
+      },
+      "required": ["index", "dataBase64", "uploadedByUid", "visibility", "createdAt"]
     }
   },
   "firestore": {
@@ -118,6 +243,18 @@
     "/users/{userId}/projects/{projectId}": {
       "schema": { "$ref": "#/entities/CloudProject" },
       "description": "Per-user cloud video projects subcollection."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Admin privileges grant for video library management."
+    },
+    "/video_library/{clipId}": {
+      "schema": { "$ref": "#/entities/VideoLibraryClip" },
+      "description": "Shared video library metadata collection."
+    },
+    "/video_library/{clipId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/VideoLibraryChunk" },
+      "description": "Binary video chunks subcollection for device-uploaded clips."
     }
   }
 }

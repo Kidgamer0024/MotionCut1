@@ -29,6 +29,7 @@ import com.example.data.ProjectRepository
 import com.example.data.StudioSettingsManager
 import com.example.data.local.AppDatabase
 import com.example.data.remote.FirestoreProjectRepository
+import com.example.data.remote.FirestoreVideoLibraryRepository
 import com.example.ui.EditorViewModel
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.OnboardingPrefs
@@ -205,9 +206,11 @@ private fun AuthenticatedMotionCutApp(
                 val firestore = FirebaseFirestore.getInstance(databaseId)
                 val localRepo = ProjectRepository(AppDatabase.getInstance(app).projectDao())
                 val cloudRepo = FirestoreProjectRepository(firestore, Firebase.auth)
+                val videoLibraryRepo = FirestoreVideoLibraryRepository(firestore, Firebase.auth)
                 EditorViewModel(
                     repository = localRepo,
                     firestoreRepository = cloudRepo,
+                    videoLibraryRepository = videoLibraryRepo,
                     currentUserId = currentUser.uid,
                     currentUserDisplayName = currentUser.displayName,
                     currentUserPhotoUrl = currentUser.photoUrl?.toString()

@@ -294,3 +294,109 @@ test("Authenticated owner: rejects CloudProject with immutable field mutation, g
     })
   );
 });
+
+// --- VIDEO LIBRARY & ADMIN RULES TESTS ---
+
+const ADMIN_KEY_PLAIN = "84yo9&j@e+n(s0d7u6mfrQ2lzh)ai3bct-gwkx5pb$#_1";
+
+function validClipData(uid, ts, overrides = {}) {
+  return {
+    title: "Cinematic Drone Intro",
+    description: "4K cinematic landscape aerial",
+    category: "Cinematic",
+    videoUrl: "https://example.com/videos/drone.mp4",
+    sourceKind: "url",
+    chunkCount: 0,
+    fileSizeBytes: 12500000,
+    durationMs: 8500,
+    mimeType: "video/mp4",
+    uploadedByUid: uid,
+    visibility: "public",
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+test("Admin grant: invalid key rejected, valid key accepted", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = new Date();
+
+  // Wrong key
+  await assertFails(
+    aliceDb.collection("admins").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      keyProof: "wrong_password_123",
+      createdAt: ts,
+    })
+  );
+
+  // Impersonating someone else
+  await assertFails(
+    aliceDb.collection("admins").doc(BOB_UID).set({
+      userId: BOB_UID,
+      keyProof: ADMIN_KEY_PLAIN,
+      createdAt: ts,
+    })
+  );
+
+  // Correct key for own UID
+  await assertSucceeds(
+    aliceDb.collection("admins").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      keyProof: ADMIN_KEY_PLAIN,
+      createdAt: ts,
+    })
+  );
+});
+
+test("Video Library: non-admin cannot add clips, admin can add and edit", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date();
+
+  // Make Alice an admin
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("admins").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      keyProof: ADMIN_KEY_PLAIN,
+      createdAt: ts,
+    });
+  });
+
+  // Non-admin Bob tries to create clip -> rejected
+  await assertFails(
+    bobDb.collection("video_library").doc("clip_1").set(validClipData(BOB_UID, ts))
+  );
+
+  // Admin Alice creates clip -> succeeds
+  await assertSucceeds(
+    aliceDb.collection("video_library").doc("clip_1").set(validClipData(ALICE_UID, ts))
+  );
+
+  // Both Alice and Bob can read public clip
+  await assertSucceeds(bobDb.collection("video_library").doc("clip_1").get());
+  await assertSucceeds(aliceDb.collection("video_library").doc("clip_1").get());
+
+  // Non-admin Bob tries to edit clip -> rejected
+  await assertFails(
+    bobDb.collection("video_library").doc("clip_1").update({
+      title: "Hacked Title",
+      updatedAt: new Date(),
+    })
+  );
+
+  // Admin Alice edits title and category -> succeeds
+  await assertSucceeds(
+    aliceDb.collection("video_library").doc("clip_1").update({
+      title: "Updated Aerial Drone Cut",
+      category: "Action",
+      description: "Updated description",
+      updatedAt: new Date(),
+    })
+  );
+
+  // Admin Alice deletes clip -> succeeds
+  await assertSucceeds(aliceDb.collection("video_library").doc("clip_1").delete());
+});
+

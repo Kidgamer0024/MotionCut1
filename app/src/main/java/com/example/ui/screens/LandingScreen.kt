@@ -99,9 +99,11 @@ import com.example.model.FrameRate
 import com.example.ui.CloudSyncState
 import com.example.ui.EditorViewModel
 import com.example.ui.ProjectSortMode
+import androidx.compose.material.icons.filled.VideoLibrary
 import com.example.ui.components.ExportRenderDialog
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.ThemePickerDialog
+import com.example.ui.components.VideoLibrarySheet
 import com.example.ui.theme.ThemeManager
 import com.example.ui.theme.studioPalette
 
@@ -134,6 +136,7 @@ fun LandingScreen(
     var showNewProjectDialog by remember { mutableStateOf(false) }
     var showThemePickerDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showVideoLibraryDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -174,6 +177,7 @@ fun LandingScreen(
                     onSignInClicked = onSignInClicked,
                     onThemePickerClicked = { showThemePickerDialog = true },
                     onSettingsClicked = { showSettingsDialog = true },
+                    onVideoLibraryClicked = { showVideoLibraryDialog = true },
                     onNewProjectClicked = { showNewProjectDialog = true }
                 )
             }
@@ -512,8 +516,30 @@ fun LandingScreen(
     if (showSettingsDialog) {
         SettingsDialog(
             viewModel = viewModel,
-            onOpenThemePicker = { showThemePickerDialog = true },
+            onOpenThemePicker = {
+                showSettingsDialog = false
+                showThemePickerDialog = true
+            },
+            onOpenVideoLibrary = {
+                showSettingsDialog = false
+                showVideoLibraryDialog = true
+            },
+            onAddVideoToLibrary = {
+                showSettingsDialog = false
+                showVideoLibraryDialog = true
+            },
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showVideoLibraryDialog) {
+        VideoLibrarySheet(
+            viewModel = viewModel,
+            onDismiss = { showVideoLibraryDialog = false },
+            onSignInRequested = onSignInClicked,
+            onImportClipToProject = { clip, localUri ->
+                showVideoLibraryDialog = false
+            }
         )
     }
 }
@@ -528,6 +554,7 @@ private fun LandingHeader(
     onSignInClicked: (() -> Unit)?,
     onThemePickerClicked: () -> Unit,
     onSettingsClicked: () -> Unit,
+    onVideoLibraryClicked: () -> Unit,
     onNewProjectClicked: () -> Unit
 ) {
     val palette = studioPalette()
@@ -630,6 +657,23 @@ private fun LandingHeader(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        IconButton(
+                            onClick = onVideoLibraryClicked,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, palette.border, RoundedCornerShape(8.dp))
+                                .background(palette.surfaceVariant)
+                                .testTag("landing_video_library_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VideoLibrary,
+                                contentDescription = "Video Library",
+                                tint = palette.accentPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
                         IconButton(
                             onClick = onSettingsClicked,
                             modifier = Modifier
