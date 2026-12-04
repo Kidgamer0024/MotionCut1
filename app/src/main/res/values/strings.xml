@@ -18,6 +18,7 @@
     <string name="dock_adjust">Adjust</string>
     <string name="dock_stickers">Stickers</string>
     <string name="dock_clip_split">Split</string>
+    <string name="dock_clip_transform">Transform</string>
     <string name="dock_clip_layer_up">Layer Up</string>
     <string name="dock_clip_volume">Volume</string>
     <string name="dock_clip_animations">Animations</string>

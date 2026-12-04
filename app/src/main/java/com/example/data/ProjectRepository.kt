@@ -23,7 +23,9 @@ import com.example.model.TrackType
 import com.example.model.VideoEffect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -92,6 +94,8 @@ class ProjectRepository(
 
     private val locallyDeletedIds = Collections.synchronizedSet(mutableSetOf<String>())
     private val unacknowledgedLocalEdits = ConcurrentHashMap<String, Long>()
+    private val updateLock = Any()
+    private var deferredPersistJob: Job? = null
 
     fun markProjectSyncedToCloud(projectId: String, syncedUpdatedAt: Long) {
         val currentDirtyTs = unacknowledgedLocalEdits[projectId] ?: return
@@ -300,32 +304,48 @@ class ProjectRepository(
     fun updateCurrentProject(
         updated: Project,
         actionDescription: String? = null,
-        coalesceIntervalMs: Long = 0L
+        coalesceIntervalMs: Long = 0L,
+        deferPersistence: Boolean = false
     ) {
-        val cur = _currentProject.value
-        if (actionDescription != null) {
-            actionStack.pushAction(actionDescription, cur, coalesceIntervalMs)
-        }
-        val wasEmptyDraft = updated.id == emptyDraftProject.id
-        val resolvedId = if (wasEmptyDraft) UUID.randomUUID().toString() else updated.id
-        val now = System.currentTimeMillis().coerceAtLeast(cur.updatedAt + 1L)
-        val newUpdated = updated.copy(id = resolvedId, updatedAt = now)
-        unacknowledgedLocalEdits[newUpdated.id] = now
-        _currentProject.value = newUpdated
-        val existsInList = _projects.value.any { it.id == newUpdated.id }
-        _projects.value = if (existsInList) {
-            _projects.value.map { if (it.id == newUpdated.id) newUpdated else it }
-        } else {
-            listOf(newUpdated) + _projects.value
+        val newUpdated = synchronized(updateLock) {
+            val cur = _currentProject.value
+            if (actionDescription != null) {
+                actionStack.pushAction(actionDescription, cur, coalesceIntervalMs)
+            }
+            val wasEmptyDraft = updated.id == emptyDraftProject.id
+            val resolvedId = if (wasEmptyDraft) UUID.randomUUID().toString() else updated.id
+            val now = System.currentTimeMillis().coerceAtLeast(cur.updatedAt + 1L)
+            val resolved = updated.copy(id = resolvedId, updatedAt = now)
+            unacknowledgedLocalEdits[resolved.id] = now
+            _currentProject.value = resolved
+            val existsInList = _projects.value.any { it.id == resolved.id }
+            _projects.value = if (existsInList) {
+                _projects.value.map { if (it.id == resolved.id) resolved else it }
+            } else {
+                listOf(resolved) + _projects.value
+            }
+            resolved
         }
 
-        // Persist update in Room Database
-        val entity = ProjectMappers.toEntity(newUpdated)
+        // Persist update in Room Database (defer JSON encoding + SQLite insert during continuous drags)
         if (projectDao != null) {
-            scope.launch {
-                projectDao.insertProject(entity)
+            deferredPersistJob?.cancel()
+            if (deferPersistence) {
+                deferredPersistJob = scope.launch {
+                    delay(120L)
+                    val latest = _currentProject.value
+                    val toSave = if (latest.id == newUpdated.id) latest else newUpdated
+                    val entity = ProjectMappers.toEntity(toSave)
+                    projectDao.insertProject(entity)
+                }
+            } else {
+                val entity = ProjectMappers.toEntity(newUpdated)
+                scope.launch {
+                    projectDao.insertProject(entity)
+                }
             }
         } else {
+            val entity = ProjectMappers.toEntity(newUpdated)
             val fallbackHas = _fallbackEntities.value.any { it.id == entity.id }
             _fallbackEntities.value = if (fallbackHas) {
                 _fallbackEntities.value.map { if (it.id == entity.id) entity else it }
@@ -534,16 +554,24 @@ class ProjectRepository(
         clipId: String,
         actionDescription: String? = "Edit Clip",
         coalesceIntervalMs: Long = 0L,
+        deferPersistence: Boolean = false,
         transform: (ClipItem) -> ClipItem
     ) {
-        val cur = _currentProject.value
-        val updatedTracks = cur.tracks.map { track ->
-            val updatedClips = track.clips.map { clip ->
-                if (clip.id == clipId) transform(clip) else clip
+        synchronized(updateLock) {
+            val cur = _currentProject.value
+            val updatedTracks = cur.tracks.map { track ->
+                val updatedClips = track.clips.map { clip ->
+                    if (clip.id == clipId) transform(clip) else clip
+                }
+                track.copy(clips = updatedClips)
             }
-            track.copy(clips = updatedClips)
+            updateCurrentProject(
+                updated = cur.copy(tracks = updatedTracks),
+                actionDescription = actionDescription,
+                coalesceIntervalMs = coalesceIntervalMs,
+                deferPersistence = deferPersistence
+            )
         }
-        updateCurrentProject(cur.copy(tracks = updatedTracks), actionDescription, coalesceIntervalMs)
     }
 
     fun splitClipAtPlayhead(clipId: String, splitTimeMs: Long) {
@@ -811,7 +839,7 @@ class ProjectRepository(
         forceCreateKeyframe: Boolean = false
     ) {
         val clamped = newValue.coerceIn(property.minVal, property.maxVal)
-        updateClip(clipId, "Adjust ${property.displayName}", coalesceIntervalMs = 200L) { clip ->
+        updateClip(clipId, "Adjust ${property.displayName}", coalesceIntervalMs = 200L, deferPersistence = true) { clip ->
             val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
             val track = clip.keyframeTracks[property]
             val hasTrackKeyframes = track != null && track.keyframes.isNotEmpty()
@@ -819,10 +847,14 @@ class ProjectRepository(
             val updatedTransform = when (property) {
                 AnimatableProperty.POSITION_X -> clip.baseTransform.copy(positionX = clamped)
                 AnimatableProperty.POSITION_Y -> clip.baseTransform.copy(positionY = clamped)
+                AnimatableProperty.POSITION_Z -> clip.baseTransform.copy(positionZ = clamped)
                 AnimatableProperty.PIVOT_X -> clip.baseTransform.copy(pivotX = clamped)
                 AnimatableProperty.PIVOT_Y -> clip.baseTransform.copy(pivotY = clamped)
                 AnimatableProperty.SCALE -> clip.baseTransform.copy(scaleX = clamped, scaleY = clamped)
+                AnimatableProperty.SCALE_Y -> clip.baseTransform.copy(scaleY = clamped)
                 AnimatableProperty.ROTATION -> clip.baseTransform.copy(rotation = clamped)
+                AnimatableProperty.SKEW_X -> clip.baseTransform.copy(skewX = clamped)
+                AnimatableProperty.SKEW_Y -> clip.baseTransform.copy(skewY = clamped)
                 AnimatableProperty.OPACITY -> clip.baseTransform.copy(opacity = clamped)
                 else -> clip.baseTransform
             }
@@ -875,14 +907,16 @@ class ProjectRepository(
         zoomFactor: Float,
         rotationDelta: Float
     ) {
-        updateClip(clipId, "Transform Clip", coalesceIntervalMs = 200L) { clip ->
+        updateClip(clipId, "Transform Clip", coalesceIntervalMs = 200L, deferPersistence = true) { clip ->
             val current = KeyframeEvaluator.evaluateClipTransform(clip, playheadTimeMs)
             val newPosX = (current.positionX + panDeltaX)
                 .coerceIn(AnimatableProperty.POSITION_X.minVal, AnimatableProperty.POSITION_X.maxVal)
             val newPosY = (current.positionY + panDeltaY)
                 .coerceIn(AnimatableProperty.POSITION_Y.minVal, AnimatableProperty.POSITION_Y.maxVal)
-            val newScale = (current.scaleX * zoomFactor)
+            val newScaleX = (current.scaleX * zoomFactor)
                 .coerceIn(AnimatableProperty.SCALE.minVal, AnimatableProperty.SCALE.maxVal)
+            val newScaleY = (current.scaleY * zoomFactor)
+                .coerceIn(AnimatableProperty.SCALE_Y.minVal, AnimatableProperty.SCALE_Y.maxVal)
             val newRot = (current.rotation + rotationDelta)
                 .coerceIn(AnimatableProperty.ROTATION.minVal, AnimatableProperty.ROTATION.maxVal)
 
@@ -903,15 +937,16 @@ class ProjectRepository(
 
             upsertIfAnimated(AnimatableProperty.POSITION_X, newPosX)
             upsertIfAnimated(AnimatableProperty.POSITION_Y, newPosY)
-            upsertIfAnimated(AnimatableProperty.SCALE, newScale)
+            upsertIfAnimated(AnimatableProperty.SCALE, newScaleX)
+            upsertIfAnimated(AnimatableProperty.SCALE_Y, newScaleY)
             upsertIfAnimated(AnimatableProperty.ROTATION, newRot)
 
             clip.copy(
                 baseTransform = clip.baseTransform.copy(
                     positionX = if (updatedMap[AnimatableProperty.POSITION_X]?.keyframes?.isNotEmpty() == true) clip.baseTransform.positionX else newPosX,
                     positionY = if (updatedMap[AnimatableProperty.POSITION_Y]?.keyframes?.isNotEmpty() == true) clip.baseTransform.positionY else newPosY,
-                    scaleX = if (updatedMap[AnimatableProperty.SCALE]?.keyframes?.isNotEmpty() == true) clip.baseTransform.scaleX else newScale,
-                    scaleY = if (updatedMap[AnimatableProperty.SCALE]?.keyframes?.isNotEmpty() == true) clip.baseTransform.scaleY else newScale,
+                    scaleX = if (updatedMap[AnimatableProperty.SCALE]?.keyframes?.isNotEmpty() == true) clip.baseTransform.scaleX else newScaleX,
+                    scaleY = if (updatedMap[AnimatableProperty.SCALE_Y]?.keyframes?.isNotEmpty() == true || updatedMap[AnimatableProperty.SCALE]?.keyframes?.isNotEmpty() == true) clip.baseTransform.scaleY else newScaleY,
                     rotation = if (updatedMap[AnimatableProperty.ROTATION]?.keyframes?.isNotEmpty() == true) clip.baseTransform.rotation else newRot
                 ),
                 keyframeTracks = updatedMap
@@ -1002,14 +1037,17 @@ class ProjectRepository(
         }
     }
 
-    fun setMoveValues(clipId: String, playheadTimeMs: Long, posX: Float, posY: Float) {
+    fun setMoveValues(clipId: String, playheadTimeMs: Long, posX: Float, posY: Float, posZ: Float? = null) {
         val clampedX = posX.coerceIn(AnimatableProperty.POSITION_X.minVal, AnimatableProperty.POSITION_X.maxVal)
         val clampedY = posY.coerceIn(AnimatableProperty.POSITION_Y.minVal, AnimatableProperty.POSITION_Y.maxVal)
-        updateClip(clipId, "Adjust Move", coalesceIntervalMs = 200L) { clip ->
+        val clampedZ = posZ?.coerceIn(AnimatableProperty.POSITION_Z.minVal, AnimatableProperty.POSITION_Z.maxVal)
+        updateClip(clipId, "Adjust Move", coalesceIntervalMs = 200L, deferPersistence = true) { clip ->
             val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
             val xTrack = clip.keyframeTracks[AnimatableProperty.POSITION_X]
             val yTrack = clip.keyframeTracks[AnimatableProperty.POSITION_Y]
+            val zTrack = clip.keyframeTracks[AnimatableProperty.POSITION_Z]
             val hasAnyMoveKf = !xTrack?.keyframes.isNullOrEmpty() || !yTrack?.keyframes.isNullOrEmpty()
+            val hasZKf = !zTrack?.keyframes.isNullOrEmpty()
             val updatedMap = clip.keyframeTracks.toMutableMap()
 
             if (hasAnyMoveKf) {
@@ -1032,14 +1070,311 @@ class ProjectRepository(
                 updatedMap[AnimatableProperty.POSITION_Y] = activeY.copy(keyframes = nextY)
             }
 
+            if (clampedZ != null && hasZKf) {
+                val activeZ = zTrack ?: KeyframeTrack(AnimatableProperty.POSITION_Z)
+                val existingZ = activeZ.getKeyframeAt(relTime, toleranceMs = 160L)
+                val nextZ = if (existingZ != null) {
+                    activeZ.keyframes.map { if (it.id == existingZ.id) it.copy(value = clampedZ) else it }
+                } else {
+                    (activeZ.keyframes + Keyframe(timeMs = relTime, value = clampedZ, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[AnimatableProperty.POSITION_Z] = activeZ.copy(keyframes = nextZ)
+            }
+
             clip.copy(
-                baseTransform = if (hasAnyMoveKf) clip.baseTransform else clip.baseTransform.copy(
-                    positionX = clampedX,
-                    positionY = clampedY
+                baseTransform = clip.baseTransform.copy(
+                    positionX = if (hasAnyMoveKf) clip.baseTransform.positionX else clampedX,
+                    positionY = if (hasAnyMoveKf) clip.baseTransform.positionY else clampedY,
+                    positionZ = if (clampedZ != null && !hasZKf) clampedZ else clip.baseTransform.positionZ
                 ),
                 keyframeTracks = updatedMap
             )
         }
+    }
+
+    fun setScaleValues(clipId: String, playheadTimeMs: Long, scaleX: Float, scaleY: Float) {
+        val clampedX = scaleX.coerceIn(AnimatableProperty.SCALE.minVal, AnimatableProperty.SCALE.maxVal)
+        val clampedY = scaleY.coerceIn(AnimatableProperty.SCALE_Y.minVal, AnimatableProperty.SCALE_Y.maxVal)
+        updateClip(clipId, "Adjust Scale", coalesceIntervalMs = 200L, deferPersistence = true) { clip ->
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val sxTrack = clip.keyframeTracks[AnimatableProperty.SCALE]
+            val syTrack = clip.keyframeTracks[AnimatableProperty.SCALE_Y]
+            val hasSxKf = !sxTrack?.keyframes.isNullOrEmpty()
+            val hasSyKf = !syTrack?.keyframes.isNullOrEmpty()
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+
+            fun upsert(prop: AnimatableProperty, track: KeyframeTrack?, valToSet: Float) {
+                val active = track ?: KeyframeTrack(prop)
+                val existing = active.getKeyframeAt(relTime, toleranceMs = 160L)
+                val next = if (existing != null) {
+                    active.keyframes.map { if (it.id == existing.id) it.copy(value = valToSet) else it }
+                } else {
+                    (active.keyframes + Keyframe(timeMs = relTime, value = valToSet, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[prop] = active.copy(keyframes = next)
+            }
+
+            if (hasSxKf) upsert(AnimatableProperty.SCALE, sxTrack, clampedX)
+            if (hasSyKf) upsert(AnimatableProperty.SCALE_Y, syTrack, clampedY)
+
+            clip.copy(
+                baseTransform = clip.baseTransform.copy(
+                    scaleX = if (hasSxKf) clip.baseTransform.scaleX else clampedX,
+                    scaleY = if (hasSyKf) clip.baseTransform.scaleY else clampedY
+                ),
+                keyframeTracks = updatedMap
+            )
+        }
+    }
+
+    fun setSkewValues(clipId: String, playheadTimeMs: Long, skewX: Float, skewY: Float) {
+        val clampedX = skewX.coerceIn(AnimatableProperty.SKEW_X.minVal, AnimatableProperty.SKEW_X.maxVal)
+        val clampedY = skewY.coerceIn(AnimatableProperty.SKEW_Y.minVal, AnimatableProperty.SKEW_Y.maxVal)
+        updateClip(clipId, "Adjust Skew", coalesceIntervalMs = 200L, deferPersistence = true) { clip ->
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val sxTrack = clip.keyframeTracks[AnimatableProperty.SKEW_X]
+            val syTrack = clip.keyframeTracks[AnimatableProperty.SKEW_Y]
+            val hasAnySkewKf = !sxTrack?.keyframes.isNullOrEmpty() || !syTrack?.keyframes.isNullOrEmpty()
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+
+            if (hasAnySkewKf) {
+                val activeX = sxTrack ?: KeyframeTrack(AnimatableProperty.SKEW_X)
+                val existingX = activeX.getKeyframeAt(relTime, toleranceMs = 160L)
+                val nextX = if (existingX != null) {
+                    activeX.keyframes.map { if (it.id == existingX.id) it.copy(value = clampedX) else it }
+                } else {
+                    (activeX.keyframes + Keyframe(timeMs = relTime, value = clampedX, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[AnimatableProperty.SKEW_X] = activeX.copy(keyframes = nextX)
+
+                val activeY = syTrack ?: KeyframeTrack(AnimatableProperty.SKEW_Y)
+                val existingY = activeY.getKeyframeAt(relTime, toleranceMs = 160L)
+                val nextY = if (existingY != null) {
+                    activeY.keyframes.map { if (it.id == existingY.id) it.copy(value = clampedY) else it }
+                } else {
+                    (activeY.keyframes + Keyframe(timeMs = relTime, value = clampedY, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[AnimatableProperty.SKEW_Y] = activeY.copy(keyframes = nextY)
+            }
+
+            clip.copy(
+                baseTransform = if (hasAnySkewKf) clip.baseTransform else clip.baseTransform.copy(
+                    skewX = clampedX,
+                    skewY = clampedY
+                ),
+                keyframeTracks = updatedMap
+            )
+        }
+    }
+
+    fun adjustMoveDelta(
+        clipId: String,
+        playheadTimeMs: Long,
+        deltaX: Float,
+        deltaY: Float,
+        deltaZ: Float? = null
+    ) {
+        updateClip(clipId, "Adjust Move", coalesceIntervalMs = 200L, deferPersistence = true) { clip ->
+            val cur = KeyframeEvaluator.evaluateClipTransform(clip, playheadTimeMs)
+            val nextX = (cur.positionX + deltaX).coerceIn(AnimatableProperty.POSITION_X.minVal, AnimatableProperty.POSITION_X.maxVal)
+            val nextY = (cur.positionY + deltaY).coerceIn(AnimatableProperty.POSITION_Y.minVal, AnimatableProperty.POSITION_Y.maxVal)
+            val nextZ = deltaZ?.let {
+                (cur.positionZ + it).coerceIn(AnimatableProperty.POSITION_Z.minVal, AnimatableProperty.POSITION_Z.maxVal)
+            }
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val xTrack = clip.keyframeTracks[AnimatableProperty.POSITION_X]
+            val yTrack = clip.keyframeTracks[AnimatableProperty.POSITION_Y]
+            val zTrack = clip.keyframeTracks[AnimatableProperty.POSITION_Z]
+            val hasAnyMoveKf = !xTrack?.keyframes.isNullOrEmpty() || !yTrack?.keyframes.isNullOrEmpty()
+            val hasZKf = !zTrack?.keyframes.isNullOrEmpty()
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+
+            fun upsert(prop: AnimatableProperty, track: KeyframeTrack?, value: Float) {
+                val active = track ?: KeyframeTrack(prop)
+                val existing = active.getKeyframeAt(relTime, toleranceMs = 160L)
+                val next = if (existing != null) {
+                    active.keyframes.map { if (it.id == existing.id) it.copy(value = value) else it }
+                } else {
+                    (active.keyframes + Keyframe(timeMs = relTime, value = value, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[prop] = active.copy(keyframes = next)
+            }
+
+            if (hasAnyMoveKf) {
+                upsert(AnimatableProperty.POSITION_X, xTrack, nextX)
+                upsert(AnimatableProperty.POSITION_Y, yTrack, nextY)
+            }
+            if (nextZ != null && hasZKf) {
+                upsert(AnimatableProperty.POSITION_Z, zTrack, nextZ)
+            }
+
+            clip.copy(
+                baseTransform = clip.baseTransform.copy(
+                    positionX = if (hasAnyMoveKf) clip.baseTransform.positionX else nextX,
+                    positionY = if (hasAnyMoveKf) clip.baseTransform.positionY else nextY,
+                    positionZ = if (nextZ != null && !hasZKf) nextZ else clip.baseTransform.positionZ
+                ),
+                keyframeTracks = updatedMap
+            )
+        }
+    }
+
+    fun adjustRotationDelta(clipId: String, playheadTimeMs: Long, deltaDegrees: Float) {
+        updateClip(clipId, "Adjust Rotation", coalesceIntervalMs = 200L, deferPersistence = true) { clip ->
+            val cur = KeyframeEvaluator.evaluateClipTransform(clip, playheadTimeMs)
+            var nextRot = cur.rotation + deltaDegrees
+            while (nextRot > 360f) nextRot -= 360f
+            while (nextRot < -360f) nextRot += 360f
+            val clampedRot = nextRot.coerceIn(AnimatableProperty.ROTATION.minVal, AnimatableProperty.ROTATION.maxVal)
+
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val track = clip.keyframeTracks[AnimatableProperty.ROTATION]
+            val hasKf = !track?.keyframes.isNullOrEmpty()
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+            if (hasKf) {
+                val active = track!!
+                val existing = active.getKeyframeAt(relTime, toleranceMs = 160L)
+                val next = if (existing != null) {
+                    active.keyframes.map { if (it.id == existing.id) it.copy(value = clampedRot) else it }
+                } else {
+                    (active.keyframes + Keyframe(timeMs = relTime, value = clampedRot, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[AnimatableProperty.ROTATION] = active.copy(keyframes = next)
+            }
+
+            clip.copy(
+                baseTransform = if (hasKf) clip.baseTransform else clip.baseTransform.copy(rotation = clampedRot),
+                keyframeTracks = updatedMap
+            )
+        }
+    }
+
+    fun adjustScaleFactor(
+        clipId: String,
+        playheadTimeMs: Long,
+        factorX: Float,
+        factorY: Float,
+        linked: Boolean
+    ) {
+        updateClip(clipId, "Adjust Scale", coalesceIntervalMs = 200L, deferPersistence = true) { clip ->
+            val cur = KeyframeEvaluator.evaluateClipTransform(clip, playheadTimeMs)
+            val nextX = (cur.scaleX * factorX).coerceIn(AnimatableProperty.SCALE.minVal, AnimatableProperty.SCALE.maxVal)
+            val nextY = if (linked) {
+                nextX
+            } else {
+                (cur.scaleY * factorY).coerceIn(AnimatableProperty.SCALE_Y.minVal, AnimatableProperty.SCALE_Y.maxVal)
+            }
+
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val sxTrack = clip.keyframeTracks[AnimatableProperty.SCALE]
+            val syTrack = clip.keyframeTracks[AnimatableProperty.SCALE_Y]
+            val hasSxKf = !sxTrack?.keyframes.isNullOrEmpty()
+            val hasSyKf = !syTrack?.keyframes.isNullOrEmpty()
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+
+            fun upsert(prop: AnimatableProperty, track: KeyframeTrack?, value: Float) {
+                val active = track ?: KeyframeTrack(prop)
+                val existing = active.getKeyframeAt(relTime, toleranceMs = 160L)
+                val next = if (existing != null) {
+                    active.keyframes.map { if (it.id == existing.id) it.copy(value = value) else it }
+                } else {
+                    (active.keyframes + Keyframe(timeMs = relTime, value = value, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[prop] = active.copy(keyframes = next)
+            }
+
+            if (hasSxKf) upsert(AnimatableProperty.SCALE, sxTrack, nextX)
+            if (hasSyKf) upsert(AnimatableProperty.SCALE_Y, syTrack, nextY)
+
+            clip.copy(
+                baseTransform = clip.baseTransform.copy(
+                    scaleX = if (hasSxKf) clip.baseTransform.scaleX else nextX,
+                    scaleY = if (hasSyKf) clip.baseTransform.scaleY else nextY
+                ),
+                keyframeTracks = updatedMap
+            )
+        }
+    }
+
+    fun adjustSkewDelta(clipId: String, playheadTimeMs: Long, deltaSkewX: Float, deltaSkewY: Float) {
+        updateClip(clipId, "Adjust Skew", coalesceIntervalMs = 200L, deferPersistence = true) { clip ->
+            val cur = KeyframeEvaluator.evaluateClipTransform(clip, playheadTimeMs)
+            val nextX = (cur.skewX + deltaSkewX).coerceIn(AnimatableProperty.SKEW_X.minVal, AnimatableProperty.SKEW_X.maxVal)
+            val nextY = (cur.skewY + deltaSkewY).coerceIn(AnimatableProperty.SKEW_Y.minVal, AnimatableProperty.SKEW_Y.maxVal)
+
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val sxTrack = clip.keyframeTracks[AnimatableProperty.SKEW_X]
+            val syTrack = clip.keyframeTracks[AnimatableProperty.SKEW_Y]
+            val hasAnySkewKf = !sxTrack?.keyframes.isNullOrEmpty() || !syTrack?.keyframes.isNullOrEmpty()
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+
+            if (hasAnySkewKf) {
+                val activeX = sxTrack ?: KeyframeTrack(AnimatableProperty.SKEW_X)
+                val existingX = activeX.getKeyframeAt(relTime, toleranceMs = 160L)
+                val kfsX = if (existingX != null) {
+                    activeX.keyframes.map { if (it.id == existingX.id) it.copy(value = nextX) else it }
+                } else {
+                    (activeX.keyframes + Keyframe(timeMs = relTime, value = nextX, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[AnimatableProperty.SKEW_X] = activeX.copy(keyframes = kfsX)
+
+                val activeY = syTrack ?: KeyframeTrack(AnimatableProperty.SKEW_Y)
+                val existingY = activeY.getKeyframeAt(relTime, toleranceMs = 160L)
+                val kfsY = if (existingY != null) {
+                    activeY.keyframes.map { if (it.id == existingY.id) it.copy(value = nextY) else it }
+                } else {
+                    (activeY.keyframes + Keyframe(timeMs = relTime, value = nextY, easing = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f))).sortedBy { it.timeMs }
+                }
+                updatedMap[AnimatableProperty.SKEW_Y] = activeY.copy(keyframes = kfsY)
+            }
+
+            clip.copy(
+                baseTransform = if (hasAnySkewKf) clip.baseTransform else clip.baseTransform.copy(
+                    skewX = nextX,
+                    skewY = nextY
+                ),
+                keyframeTracks = updatedMap
+            )
+        }
+    }
+
+    fun toggleSkewKeyframe(clipId: String, playheadTimeMs: Long, skewX: Float, skewY: Float): Boolean {
+        var added = false
+        updateClip(clipId, "Toggle Skew Keyframe") { clip ->
+            val relTime = (playheadTimeMs - clip.startTimeMs).coerceIn(0L, clip.durationMs)
+            val xTrack = clip.keyframeTracks[AnimatableProperty.SKEW_X] ?: KeyframeTrack(AnimatableProperty.SKEW_X)
+            val yTrack = clip.keyframeTracks[AnimatableProperty.SKEW_Y] ?: KeyframeTrack(AnimatableProperty.SKEW_Y)
+            val existingX = xTrack.getKeyframeAt(relTime, toleranceMs = 160L)
+            val existingY = yTrack.getKeyframeAt(relTime, toleranceMs = 160L)
+            val updatedMap = clip.keyframeTracks.toMutableMap()
+
+            if (existingX != null || existingY != null) {
+                added = false
+                val remX = xTrack.keyframes.filter { it.id != existingX?.id }
+                val remY = yTrack.keyframes.filter { it.id != existingY?.id }
+                if (remX.isEmpty()) updatedMap.remove(AnimatableProperty.SKEW_X)
+                else updatedMap[AnimatableProperty.SKEW_X] = xTrack.copy(keyframes = remX)
+                if (remY.isEmpty()) updatedMap.remove(AnimatableProperty.SKEW_Y)
+                else updatedMap[AnimatableProperty.SKEW_Y] = yTrack.copy(keyframes = remY)
+            } else {
+                added = true
+                val bez = EasingType.CubicBezier(0.42f, 0.0f, 0.58f, 1.0f)
+                val newX = Keyframe(
+                    timeMs = relTime,
+                    value = skewX.coerceIn(AnimatableProperty.SKEW_X.minVal, AnimatableProperty.SKEW_X.maxVal),
+                    easing = bez
+                )
+                val newY = Keyframe(
+                    timeMs = relTime,
+                    value = skewY.coerceIn(AnimatableProperty.SKEW_Y.minVal, AnimatableProperty.SKEW_Y.maxVal),
+                    easing = bez
+                )
+                updatedMap[AnimatableProperty.SKEW_X] = xTrack.copy(keyframes = (xTrack.keyframes + newX).sortedBy { it.timeMs })
+                updatedMap[AnimatableProperty.SKEW_Y] = yTrack.copy(keyframes = (yTrack.keyframes + newY).sortedBy { it.timeMs })
+            }
+            clip.copy(keyframeTracks = updatedMap)
+        }
+        return added
     }
 
     fun updateMoveKeyframeEasing(clipId: String, relTimeMs: Long, easing: EasingType) {

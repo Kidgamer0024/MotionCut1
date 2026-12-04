@@ -1527,6 +1527,7 @@ class MotionCutTest {
             listOf(
                 com.example.ui.components.EditorDockOption.ADD,
                 com.example.ui.components.EditorDockOption.CLIP_SPLIT,
+                com.example.ui.components.EditorDockOption.CLIP_TRANSFORM,
                 com.example.ui.components.EditorDockOption.CLIP_LAYER_UP,
                 com.example.ui.components.EditorDockOption.CLIP_VOLUME,
                 com.example.ui.components.EditorDockOption.CLIP_ANIMATIONS,
@@ -1546,6 +1547,7 @@ class MotionCutTest {
         )
 
         val tabLabels = com.example.ui.EditorToolTab.entries.map { it.label }
+        assertTrue(tabLabels.contains("Transform"))
         assertFalse(tabLabels.contains("FX Stack"))
         assertFalse(tabLabels.contains("Masking"))
         assertFalse(tabLabels.contains("Text Studio"))
@@ -3374,6 +3376,242 @@ class MotionCutTest {
         )
 
         pipeline.release()
+    }
+
+    @Test
+    fun testMoveTransformValuesSkewPerspectiveZAndSerialization() {
+        val repo = ProjectRepository()
+        val clip = com.example.model.ClipItem(
+            id = "transform_pad_clip",
+            trackId = "",
+            title = "SubjectCutout.png",
+            type = com.example.model.ClipType.VIDEO_SAMPLE,
+            startTimeMs = 0L,
+            durationMs = 4000L
+        )
+        repo.createNewProject(
+            com.example.model.Project(
+                id = "proj_transform",
+                title = "Transform Test",
+                tracks = listOf(
+                    com.example.model.Track(
+                        id = "track_main",
+                        name = "Main Track",
+                        type = com.example.model.TrackType.MAIN_VIDEO,
+                        clips = listOf(clip.copy(trackId = "track_main"))
+                    )
+                )
+            )
+        )
+
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+        vm.selectClip("transform_pad_clip")
+        vm.setToolTab(com.example.ui.EditorToolTab.TRANSFORM)
+        assertEquals(com.example.ui.EditorToolTab.TRANSFORM, vm.activeToolTab.value)
+
+        // Move (X, Y, Z) + perspective scale helper
+        vm.seek(0L)
+        vm.setMovePosition(125f, -64f, 180f)
+        val afterMove = repo.currentProject.value.findClip("transform_pad_clip")!!
+        assertEquals(125f, afterMove.baseTransform.positionX, 0.01f)
+        assertEquals(-64f, afterMove.baseTransform.positionY, 0.01f)
+        assertEquals(180f, afterMove.baseTransform.positionZ, 0.01f)
+        assertTrue(KeyframeEvaluator.perspectiveScaleForZ(180f) > 1.15f)
+        assertTrue(KeyframeEvaluator.perspectiveScaleForZ(-180f) < 0.9f)
+
+        // Rotation + non-uniform Scale X/Y + Skew X/Y
+        vm.setRotationValue(-32.5f)
+        vm.setScaleValues(1.75f, 0.85f)
+        vm.setSkewValues(22f, -14f)
+
+        val eval = KeyframeEvaluator.evaluateClipTransform(
+            repo.currentProject.value.findClip("transform_pad_clip")!!,
+            0L
+        )
+        assertEquals(-32.5f, eval.rotation, 0.01f)
+        assertEquals(1.75f, eval.scaleX, 0.01f)
+        assertEquals(0.85f, eval.scaleY, 0.01f)
+        assertEquals(22f, eval.skewX, 0.01f)
+        assertEquals(-14f, eval.skewY, 0.01f)
+
+        // Toggle keyframes for all 4 TransformPadModes at t = 0 and interpolate at t = 2000ms
+        vm.toggleTransformPadKeyframe(com.example.ui.components.TransformPadMode.MOVE)
+        vm.toggleTransformPadKeyframe(com.example.ui.components.TransformPadMode.ROTATE)
+        vm.toggleTransformPadKeyframe(com.example.ui.components.TransformPadMode.SCALE)
+        vm.toggleTransformPadKeyframe(com.example.ui.components.TransformPadMode.SKEW)
+
+        vm.seek(2000L)
+        vm.setMovePosition(25f, 36f, 0f)
+        vm.setRotationValue(32.5f)
+        vm.setScaleValues(1.25f, 1.35f)
+        vm.setSkewValues(-10f, 6f)
+
+        val midEval = KeyframeEvaluator.evaluateClipTransform(
+            repo.currentProject.value.findClip("transform_pad_clip")!!,
+            1000L
+        )
+        assertEquals(75f, midEval.positionX, 2f)
+        assertEquals(-14f, midEval.positionY, 2f)
+        assertEquals(90f, midEval.positionZ, 2f)
+        assertEquals(0f, midEval.rotation, 2f)
+        assertEquals(1.50f, midEval.scaleX, 0.05f)
+        assertEquals(1.10f, midEval.scaleY, 0.05f)
+        assertEquals(6f, midEval.skewX, 1.5f)
+        assertEquals(-4f, midEval.skewY, 1.5f)
+
+        // JSON codec round-trip preserves positionZ, scaleX, scaleY, skewX, skewY
+        val json = com.example.data.local.ProjectJsonCodec.encode(repo.currentProject.value)
+        val decoded = com.example.data.local.ProjectJsonCodec.decode(json)!!
+        val decodedClip = decoded.findClip("transform_pad_clip")!!
+        val decodedMid = KeyframeEvaluator.evaluateClipTransform(decodedClip, 1000L)
+        assertEquals(midEval.positionZ, decodedMid.positionZ, 0.01f)
+        assertEquals(midEval.scaleX, decodedMid.scaleX, 0.01f)
+        assertEquals(midEval.scaleY, decodedMid.scaleY, 0.01f)
+        assertEquals(midEval.skewX, decodedMid.skewX, 0.01f)
+        assertEquals(midEval.skewY, decodedMid.skewY, 0.01f)
+
+        // Reset modes at t = 2000ms
+        vm.resetTransformPadMode(com.example.ui.components.TransformPadMode.SKEW)
+        vm.resetTransformPadMode(com.example.ui.components.TransformPadMode.SCALE)
+        val afterReset = KeyframeEvaluator.evaluateClipTransform(
+            repo.currentProject.value.findClip("transform_pad_clip")!!,
+            2000L
+        )
+        assertEquals(0f, afterReset.skewX, 0.01f)
+        assertEquals(0f, afterReset.skewY, 0.01f)
+        assertEquals(1.0f, afterReset.scaleX, 0.01f)
+        assertEquals(1.0f, afterReset.scaleY, 0.01f)
+    }
+
+    @Test
+    fun testRapidLayerDragAtomicDeltasLiveGlSyncAndPanMapping() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = ProjectRepository()
+        val clip = com.example.model.ClipItem(
+            id = "drag_clip",
+            trackId = "t_main",
+            title = "Layer",
+            type = com.example.model.ClipType.VIDEO_SAMPLE,
+            startTimeMs = 0L,
+            durationMs = 4000L
+        )
+        val nullRig = com.example.model.ClipItem(
+            id = "parent_null",
+            trackId = "t_null",
+            title = "Parent Null",
+            type = com.example.model.ClipType.NULL_OBJECT,
+            startTimeMs = 0L,
+            durationMs = 4000L,
+            baseTransform = com.example.model.TransformState(rotation = 90f, scaleX = 2.0f, scaleY = 1.0f),
+            nullConfig = com.example.model.NullConfig()
+        )
+        val cameraClip = com.example.model.ClipItem(
+            id = "cam_rig",
+            trackId = "t_null",
+            title = "Camera",
+            type = com.example.model.ClipType.CAMERA,
+            startTimeMs = 0L,
+            durationMs = 4000L,
+            cameraConfig = com.example.model.CameraConfig(zoom = 2.0f, rollDegrees = 90f, isActive = true)
+        )
+        val childClip = clip.copy(id = "child_clip", parentClipId = "parent_null")
+        repo.createNewProject(
+            com.example.model.Project(
+                id = "drag_proj",
+                title = "Drag Sync",
+                tracks = listOf(
+                    com.example.model.Track(
+                        id = "t_main",
+                        name = "Main Track",
+                        type = com.example.model.TrackType.MAIN_VIDEO,
+                        clips = listOf(clip, childClip)
+                    ),
+                    com.example.model.Track(
+                        id = "t_null",
+                        name = "Rig Track",
+                        type = com.example.model.TrackType.OVERLAY,
+                        clips = listOf(nullRig, cameraClip)
+                    )
+                )
+            )
+        )
+
+        val vm = com.example.ui.EditorViewModel(repository = repo)
+        vm.selectClip("drag_clip")
+        vm.seek(0L)
+
+        // 1. Rapid sequential atomic deltas (simulating multiple pointer events within one frame)
+        repeat(25) {
+            vm.adjustMoveDelta(4.5f, -3.0f, 2.0f)
+            vm.adjustRotationDelta(3.0f)
+            vm.adjustScaleFactor(1.02f, 1.01f, linked = false)
+            vm.adjustSkewDelta(0.8f, -0.4f)
+        }
+        val evalAfterBase = KeyframeEvaluator.evaluateClipTransform(
+            repo.currentProject.value.findClip("drag_clip")!!,
+            0L
+        )
+        assertEquals(112.5f, evalAfterBase.positionX, 0.05f)
+        assertEquals(-75.0f, evalAfterBase.positionY, 0.05f)
+        assertEquals(50.0f, evalAfterBase.positionZ, 0.05f)
+        assertEquals(75.0f, evalAfterBase.rotation, 0.05f)
+        assertEquals(Math.pow(1.02, 25.0).toFloat(), evalAfterBase.scaleX, 0.01f)
+        assertEquals(Math.pow(1.01, 25.0).toFloat(), evalAfterBase.scaleY, 0.01f)
+        assertEquals(20.0f, evalAfterBase.skewX, 0.05f)
+        assertEquals(-10.0f, evalAfterBase.skewY, 0.05f)
+
+        // Also verify atomic deltas when keyframes are active at the playhead
+        vm.toggleTransformPadKeyframe(com.example.ui.components.TransformPadMode.MOVE)
+        vm.toggleTransformPadKeyframe(com.example.ui.components.TransformPadMode.ROTATE)
+        vm.seek(1000L)
+        repeat(10) {
+            vm.adjustMoveDelta(-2.0f, 5.0f, null)
+            vm.adjustRotationDelta(-1.5f)
+        }
+        val evalAt1s = KeyframeEvaluator.evaluateClipTransform(
+            repo.currentProject.value.findClip("drag_clip")!!,
+            1000L
+        )
+        assertEquals(92.5f, evalAt1s.positionX, 0.1f)
+        assertEquals(-25.0f, evalAt1s.positionY, 0.1f)
+        assertEquals(60.0f, evalAt1s.rotation, 0.1f)
+
+        // 2. Verify paused GpuTimelineRenderer live scene submission & base-pass gating
+        val pipeline = com.example.engine.gpu.HardwareRenderPipeline()
+        val renderer = com.example.engine.gpu.GpuTimelineRenderer(
+            context = context,
+            pipeline = pipeline,
+            useProxiesProvider = { false },
+            currentTimeMsProvider = { 1000L }
+        )
+        renderer.submitLiveScene(
+            project = repo.currentProject.value,
+            selectedClipId = "drag_clip",
+            isPlaying = false,
+            renderGlBasePass = false
+        )
+        renderer.onDrawFrame(null)
+        renderer.submitLiveScene(
+            project = repo.currentProject.value,
+            selectedClipId = "drag_clip",
+            isPlaying = false,
+            renderGlBasePass = true
+        )
+        renderer.onDrawFrame(null)
+        renderer.releaseOnGlThread()
+
+        // 3. Verify inverse screen-to-local pan mapping compensates for camera zoom/roll + parent Null rig
+        // Camera zoom = 2, roll = +90deg: viewport (40, 0) -> after invZoom (20, 0) -> after rot(+90deg): (0, 20).
+        // Parent Null rot = +90deg, scaleX = 2, scaleY = 1: unrotate(-90deg) -> (20, 0) -> div scale (2, 1) -> (10, 0).
+        val (localDx, localDy) = com.example.ui.components.mapViewportPanToClipLocalDelta(
+            project = repo.currentProject.value,
+            clipId = "child_clip",
+            currentTimeMs = 0L,
+            panX = 40f,
+            panY = 0f
+        )
+        assertEquals(10.0f, localDx, 0.05f)
+        assertEquals(0.0f, localDy, 0.05f)
     }
 }
 

@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -103,6 +105,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.tan
 
@@ -156,6 +159,13 @@ fun VideoMonitorCanvas(
         }
     }
 
+    val latestProject by rememberUpdatedState(project)
+    val latestSelectedClipId by rememberUpdatedState(selectedClipId)
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestPlaybackSpeed by rememberUpdatedState(playbackSpeed)
+    val latestLookupTransform by rememberUpdatedState(lookupTransform)
+    val latestOnUpdateClipTransform by rememberUpdatedState(onUpdateClipTransform)
+
     // Bounded TextLayoutResult cache to avoid redundant text measurement at 60fps
     val textLayoutCache = remember { mutableMapOf<String, TextLayoutResult>() }
 
@@ -164,28 +174,55 @@ fun VideoMonitorCanvas(
     var viewportPan by remember { mutableStateOf(Offset.Zero) }
     var isInspectZoomMode by remember { mutableStateOf(false) }
 
-    // Resolution-capped drawables via HardwareRenderPipeline
-    val clipBitmaps = remember(project, previewRenderScale) {
+    val resourceAssetIds = remember(project) {
+        project.tracks
+            .asSequence()
+            .flatMap { it.clips.asSequence() }
+            .mapNotNull { it.assetResId }
+            .distinct()
+            .toList()
+    }
+
+    // Resolution-capped drawables via HardwareRenderPipeline (never rebuild on transform-only drags)
+    val clipBitmaps = remember(resourceAssetIds, previewRenderScale) {
         val map = mutableMapOf<Int, ImageBitmap>()
-        project.tracks.forEach { track ->
-            track.clips.forEach { clip ->
-                clip.assetResId?.let { resId ->
-                    if (!map.containsKey(resId)) {
-                        activePipeline.decodeResourceScaled(context, resId, previewRenderScale)?.let { bmp ->
-                            map[resId] = bmp
-                        }
-                    }
-                }
+        resourceAssetIds.forEach { resId ->
+            activePipeline.decodeResourceScaled(context, resId, previewRenderScale)?.let { bmp ->
+                map[resId] = bmp
             }
         }
         map
     }
 
-    // Background texture/GIF preloader (runs strictly on IO without recomposing root UI)
+    // Background texture/GIF preloader (runs strictly on IO without cancelling on transform edits)
     var frameRevision by remember { mutableIntStateOf(0) }
     var glPair by remember { mutableStateOf<Pair<GLTextureView, GpuTimelineRenderer>?>(null) }
+    var lastGlBasePassEnabled by remember { mutableStateOf<Boolean?>(null) }
 
-    val hasPreloadableMedia = remember(project) {
+    val mediaPreloadSignature = remember(project) {
+        buildString {
+            project.tracks.forEach { tr ->
+                append(tr.id).append(':').append(tr.isVisible).append('|')
+                if (tr.isVisible) {
+                    tr.clips.forEach { c ->
+                        append(c.id).append(':')
+                            .append(c.type.ordinal).append(':')
+                            .append(c.zOrder).append(':')
+                            .append(c.startTimeMs).append(':')
+                            .append(c.durationMs).append(':')
+                            .append(c.speed).append(':')
+                            .append(c.isReversed).append(':')
+                            .append(c.mediaUri.orEmpty()).append(':')
+                            .append(c.proxyUri.orEmpty()).append(':')
+                            .append(c.proxyStatus.ordinal).append(':')
+                            .append(c.model3dConfig?.imageUri.orEmpty()).append(';')
+                    }
+                }
+            }
+        }
+    }
+
+    val hasPreloadableMedia = remember(mediaPreloadSignature) {
         project.tracks.any { track ->
             track.isVisible && track.clips.any { c ->
                 !c.mediaUri.isNullOrBlank() || !c.model3dConfig?.imageUri.isNullOrBlank()
@@ -193,44 +230,70 @@ fun VideoMonitorCanvas(
         }
     }
 
-    LaunchedEffect(
-        activePipeline,
-        project,
-        selectedClipId,
-        previewRenderScale,
-        hardwareAccelerationEnabled,
-        ramPreviewEnabled,
-        activeBackend,
-        useProxies,
-        isPlaying,
-        playbackSpeed,
-        hasPreloadableMedia,
-        glPair
-    ) {
-        val submitPlanAndPreload: suspend (Long) -> Unit = { tMs ->
-            val plan = activePipeline.buildFramePlan(
+    // Synchronously push transform/project changes to GL on UI commit (never cancelled by LaunchedEffect)
+    SideEffect {
+        val pair = glPair
+        if (pair != null && hardwareAccelerationEnabled) {
+            val (glView, renderer) = pair
+            val tMs = currentTimeMsProvider()
+            val curPlan = activePipeline.buildFramePlan(
                 project = project,
                 currentTimeMs = tMs,
                 selectedClipId = selectedClipId,
                 cachedTransformLookup = if (lookupTransform != null) { cid -> lookupTransform(tMs, cid) } else null
             )
-            glPair?.let { (glView, renderer) ->
-                renderer.submitFramePlan(
-                    plan = plan,
-                    isPlaying = isPlaying,
-                    playbackSpeed = playbackSpeed,
-                    project = project,
-                    selectedClipId = selectedClipId,
-                    cachedTransformLookup = lookupTransform
-                )
+            val composeOwnsBasePass = canComposeRenderBasePass(
+                isPlaying = isPlaying,
+                framePlan = curPlan,
+                activePipeline = activePipeline,
+                useProxies = useProxies,
+                previewScale = previewRenderScale,
+                clipBitmaps = clipBitmaps
+            )
+            val needsGlBasePass = !composeOwnsBasePass
+            renderer.submitLiveScene(
+                project = project,
+                selectedClipId = selectedClipId,
+                isPlaying = isPlaying,
+                playbackSpeed = playbackSpeed,
+                cachedTransformLookup = lookupTransform,
+                renderGlBasePass = needsGlBasePass
+            )
+            if (needsGlBasePass || lastGlBasePassEnabled != false) {
                 glView.requestRenderIfIdle()
             }
+            lastGlBasePassEnabled = needsGlBasePass
+        } else {
+            lastGlBasePassEnabled = null
+        }
+    }
+
+    LaunchedEffect(
+        activePipeline,
+        mediaPreloadSignature,
+        previewRenderScale,
+        hardwareAccelerationEnabled,
+        useProxies,
+        isPlaying,
+        hasPreloadableMedia,
+        glPair
+    ) {
+        val preloadAt: suspend (Long) -> Unit = { tMs ->
+            val proj = latestProject
+            val selId = latestSelectedClipId
+            val lookup = latestLookupTransform
+            val plan = activePipeline.buildFramePlan(
+                project = proj,
+                currentTimeMs = tMs,
+                selectedClipId = selId,
+                cachedTransformLookup = if (lookup != null) { cid -> lookup(tMs, cid) } else null
+            )
             if (hasPreloadableMedia) {
                 val loaded = activePipeline.preloadFramesForPlan(
                     context = context,
                     plan = plan,
-                    useProxies = useProxies,
-                    isPlaying = isPlaying
+                    useProxies = latestUseProxies,
+                    isPlaying = latestIsPlaying
                 )
                 if (loaded > 0) {
                     glPair?.first?.requestRenderIfIdle()
@@ -240,15 +303,16 @@ fun VideoMonitorCanvas(
         }
 
         if (isPlaying) {
-            submitPlanAndPreload(currentTimeMsProvider())
+            preloadAt(currentTimeMsProvider())
             if (hasPreloadableMedia) {
                 // Warm-decode any animated GIFs in the project on IO once so VSync GL never pops blank
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     val scale = activePipeline.previewRenderScale.value
-                    for (track in project.tracks) {
+                    val proj = latestProject
+                    for (track in proj.tracks) {
                         if (!track.isVisible) continue
                         for (clip in track.clips) {
-                            val u = if (useProxies && clip.proxyStatus == ProxyStatus.READY && !clip.proxyUri.isNullOrBlank()) {
+                            val u = if (latestUseProxies && clip.proxyStatus == ProxyStatus.READY && !clip.proxyUri.isNullOrBlank()) {
                                 clip.proxyUri
                             } else {
                                 clip.mediaUri
@@ -270,16 +334,19 @@ fun VideoMonitorCanvas(
                 while (true) {
                     delay(120L)
                     val tNow = currentTimeMsProvider()
+                    val proj = latestProject
+                    val selId = latestSelectedClipId
+                    val lookup = latestLookupTransform
                     val planNow = activePipeline.buildFramePlan(
-                        project = project,
+                        project = proj,
                         currentTimeMs = tNow,
-                        selectedClipId = selectedClipId,
-                        cachedTransformLookup = if (lookupTransform != null) { cid -> lookupTransform(tNow, cid) } else null
+                        selectedClipId = selId,
+                        cachedTransformLookup = if (lookup != null) { cid -> lookup(tNow, cid) } else null
                     )
                     val loaded = activePipeline.preloadFramesForPlan(
                         context = context,
                         plan = planNow,
-                        useProxies = useProxies,
+                        useProxies = latestUseProxies,
                         isPlaying = true
                     )
                     if (loaded > 0) {
@@ -291,10 +358,75 @@ fun VideoMonitorCanvas(
         } else {
             if (currentTimeMsFlow != null) {
                 currentTimeMsFlow.collect { tMs ->
-                    submitPlanAndPreload(tMs)
+                    val proj = latestProject
+                    val selId = latestSelectedClipId
+                    val lookup = latestLookupTransform
+                    val plan = activePipeline.buildFramePlan(
+                        project = proj,
+                        currentTimeMs = tMs,
+                        selectedClipId = selId,
+                        cachedTransformLookup = if (lookup != null) { cid -> lookup(tMs, cid) } else null
+                    )
+                    val composeOwnsBasePass = canComposeRenderBasePass(
+                        isPlaying = false,
+                        framePlan = plan,
+                        activePipeline = activePipeline,
+                        useProxies = latestUseProxies,
+                        previewScale = previewRenderScale,
+                        clipBitmaps = clipBitmaps
+                    )
+                    val needsGlBasePass = !composeOwnsBasePass
+                    glPair?.let { (glView, renderer) ->
+                        renderer.submitFramePlan(
+                            plan = plan,
+                            isPlaying = false,
+                            playbackSpeed = latestPlaybackSpeed,
+                            project = proj,
+                            selectedClipId = selId,
+                            cachedTransformLookup = lookup,
+                            renderGlBasePass = needsGlBasePass
+                        )
+                        if (needsGlBasePass || lastGlBasePassEnabled != false) {
+                            glView.requestRenderIfIdle()
+                        }
+                        lastGlBasePassEnabled = needsGlBasePass
+                    }
+                    if (hasPreloadableMedia) {
+                        val loaded = activePipeline.preloadFramesForPlan(
+                            context = context,
+                            plan = plan,
+                            useProxies = latestUseProxies,
+                            isPlaying = false
+                        )
+                        if (loaded > 0) {
+                            val composeOwnsAfterLoad = canComposeRenderBasePass(
+                                isPlaying = false,
+                                framePlan = plan,
+                                activePipeline = activePipeline,
+                                useProxies = latestUseProxies,
+                                previewScale = previewRenderScale,
+                                clipBitmaps = clipBitmaps
+                            )
+                            val needsGlAfterLoad = !composeOwnsAfterLoad
+                            glPair?.let { (glView, renderer) ->
+                                renderer.submitFramePlan(
+                                    plan = plan,
+                                    isPlaying = false,
+                                    playbackSpeed = latestPlaybackSpeed,
+                                    project = proj,
+                                    selectedClipId = selId,
+                                    cachedTransformLookup = lookup,
+                                    renderGlBasePass = needsGlAfterLoad
+                                )
+                                glView.requestRenderIfIdle()
+                                lastGlBasePassEnabled = needsGlAfterLoad
+                            }
+                            frameRevision++
+                        }
+                    }
                 }
             } else {
-                submitPlanAndPreload(currentTimeMs)
+                preloadAt(currentTimeMs)
             }
         }
     }
@@ -332,10 +464,17 @@ fun VideoMonitorCanvas(
                                 Offset.Zero
                             }
                         } else {
-                            onUpdateClipTransform(
+                            val (localDx, localDy) = mapViewportPanToClipLocalDelta(
+                                project = latestProject,
+                                clipId = selectedClipId,
+                                currentTimeMs = currentTimeMsProvider(),
+                                panX = pan.x,
+                                panY = pan.y
+                            )
+                            latestOnUpdateClipTransform(
                                 selectedClipId,
-                                pan.x,
-                                pan.y,
+                                localDx,
+                                localDy,
                                 zoom,
                                 rotation
                             )
@@ -410,13 +549,22 @@ fun VideoMonitorCanvas(
                                 selectedClipId = selectedClipId,
                                 cachedTransformLookup = if (lookupTransform != null) { cid -> lookupTransform(tMs, cid) } else null
                             )
+                            val composeOwnsBasePass = canComposeRenderBasePass(
+                                isPlaying = isPlaying,
+                                framePlan = initPlan,
+                                activePipeline = activePipeline,
+                                useProxies = useProxies,
+                                previewScale = previewRenderScale,
+                                clipBitmaps = clipBitmaps
+                            )
                             r.submitFramePlan(
                                 plan = initPlan,
                                 isPlaying = isPlaying,
                                 playbackSpeed = playbackSpeed,
                                 project = project,
                                 selectedClipId = selectedClipId,
-                                cachedTransformLookup = lookupTransform
+                                cachedTransformLookup = lookupTransform,
+                                renderGlBasePass = !composeOwnsBasePass
                             )
                         }
                         glView.setRenderer(renderer)
@@ -425,7 +573,7 @@ fun VideoMonitorCanvas(
                         glView
                     },
                     update = { _ ->
-                        // Render scheduling handled via Choreographer VSync loop & submitFramePlan
+                        // Synchronous live scene sync handled via SideEffect + Choreographer VSync
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -517,7 +665,16 @@ fun VideoMonitorCanvas(
                     val canvasW = size.width
                     val canvasH = size.height
 
-                    val glHandlesBasePass = hardwareAccelerationEnabled &&
+                    val composeOwnsBasePass = canComposeRenderBasePass(
+                        isPlaying = isPlaying,
+                        framePlan = framePlan,
+                        activePipeline = activePipeline,
+                        useProxies = useProxies,
+                        previewScale = previewRenderScale,
+                        clipBitmaps = clipBitmaps
+                    )
+                    val glHandlesBasePass = !composeOwnsBasePass &&
+                        hardwareAccelerationEnabled &&
                         activeBackend == HardwareBackend.GLES20_GPU &&
                         framePlan.layers.any { it.isRenderableByGlBasePass }
 
@@ -601,26 +758,40 @@ fun VideoMonitorCanvas(
                                         top = centerY - layer.motionBlurVelDy * frac * clip.motionBlur.intensity + transform.pivotY
                                     ) {
                                         rotate(degrees = transform.rotation) {
-                                            scale(scaleX = effScaleX, scaleY = effScaleY) {
-                                                translate(left = -transform.pivotX, top = -transform.pivotY) {
-                                                    clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
-                                                        drawClipLayerContent(
-                                                            context = context,
-                                                            clip = clip,
-                                                            currentTimeMs = drawTimeMs,
-                                                            sourceTimeMs = layer.sourceTimeMs,
-                                                            canvasW = canvasW,
-                                                            canvasH = canvasH,
-                                                            clipBitmaps = clipBitmaps,
-                                                            activePipeline = activePipeline,
-                                                            previewScale = previewRenderScale,
-                                                            clipColorFilter = clipColorFilter,
-                                                            transform = ghostT,
-                                                            textMeasurer = textMeasurer,
-                                                            textLayoutCache = textLayoutCache,
-                                                            useProxies = useProxies
-                                                        )
+                                            val hasSkew = abs(transform.skewX) > 0.01f || abs(transform.skewY) > 0.01f
+                                            if (hasSkew) {
+                                                drawContext.canvas.nativeCanvas.save()
+                                                drawContext.canvas.nativeCanvas.skew(
+                                                    tan(Math.toRadians(transform.skewX.toDouble())).toFloat(),
+                                                    tan(Math.toRadians(transform.skewY.toDouble())).toFloat()
+                                                )
+                                            }
+                                            try {
+                                                scale(scaleX = effScaleX, scaleY = effScaleY) {
+                                                    translate(left = -transform.pivotX, top = -transform.pivotY) {
+                                                        clipRect(-bw / 2f, -bh / 2f, -bw / 2f + bw * wipeFraction, bh / 2f) {
+                                                            drawClipLayerContent(
+                                                                context = context,
+                                                                clip = clip,
+                                                                currentTimeMs = drawTimeMs,
+                                                                sourceTimeMs = layer.sourceTimeMs,
+                                                                canvasW = canvasW,
+                                                                canvasH = canvasH,
+                                                                clipBitmaps = clipBitmaps,
+                                                                activePipeline = activePipeline,
+                                                                previewScale = previewRenderScale,
+                                                                clipColorFilter = clipColorFilter,
+                                                                transform = ghostT,
+                                                                textMeasurer = textMeasurer,
+                                                                textLayoutCache = textLayoutCache,
+                                                                useProxies = useProxies
+                                                            )
+                                                        }
                                                     }
+                                                }
+                                            } finally {
+                                                if (hasSkew) {
+                                                    drawContext.canvas.nativeCanvas.restore()
                                                 }
                                             }
                                         }
@@ -628,12 +799,21 @@ fun VideoMonitorCanvas(
                                 }
                             }
 
-                            // Main layer render with Pivot-anchored rotation/scale + BlendMode layer
+                            // Main layer render with Pivot-anchored rotation/skew/scale + BlendMode layer
                             translate(
                                 left = centerX + transform.pivotX,
                                 top = centerY + transform.pivotY
                             ) {
                                 rotate(degrees = transform.rotation) {
+                                    val hasSkew = abs(transform.skewX) > 0.01f || abs(transform.skewY) > 0.01f
+                                    if (hasSkew) {
+                                        drawContext.canvas.nativeCanvas.save()
+                                        drawContext.canvas.nativeCanvas.skew(
+                                            tan(Math.toRadians(transform.skewX.toDouble())).toFloat(),
+                                            tan(Math.toRadians(transform.skewY.toDouble())).toFloat()
+                                        )
+                                    }
+                                    try {
                                     scale(scaleX = effScaleX, scaleY = effScaleY) {
                                         translate(left = -transform.pivotX, top = -transform.pivotY) {
                                             if (!skipDrawBecauseGlRendered) {
@@ -816,6 +996,11 @@ fun VideoMonitorCanvas(
                                             }
                                         }
                                     }
+                                    } finally {
+                                        if (hasSkew) {
+                                            drawContext.canvas.nativeCanvas.restore()
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -994,6 +1179,91 @@ fun VideoMonitorCanvas(
             }
         }
     }
+}
+
+private fun canComposeRenderBasePass(
+    isPlaying: Boolean,
+    framePlan: com.example.engine.gpu.RenderFramePlan,
+    activePipeline: HardwareRenderPipeline,
+    useProxies: Boolean,
+    previewScale: PreviewRenderScale,
+    clipBitmaps: Map<Int, ImageBitmap>
+): Boolean {
+    if (isPlaying) return false
+    for (layer in framePlan.layers) {
+        if (!layer.isRenderableByGlBasePass) continue
+        val clip = layer.clip
+        if (clip.type == ClipType.VIDEO_SAMPLE && (!clip.mediaUri.isNullOrBlank() || clip.assetResId != null)) {
+            val bmp = activePipeline.getFrameImageBitmapForClip(
+                clip = clip,
+                sourceTimeMs = layer.sourceTimeMs,
+                useProxies = useProxies,
+                previewScale = previewScale,
+                resourceBitmaps = clipBitmaps
+            )
+            if (bmp == null) return false
+        }
+    }
+    return true
+}
+
+internal fun mapViewportPanToClipLocalDelta(
+    project: Project,
+    clipId: String,
+    currentTimeMs: Long,
+    panX: Float,
+    panY: Float
+): Pair<Float, Float> {
+    var dx = panX
+    var dy = panY
+
+    val cam = KeyframeEvaluator.evaluateActiveCameraTransform(project, currentTimeMs)
+    if (cam.isActive) {
+        val invZoom = 1f / cam.zoom.coerceAtLeast(0.05f)
+        dx *= invZoom
+        dy *= invZoom
+        if (abs(cam.rollDegrees) > 0.01f) {
+            val rad = Math.toRadians(cam.rollDegrees.toDouble())
+            val cosR = cos(rad).toFloat()
+            val sinR = sin(rad).toFloat()
+            val rx = dx * cosR - dy * sinR
+            val ry = dx * sinR + dy * cosR
+            dx = rx
+            dy = ry
+        }
+    }
+
+    val clip = project.findClip(clipId) ?: return dx to dy
+    val chain = mutableListOf<ClipItem>()
+    val visited = mutableSetOf(clip.id)
+    var cursorParentId = clip.parentClipId
+    while (!cursorParentId.isNullOrBlank() && chain.size < 16) {
+        if (!visited.add(cursorParentId)) break
+        val parent = project.findClip(cursorParentId) ?: break
+        chain.add(parent)
+        cursorParentId = parent.parentClipId
+    }
+    for (i in chain.indices.reversed()) {
+        val parent = chain[i]
+        val pt = KeyframeEvaluator.evaluateClipTransform(parent, currentTimeMs)
+        val nullCfg = parent.nullConfig ?: NullConfig()
+        val w = nullCfg.influence.coerceIn(0f, 2f)
+        val pRot = if (nullCfg.inheritRotation) pt.rotation * w else 0f
+        if (abs(pRot) > 0.01f) {
+            val rad = Math.toRadians(-pRot.toDouble())
+            val cosR = cos(rad).toFloat()
+            val sinR = sin(rad).toFloat()
+            val rx = dx * cosR - dy * sinR
+            val ry = dx * sinR + dy * cosR
+            dx = rx
+            dy = ry
+        }
+        val pScaleX = if (nullCfg.inheritScale) (1f + (pt.scaleX - 1f) * w) else 1f
+        val pScaleY = if (nullCfg.inheritScale) (1f + (pt.scaleY - 1f) * w) else 1f
+        dx /= if (abs(pScaleX) < 0.01f) 0.01f else pScaleX
+        dy /= if (abs(pScaleY) < 0.01f) 0.01f else pScaleY
+    }
+    return dx to dy
 }
 
 private fun resolveComposeBlendMode(clip: ClipItem): BlendMode {

@@ -90,6 +90,7 @@ import kotlin.math.roundToInt
 
 enum class EditorToolTab(val label: String) {
     TIMELINE("Timeline"),
+    TRANSFORM("Transform"),
     KEYFRAMES("Keyframe Graph"),
     SPEED("Speed"),
     CAMERA_TRACK("Tracker"),
@@ -1057,10 +1058,120 @@ class EditorViewModel(
         syncCurrentProjectToCloud()
     }
 
-    fun setMovePosition(posX: Float, posY: Float) {
+    fun setMovePosition(posX: Float, posY: Float, posZ: Float? = null) {
         val clipId = resolveTargetClipId() ?: return
         _selectedClipId.value = clipId
-        repository.setMoveValues(clipId, playbackEngine.currentTimeMs.value, posX, posY)
+        repository.setMoveValues(clipId, playbackEngine.currentTimeMs.value, posX, posY, posZ)
+    }
+
+    fun adjustMoveDelta(deltaX: Float, deltaY: Float, deltaZ: Float? = null) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        repository.adjustMoveDelta(clipId, playbackEngine.currentTimeMs.value, deltaX, deltaY, deltaZ)
+    }
+
+    fun setRotationValue(degrees: Float) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        repository.setKeyframeValue(
+            clipId = clipId,
+            property = AnimatableProperty.ROTATION,
+            playheadTimeMs = playbackEngine.currentTimeMs.value,
+            newValue = degrees,
+            autoCreateIfTrackExists = true
+        )
+    }
+
+    fun adjustRotationDelta(deltaDegrees: Float) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        repository.adjustRotationDelta(clipId, playbackEngine.currentTimeMs.value, deltaDegrees)
+    }
+
+    fun setScaleValues(scaleX: Float, scaleY: Float) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        repository.setScaleValues(clipId, playbackEngine.currentTimeMs.value, scaleX, scaleY)
+    }
+
+    fun adjustScaleFactor(factorX: Float, factorY: Float, linked: Boolean) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        repository.adjustScaleFactor(clipId, playbackEngine.currentTimeMs.value, factorX, factorY, linked)
+    }
+
+    fun setSkewValues(skewX: Float, skewY: Float) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        repository.setSkewValues(clipId, playbackEngine.currentTimeMs.value, skewX, skewY)
+    }
+
+    fun adjustSkewDelta(deltaSkewX: Float, deltaSkewY: Float) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        repository.adjustSkewDelta(clipId, playbackEngine.currentTimeMs.value, deltaSkewX, deltaSkewY)
+    }
+
+    fun toggleTransformPadKeyframe(mode: com.example.ui.components.TransformPadMode) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        val clip = currentProject.value.findClip(clipId) ?: return
+        val curTime = playbackEngine.currentTimeMs.value
+        val eval = KeyframeEvaluator.evaluateClipTransform(clip, curTime)
+        when (mode) {
+            com.example.ui.components.TransformPadMode.MOVE -> {
+                _activeProperty.value = AnimatableProperty.POSITION_X
+                val added = repository.toggleMoveKeyframe(clipId, curTime, eval.positionX, eval.positionY)
+                if (kotlin.math.abs(eval.positionZ) > 0.01f || clip.hasKeyframeAt(AnimatableProperty.POSITION_Z, curTime)) {
+                    repository.toggleKeyframe(clipId, AnimatableProperty.POSITION_Z, curTime, eval.positionZ)
+                }
+                _undoToastMessage.value = if (added) "Added Move keyframe" else "Removed Move keyframe"
+                syncCurrentProjectToCloud()
+            }
+            com.example.ui.components.TransformPadMode.ROTATE -> toggleKeyframeForProperty(AnimatableProperty.ROTATION)
+            com.example.ui.components.TransformPadMode.SCALE -> {
+                _activeProperty.value = AnimatableProperty.SCALE
+                val wasPresent = clip.hasKeyframeAt(AnimatableProperty.SCALE, curTime) ||
+                    clip.hasKeyframeAt(AnimatableProperty.SCALE_Y, curTime)
+                repository.toggleKeyframe(clipId, AnimatableProperty.SCALE, curTime, eval.scaleX)
+                if (kotlin.math.abs(eval.scaleY - eval.scaleX) > 0.005f || clip.hasKeyframeAt(AnimatableProperty.SCALE_Y, curTime)) {
+                    repository.toggleKeyframe(clipId, AnimatableProperty.SCALE_Y, curTime, eval.scaleY)
+                }
+                _undoToastMessage.value = if (wasPresent) "Removed Scale keyframe" else "Added Scale keyframe"
+                syncCurrentProjectToCloud()
+            }
+            com.example.ui.components.TransformPadMode.SKEW -> {
+                _activeProperty.value = AnimatableProperty.SKEW_X
+                val added = repository.toggleSkewKeyframe(clipId, curTime, eval.skewX, eval.skewY)
+                _undoToastMessage.value = if (added) "Added Transform skew keyframe" else "Removed Transform skew keyframe"
+                syncCurrentProjectToCloud()
+            }
+        }
+    }
+
+    fun resetTransformPadMode(mode: com.example.ui.components.TransformPadMode) {
+        val clipId = resolveTargetClipId() ?: return
+        _selectedClipId.value = clipId
+        val curTime = playbackEngine.currentTimeMs.value
+        when (mode) {
+            com.example.ui.components.TransformPadMode.MOVE -> {
+                repository.setMoveValues(clipId, curTime, 0f, 0f, 0f)
+                _undoToastMessage.value = "Reset Move (X, Y, Z)"
+            }
+            com.example.ui.components.TransformPadMode.ROTATE -> {
+                repository.setKeyframeValue(clipId, AnimatableProperty.ROTATION, curTime, 0f)
+                _undoToastMessage.value = "Reset Rotation"
+            }
+            com.example.ui.components.TransformPadMode.SCALE -> {
+                repository.setScaleValues(clipId, curTime, 1.0f, 1.0f)
+                _undoToastMessage.value = "Reset Scale"
+            }
+            com.example.ui.components.TransformPadMode.SKEW -> {
+                repository.setSkewValues(clipId, curTime, 0f, 0f)
+                _undoToastMessage.value = "Reset Skew"
+            }
+        }
+        syncCurrentProjectToCloud()
     }
 
     fun updateMoveKeyframeEasing(relTimeMs: Long, easing: EasingType) {

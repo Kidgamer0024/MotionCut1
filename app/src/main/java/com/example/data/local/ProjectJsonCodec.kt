@@ -208,9 +208,12 @@ object ProjectJsonCodec {
         obj.put("baseTransform", JSONObject().apply {
             put("positionX", clip.baseTransform.positionX.toDouble())
             put("positionY", clip.baseTransform.positionY.toDouble())
+            put("positionZ", clip.baseTransform.positionZ.toDouble())
             put("scaleX", clip.baseTransform.scaleX.toDouble())
             put("scaleY", clip.baseTransform.scaleY.toDouble())
             put("rotation", clip.baseTransform.rotation.toDouble())
+            put("skewX", clip.baseTransform.skewX.toDouble())
+            put("skewY", clip.baseTransform.skewY.toDouble())
             put("opacity", clip.baseTransform.opacity.toDouble())
             put("pivotX", clip.baseTransform.pivotX.toDouble())
             put("pivotY", clip.baseTransform.pivotY.toDouble())
@@ -436,9 +439,12 @@ object ProjectJsonCodec {
             TransformState(
                 positionX = btObj.optDouble("positionX", 0.0).toFloat(),
                 positionY = btObj.optDouble("positionY", 0.0).toFloat(),
+                positionZ = btObj.optDouble("positionZ", 0.0).toFloat(),
                 scaleX = btObj.optDouble("scaleX", 1.0).toFloat(),
                 scaleY = btObj.optDouble("scaleY", 1.0).toFloat(),
                 rotation = btObj.optDouble("rotation", 0.0).toFloat(),
+                skewX = btObj.optDouble("skewX", 0.0).toFloat(),
+                skewY = btObj.optDouble("skewY", 0.0).toFloat(),
                 opacity = btObj.optDouble("opacity", 1.0).toFloat(),
                 pivotX = btObj.optDouble("pivotX", 0.0).toFloat(),
                 pivotY = btObj.optDouble("pivotY", 0.0).toFloat()

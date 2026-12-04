@@ -222,9 +222,13 @@ fun KeyframeGraphEditor(
             } else {
                 listOf(
                     AnimatableProperty.POSITION_X,
+                    AnimatableProperty.POSITION_Z,
                     AnimatableProperty.PIVOT_X,
                     AnimatableProperty.SCALE,
+                    AnimatableProperty.SCALE_Y,
                     AnimatableProperty.ROTATION,
+                    AnimatableProperty.SKEW_X,
+                    AnimatableProperty.SKEW_Y,
                     AnimatableProperty.OPACITY
                 )
             }

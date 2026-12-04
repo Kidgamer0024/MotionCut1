@@ -5,8 +5,12 @@ import java.util.UUID
 enum class AnimatableProperty(val displayName: String, val unit: String, val defaultValue: Float, val minVal: Float, val maxVal: Float) {
     POSITION_X("Position X", "px", 0f, -500f, 500f),
     POSITION_Y("Position Y", "px", 0f, -500f, 500f),
+    POSITION_Z("Depth Z", "z", 0f, -500f, 500f),
     SCALE("Scale", "x", 1.0f, 0.1f, 5.0f),
+    SCALE_Y("Scale Y", "x", 1.0f, 0.1f, 5.0f),
     ROTATION("Rotation", "°", 0f, -360f, 360f),
+    SKEW_X("Skew X", "°", 0f, -60f, 60f),
+    SKEW_Y("Skew Y", "°", 0f, -60f, 60f),
     OPACITY("Opacity", "%", 1.0f, 0.0f, 1.0f),
     PIVOT_X("Pivot X", "px", 0f, -500f, 500f),
     PIVOT_Y("Pivot Y", "px", 0f, -500f, 500f),

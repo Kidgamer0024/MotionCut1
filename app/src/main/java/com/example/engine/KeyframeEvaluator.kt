@@ -263,8 +263,19 @@ object KeyframeEvaluator {
         val relTime = currentTimeMs - clip.startTimeMs
         val posX = interpolate(clip.keyframeTracks[AnimatableProperty.POSITION_X], relTime, clip.baseTransform.positionX)
         val posY = interpolate(clip.keyframeTracks[AnimatableProperty.POSITION_Y], relTime, clip.baseTransform.positionY)
-        val scale = interpolate(clip.keyframeTracks[AnimatableProperty.SCALE], relTime, clip.baseTransform.scaleX)
+        val posZ = interpolate(clip.keyframeTracks[AnimatableProperty.POSITION_Z], relTime, clip.baseTransform.positionZ)
+        val scaleX = interpolate(clip.keyframeTracks[AnimatableProperty.SCALE], relTime, clip.baseTransform.scaleX)
+        val scaleYTrack = clip.keyframeTracks[AnimatableProperty.SCALE_Y]
+        val scaleY = when {
+            scaleYTrack != null && scaleYTrack.keyframes.isNotEmpty() ->
+                interpolate(scaleYTrack, relTime, clip.baseTransform.scaleY)
+            abs(clip.baseTransform.scaleY - clip.baseTransform.scaleX) > 0.001f ->
+                clip.baseTransform.scaleY
+            else -> scaleX
+        }
         val rot = interpolate(clip.keyframeTracks[AnimatableProperty.ROTATION], relTime, clip.baseTransform.rotation)
+        val skewX = interpolate(clip.keyframeTracks[AnimatableProperty.SKEW_X], relTime, clip.baseTransform.skewX)
+        val skewY = interpolate(clip.keyframeTracks[AnimatableProperty.SKEW_Y], relTime, clip.baseTransform.skewY)
         val op = interpolate(clip.keyframeTracks[AnimatableProperty.OPACITY], relTime, clip.baseTransform.opacity)
         val pivX = interpolate(clip.keyframeTracks[AnimatableProperty.PIVOT_X], relTime, clip.baseTransform.pivotX)
         val pivY = interpolate(clip.keyframeTracks[AnimatableProperty.PIVOT_Y], relTime, clip.baseTransform.pivotY)
@@ -272,13 +283,22 @@ object KeyframeEvaluator {
         return TransformState(
             positionX = posX,
             positionY = posY,
-            scaleX = scale,
-            scaleY = scale,
+            positionZ = posZ,
+            scaleX = scaleX,
+            scaleY = scaleY,
             rotation = rot,
+            skewX = skewX,
+            skewY = skewY,
             opacity = op.coerceIn(0f, 1f),
             pivotX = pivX,
             pivotY = pivY
         )
+    }
+
+    fun perspectiveScaleForZ(positionZ: Float): Float {
+        if (abs(positionZ) < 0.01f) return 1f
+        val norm = (positionZ / 900f).coerceIn(-0.85f, 0.72f)
+        return (1f / (1f - norm)).coerceIn(0.25f, 4.0f)
     }
 
     fun evaluateModel3D(clip: ClipItem, currentTimeMs: Long): Model3DConfig? {
@@ -306,8 +326,12 @@ object KeyframeEvaluator {
         return when (property) {
             AnimatableProperty.POSITION_X -> t.positionX
             AnimatableProperty.POSITION_Y -> t.positionY
+            AnimatableProperty.POSITION_Z -> t.positionZ
             AnimatableProperty.SCALE -> t.scaleX
+            AnimatableProperty.SCALE_Y -> t.scaleY
             AnimatableProperty.ROTATION -> t.rotation
+            AnimatableProperty.SKEW_X -> t.skewX
+            AnimatableProperty.SKEW_Y -> t.skewY
             AnimatableProperty.OPACITY -> t.opacity
             AnimatableProperty.PIVOT_X -> t.pivotX
             AnimatableProperty.PIVOT_Y -> t.pivotY
@@ -343,6 +367,7 @@ object KeyframeEvaluator {
 
         var x = local.positionX
         var y = local.positionY
+        var z = local.positionZ
         var scaleX = local.scaleX
         var scaleY = local.scaleY
         var rotation = local.rotation
@@ -356,6 +381,7 @@ object KeyframeEvaluator {
 
             val pPosX = if (nullCfg.inheritPosition) pt.positionX * w else 0f
             val pPosY = if (nullCfg.inheritPosition) pt.positionY * w else 0f
+            val pPosZ = if (nullCfg.inheritPosition) pt.positionZ * w else 0f
             val pScaleX = if (nullCfg.inheritScale) (1f + (pt.scaleX - 1f) * w) else 1f
             val pScaleY = if (nullCfg.inheritScale) (1f + (pt.scaleY - 1f) * w) else 1f
             val pRot = if (nullCfg.inheritRotation) pt.rotation * w else 0f
@@ -369,6 +395,7 @@ object KeyframeEvaluator {
             val sinR = sin(rad).toFloat()
             x = pivotX + (relX * cosR - relY * sinR) + pPosX
             y = pivotY + (relX * sinR + relY * cosR) + pPosY
+            z += pPosZ
             scaleX *= pScaleX
             scaleY *= pScaleY
             rotation += pRot
@@ -378,9 +405,12 @@ object KeyframeEvaluator {
         return TransformState(
             positionX = x,
             positionY = y,
+            positionZ = z,
             scaleX = scaleX.coerceIn(0.05f, 12f),
             scaleY = scaleY.coerceIn(0.05f, 12f),
             rotation = rotation,
+            skewX = local.skewX,
+            skewY = local.skewY,
             opacity = opacity.coerceIn(0f, 1f),
             pivotX = local.pivotX,
             pivotY = local.pivotY

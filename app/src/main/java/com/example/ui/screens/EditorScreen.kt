@@ -89,6 +89,7 @@ import com.example.ui.components.ExportRenderDialog
 import com.example.ui.components.KeyframeGraphEditor
 import com.example.ui.components.LayoutConfigDialog
 import com.example.ui.components.Model3DEditorPanel
+import com.example.ui.components.MoveTransformPanel
 import com.example.ui.components.ScopesVisualizer
 import com.example.ui.components.SettingsDialog
 import com.example.ui.components.SplitIntoPartsDialog
@@ -228,6 +229,7 @@ fun EditorScreen(
                 hasSelectedClip = selectedClip != null,
                 isSelectedClipLinked = resolvedTargetClip?.isLocked == true,
                 isSelectedClipReversed = selectedClip?.isReversed == true,
+                isTransformActive = activeToolTab == EditorToolTab.TRANSFORM,
                 is4kUpscaled = project.resolution == ExportResolution.UHD_4K,
                 isAiProcessing = isAiProcessing,
                 onOptionClick = { option ->
@@ -247,6 +249,7 @@ fun EditorScreen(
 
                         // Clip-selected dock actions
                         EditorDockOption.CLIP_SPLIT -> viewModel.splitActiveClipAtPlayhead()
+                        EditorDockOption.CLIP_TRANSFORM -> viewModel.setToolTab(EditorToolTab.TRANSFORM)
                         EditorDockOption.CLIP_LAYER_UP -> viewModel.moveSelectedClipLayerUp()
                         EditorDockOption.CLIP_VOLUME -> viewModel.setShowVolumeDialog(true)
                         EditorDockOption.CLIP_ANIMATIONS -> viewModel.setShowAnimationsDialog(true)
@@ -603,6 +606,25 @@ fun EditorScreen(
                             onMoveClipLayerUp = { id -> viewModel.moveClipLayerUp(id) },
                             onMoveClipLayerDown = { id -> viewModel.moveClipLayerDown(id) },
                             modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    EditorToolTab.TRANSFORM -> {
+                        val transformTimeMs by viewModel.playbackEngine.currentTimeMs.collectAsState()
+                        MoveTransformPanel(
+                            selectedClip = selectedClip ?: resolvedTargetClip,
+                            currentTimeMs = transformTimeMs,
+                            onSetMoveValues = { x, y, z -> viewModel.setMovePosition(x, y, z) },
+                            onSetRotationValue = { deg -> viewModel.setRotationValue(deg) },
+                            onSetScaleValues = { sx, sy -> viewModel.setScaleValues(sx, sy) },
+                            onSetSkewValues = { sx, sy -> viewModel.setSkewValues(sx, sy) },
+                            onToggleKeyframe = { mode -> viewModel.toggleTransformPadKeyframe(mode) },
+                            onResetMode = { mode -> viewModel.resetTransformPadMode(mode) },
+                            onOpenTimeline = { viewModel.setToolTab(EditorToolTab.TIMELINE) },
+                            modifier = Modifier.fillMaxSize(),
+                            onAdjustMoveDelta = { dx, dy, dz -> viewModel.adjustMoveDelta(dx, dy, dz) },
+                            onAdjustRotationDelta = { deltaDeg -> viewModel.adjustRotationDelta(deltaDeg) },
+                            onAdjustScaleFactor = { fx, fy, linked -> viewModel.adjustScaleFactor(fx, fy, linked) },
+                            onAdjustSkewDelta = { dSkewX, dSkewY -> viewModel.adjustSkewDelta(dSkewX, dSkewY) }
                         )
                     }
                     EditorToolTab.KEYFRAMES -> {

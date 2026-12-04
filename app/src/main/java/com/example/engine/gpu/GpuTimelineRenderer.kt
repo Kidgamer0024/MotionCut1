@@ -14,6 +14,7 @@ import com.example.model.LightType
 import com.example.model.Project
 import com.example.model.ProxyStatus
 import com.example.model.TransformState
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -33,15 +34,20 @@ class GpuTimelineRenderer(
 ) : GLSurfaceView.Renderer {
 
     private data class SubmittedState(
-        val plan: RenderFramePlan,
+        val revision: Long,
+        val plan: RenderFramePlan?,
         val project: Project? = null,
         val selectedClipId: String? = null,
         val cachedTransformLookup: ((Long, String) -> TransformState?)? = null,
         val isPlaying: Boolean,
-        val playbackSpeed: Float
+        val playbackSpeed: Float,
+        val renderGlBasePass: Boolean = true
     )
 
+    private val sceneRevision = AtomicLong(0L)
     private val latestState = AtomicReference<SubmittedState?>(null)
+    private var lastBuiltRevision = -1L
+    private var lastBuiltPlan: RenderFramePlan? = null
     private var shader2d: GpuShaderProgram? = null
     private var shaderOes: GpuShaderProgram? = null
     private var oesManager: VideoOesPlayerManager? = null
@@ -60,16 +66,43 @@ class GpuTimelineRenderer(
         playbackSpeed: Float = 1.0f,
         project: Project? = null,
         selectedClipId: String? = null,
-        cachedTransformLookup: ((Long, String) -> TransformState?)? = null
+        cachedTransformLookup: ((Long, String) -> TransformState?)? = null,
+        renderGlBasePass: Boolean = true
     ) {
+        val rev = sceneRevision.incrementAndGet()
         latestState.set(
             SubmittedState(
+                revision = rev,
                 plan = plan,
                 project = project,
                 selectedClipId = selectedClipId,
                 cachedTransformLookup = cachedTransformLookup,
                 isPlaying = isPlaying,
-                playbackSpeed = playbackSpeed
+                playbackSpeed = playbackSpeed,
+                renderGlBasePass = renderGlBasePass
+            )
+        )
+    }
+
+    fun submitLiveScene(
+        project: Project,
+        selectedClipId: String? = null,
+        isPlaying: Boolean = false,
+        playbackSpeed: Float = 1.0f,
+        cachedTransformLookup: ((Long, String) -> TransformState?)? = null,
+        renderGlBasePass: Boolean = true
+    ) {
+        val rev = sceneRevision.incrementAndGet()
+        latestState.set(
+            SubmittedState(
+                revision = rev,
+                plan = null,
+                project = project,
+                selectedClipId = selectedClipId,
+                cachedTransformLookup = cachedTransformLookup,
+                isPlaying = isPlaying,
+                playbackSpeed = playbackSpeed,
+                renderGlBasePass = renderGlBasePass
             )
         )
     }
@@ -95,20 +128,37 @@ class GpuTimelineRenderer(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
         val submitted = latestState.get() ?: return
-        val liveTimeMs = currentTimeMsProvider?.invoke() ?: submitted.plan.timeMs
-        val plan = if (submitted.isPlaying &&
-            submitted.project != null &&
-            kotlin.math.abs(liveTimeMs - submitted.plan.timeMs) >= 1L
-        ) {
-            val lookup = submitted.cachedTransformLookup
-            pipeline.buildFramePlan(
-                project = submitted.project,
-                currentTimeMs = liveTimeMs,
-                selectedClipId = submitted.selectedClipId,
-                cachedTransformLookup = if (lookup != null) { cid -> lookup(liveTimeMs, cid) } else null
-            )
-        } else {
-            submitted.plan
+        if (!submitted.renderGlBasePass) {
+            lastBuiltRevision = submitted.revision
+            lastBuiltPlan = null
+            return
+        }
+        val liveTimeMs = currentTimeMsProvider?.invoke() ?: submitted.plan?.timeMs ?: 0L
+        val cachedMatchesRevision = lastBuiltRevision == submitted.revision && lastBuiltPlan != null
+        val timeChanged = cachedMatchesRevision &&
+            submitted.isPlaying &&
+            kotlin.math.abs(liveTimeMs - (lastBuiltPlan?.timeMs ?: liveTimeMs)) >= 1L
+        val plan = when {
+            submitted.plan != null &&
+                (!submitted.isPlaying || kotlin.math.abs(liveTimeMs - submitted.plan.timeMs) < 1L) -> {
+                lastBuiltRevision = submitted.revision
+                lastBuiltPlan = submitted.plan
+                submitted.plan
+            }
+            cachedMatchesRevision && !timeChanged -> lastBuiltPlan!!
+            submitted.project != null -> {
+                val lookup = submitted.cachedTransformLookup
+                val rebuilt = pipeline.buildFramePlan(
+                    project = submitted.project,
+                    currentTimeMs = liveTimeMs,
+                    selectedClipId = submitted.selectedClipId,
+                    cachedTransformLookup = if (lookup != null) { cid -> lookup(liveTimeMs, cid) } else null
+                )
+                lastBuiltRevision = submitted.revision
+                lastBuiltPlan = rebuilt
+                rebuilt
+            }
+            else -> submitted.plan ?: return
         }
         val program2d = shader2d ?: return
         val programOes = shaderOes ?: program2d
@@ -261,10 +311,18 @@ class GpuTimelineRenderer(
                 else -> Unit
             }
 
-            // Pivot-anchored model transform: T(center + pivot) -> R(rot) -> S(sx, sy) -> T(-pivot) -> S(quadW, quadH)
+            // Pivot-anchored model transform: T(center + pivot) -> R(rot) -> Skew(sx, sy) -> S(sx, sy) -> T(-pivot) -> S(quadW, quadH)
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, tx + t.pivotX, ty + t.pivotY, 0f)
             Matrix.rotateM(modelMatrix, 0, t.rotation, 0f, 0f, 1f)
+            if (kotlin.math.abs(t.skewX) > 0.01f || kotlin.math.abs(t.skewY) > 0.01f) {
+                val skewMatrix = FloatArray(16)
+                Matrix.setIdentityM(skewMatrix, 0)
+                skewMatrix[4] = kotlin.math.tan(Math.toRadians(t.skewX.toDouble())).toFloat()
+                skewMatrix[1] = kotlin.math.tan(Math.toRadians(t.skewY.toDouble())).toFloat()
+                Matrix.multiplyMM(tempMatrix, 0, modelMatrix, 0, skewMatrix, 0)
+                System.arraycopy(tempMatrix, 0, modelMatrix, 0, 16)
+            }
             Matrix.scaleM(modelMatrix, 0, layer.effectiveScaleX, layer.effectiveScaleY, 1f)
             Matrix.translateM(modelMatrix, 0, -t.pivotX, -t.pivotY, 0f)
             Matrix.scaleM(modelMatrix, 0, quadW, quadH, 1f)

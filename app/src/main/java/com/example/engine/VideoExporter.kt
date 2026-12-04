@@ -421,9 +421,12 @@ object VideoExporter {
             val cy = canvasH / 2f + (transform.positionY + shakeY) * scaleRef + trOffsetY
             val pivX = transform.pivotX * scaleRef
             val pivY = transform.pivotY * scaleRef
-            val sx = transform.scaleX * trScale
-            val sy = transform.scaleY * trScale
+            val zScale = KeyframeEvaluator.perspectiveScaleForZ(transform.positionZ)
+            val sx = transform.scaleX * trScale * zScale
+            val sy = transform.scaleY * trScale * zScale
             val rot = transform.rotation
+            val skewTanX = kotlin.math.tan(Math.toRadians(transform.skewX.toDouble())).toFloat()
+            val skewTanY = kotlin.math.tan(Math.toRadians(transform.skewY.toDouble())).toFloat()
             val opacity = (baseOpacity * trAlpha).coerceIn(0f, 1f)
 
             val cm = ColorMatrix(ColorGradingCompositor.createColorMatrix(clip.colorGrading).values)
@@ -451,6 +454,9 @@ object VideoExporter {
                 canvas.save()
                 canvas.translate(passCx + pivX, passCy + pivY)
                 canvas.rotate(rot)
+                if (abs(skewTanX) > 0.0005f || abs(skewTanY) > 0.0005f) {
+                    canvas.skew(skewTanX, skewTanY)
+                }
                 canvas.scale(sx, sy)
                 canvas.translate(-pivX, -pivY)
 

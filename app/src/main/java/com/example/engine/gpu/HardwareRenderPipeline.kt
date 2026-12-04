@@ -279,14 +279,15 @@ class HardwareRenderPipeline {
                 encounteredComposeOnlyLayer = true
             }
 
+            val zScale = KeyframeEvaluator.perspectiveScaleForZ(transform.positionZ)
             layerPlans.add(
                 RenderLayerPlan(
                     clip = clip,
                     isSelected = isSelected,
                     worldTransform = transform,
                     effectiveAlpha = effAlpha,
-                    effectiveScaleX = transform.scaleX * trScale,
-                    effectiveScaleY = transform.scaleY * trScale,
+                    effectiveScaleX = transform.scaleX * trScale * zScale,
+                    effectiveScaleY = transform.scaleY * trScale * zScale,
                     colorGrading = clipGrading,
                     colorFilter = colorFilter,
                     colorMatrixValues = matrixVals,

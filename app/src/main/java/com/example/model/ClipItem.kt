@@ -248,9 +248,12 @@ enum class ProxyStatus(val label: String) {
 data class TransformState(
     val positionX: Float = 0f,
     val positionY: Float = 0f,
+    val positionZ: Float = 0f,
     val scaleX: Float = 1.0f,
     val scaleY: Float = 1.0f,
     val rotation: Float = 0f,
+    val skewX: Float = 0f,
+    val skewY: Float = 0f,
     val opacity: Float = 1.0f,
     val pivotX: Float = 0f,
     val pivotY: Float = 0f

@@ -75,6 +75,7 @@ enum class EditorDockOption(
 
     // Clip-selected dock (when a clip is selected on the timeline)
     CLIP_SPLIT("clip_split", clipSelectedOnly = true),
+    CLIP_TRANSFORM("clip_transform", clipSelectedOnly = true),
     CLIP_LAYER_UP("clip_layer_up", clipSelectedOnly = true),
     CLIP_VOLUME("clip_volume", clipSelectedOnly = true),
     CLIP_ANIMATIONS("clip_animations", clipSelectedOnly = true),
@@ -102,6 +103,7 @@ fun EditorBottomBar(
     hasSelectedClip: Boolean = false,
     isSelectedClipLinked: Boolean,
     isSelectedClipReversed: Boolean = false,
+    isTransformActive: Boolean = false,
     is4kUpscaled: Boolean,
     isAiProcessing: Boolean,
     onOptionClick: (EditorDockOption) -> Unit,
@@ -267,6 +269,17 @@ fun EditorBottomBar(
                                 onClick = { onOptionClick(option) }
                             ) { glyphColor ->
                                 ClipSplitGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                        EditorDockOption.CLIP_TRANSFORM -> {
+                            CustomGlyphDockItem(
+                                tag = option.tag,
+                                label = stringResource(R.string.dock_clip_transform),
+                                tint = dockIconSlate,
+                                isActive = isTransformActive,
+                                onClick = { onOptionClick(option) }
+                            ) { glyphColor ->
+                                MoveTransformCrossGlyph(color = glyphColor, modifier = Modifier.size(22.dp))
                             }
                         }
                         EditorDockOption.CLIP_LAYER_UP -> {
